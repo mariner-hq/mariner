@@ -125,6 +125,9 @@ pub enum DownloadServiceError {
     #[error("subtitle track cannot be burned: {0}")]
     SubtitleUnsupported(String),
 
+    #[error("tone mapping is unavailable: {0}")]
+    TonemapUnavailable(String),
+
     #[error("transcode failed: {0}")]
     TranscodeFailed(String),
 
@@ -168,6 +171,8 @@ pub struct DownloadRequest {
     /// Video codec from the options endpoint; `None` = H.264.
     pub video_codec: Option<String>,
     pub subtitle_track_id: Option<SubtitleId>,
+    /// Explicit HDR/10-bit request (default false = SDR tone-mapped).
+    pub hdr: bool,
 }
 
 /// The job is absent for a reused ready artifact whose job was already pruned.
@@ -266,6 +271,8 @@ pub struct DownloadOptions {
     pub tiers: Vec<RenditionTier>,
     pub original: Option<OriginalInfo>,
     pub codecs: Vec<DownloadCodec>,
+    /// Whether this server can encode an HDR/10-bit prepared copy.
+    pub hdr_available: bool,
 }
 
 #[derive(Clone)]
@@ -290,6 +297,10 @@ pub struct DownloadService {
     /// Owner-scoped `download.updated` hints; absent in tests and tooling, and
     /// publishing never gates the request/prepare path.
     pub(super) events: Option<EventBus>,
+    /// Config `streaming.tonemap_enabled`.
+    pub(super) tonemap_enabled: bool,
+    /// Whether the CPU zscale/tonemap filters probed available at startup.
+    pub(super) tonemap_filters_available: bool,
 }
 
 impl DownloadService {
@@ -307,7 +318,16 @@ impl DownloadService {
             encoders: Arc::new(DownloadEncoders::default()),
             request_lock: Arc::new(tokio::sync::Mutex::new(())),
             events: None,
+            tonemap_enabled: true,
+            tonemap_filters_available: true,
         }
+    }
+
+    /// Configure tone-mapping from `streaming.tonemap_enabled` and the filter probe.
+    pub fn with_tonemap(mut self, enabled: bool, filters_available: bool) -> Self {
+        self.tonemap_enabled = enabled;
+        self.tonemap_filters_available = filters_available;
+        self
     }
 
     /// Attach the event bus — enables owner-scoped `download.updated` hints.
@@ -561,6 +581,8 @@ impl DownloadService {
             video_codec: rendition.video_codec.to_owned(),
             audio_codec: rendition.audio_codec.to_owned(),
             subtitle_track_id: rendition.subtitle_track_id.clone(),
+            hdr: rendition.hdr,
+            delivered_mode: rendition.delivered_mode.clone(),
             rendition_hash: hash,
             estimated_bytes,
             created_at: now,
@@ -828,10 +850,16 @@ impl DownloadService {
             audio_codec: tech.as_ref().and_then(|info| info.audio_codec.clone()),
             duration_seconds: tech.as_ref().and_then(|info| info.duration_seconds),
         });
+        let codecs = self.codecs().await;
+        let hdr_available = self.tonemap_enabled
+            && codecs
+                .iter()
+                .any(|codec| matches!(codec.video_codec, "hevc" | "av1"));
         Ok(DownloadOptions {
             tiers,
             original,
-            codecs: self.codecs().await,
+            codecs,
+            hdr_available,
         })
     }
 

@@ -6,6 +6,7 @@ use crate::UserId;
 use mariner_db::models::download as download_repo;
 use mariner_db::models::media_item::MediaItem;
 use mariner_db::models::technical_info;
+use mariner_media::color::ColorPlan;
 use mariner_media::hls::{RENDITION_LADDER, RenditionTier, resolve_tiers};
 
 /// A codec/container pair this build can actually encode.
@@ -68,6 +69,8 @@ pub struct DownloadRendition {
     pub video_codec: &'static str,
     pub audio_codec: &'static str,
     pub subtitle_track_id: Option<SubtitleId>,
+    pub hdr: bool,
+    pub delivered_mode: String,
 }
 
 impl DownloadRendition {
@@ -89,6 +92,8 @@ impl DownloadRendition {
             self.video_codec,
             self.audio_codec,
             subtitle,
+            if self.hdr { "hdr" } else { "sdr" },
+            self.delivered_mode.as_str(),
         ] {
             for byte in part.as_bytes() {
                 hash ^= u64::from(*byte);
@@ -192,12 +197,50 @@ impl DownloadService {
             .find(|codec| codec.video_codec == requested)
             .ok_or_else(|| DownloadServiceError::InvalidCodec(requested.to_owned()))?;
 
+        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone())
+            .await
+            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
+        let high_bit_depth = tech.as_ref().is_some_and(|info| {
+            mariner_types::is_high_bit_depth_pix_fmt(info.video_pix_fmt.as_deref())
+                || mariner_types::is_hdr_transfer(info.color_transfer.as_deref())
+                || info.dolby_vision_profile.is_some()
+        });
+        let codec_supports_10bit = matches!(codec.video_codec, "hevc" | "av1");
+        let hardware_ten_bit = self
+            .encoders
+            .get(codec.video_codec)
+            .is_some_and(|encoder| encoder.ten_bit_capable());
+        let software_available = if hardware_ten_bit || !codec_supports_10bit {
+            true
+        } else {
+            mariner_media::transcode::encoder_available(codec.video_codec).await
+        };
+        let ten_bit_possible =
+            request.hdr && codec_supports_10bit && (hardware_ten_bit || software_available);
+        let color_plan = ColorPlan::for_source(
+            self.tonemap_enabled,
+            request.hdr,
+            ten_bit_possible && self.tonemap_enabled,
+            tech.as_ref().and_then(|t| t.color_transfer.as_deref()),
+            tech.as_ref().and_then(|t| t.color_primaries.as_deref()),
+            tech.as_ref().and_then(|t| t.color_space.as_deref()),
+            tech.as_ref().and_then(|t| t.color_range.as_deref()),
+            high_bit_depth,
+            tech.as_ref().and_then(|t| t.dolby_vision_profile),
+        );
+        if color_plan.tone_maps() && !self.tonemap_filters_available {
+            return Err(DownloadServiceError::TonemapUnavailable(
+                "ffmpeg is missing the zscale/tonemap filters".to_owned(),
+            ));
+        }
         Ok(DownloadRendition {
             tier,
             container: codec.container,
             video_codec: codec.video_codec,
             audio_codec: audio_codec_for(codec.container),
             subtitle_track_id: request.subtitle_track_id.clone(),
+            hdr: request.hdr,
+            delivered_mode: color_plan.delivered_mode().to_owned(),
         })
     }
 
@@ -316,6 +359,8 @@ mod tests {
             video_codec: codec,
             audio_codec: "aac",
             subtitle_track_id: None,
+            hdr: false,
+            delivered_mode: "sdr".to_owned(),
         }
     }
 

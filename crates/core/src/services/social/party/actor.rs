@@ -46,6 +46,7 @@ impl MintSpec {
             party_id: Some(self.party_id.clone()),
             per_user_permit_key: Some(self.client_key()),
             subtitle_track_id: self.subtitle_track_id.clone(),
+            hdr: false,
         }
     }
 }

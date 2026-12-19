@@ -24,20 +24,30 @@ export function useHlsSession(
   partyMode = false,
   /** Embedded bitmap subtitle track burned into this session, if any. */
   subtitleTrackId: string | null = null,
+  /** Explicit HDR/10-bit request (default false = SDR tone-mapped). */
+  hdr = false,
+  /** Optional pre-warm query: callers can enable/disable a query separately. */
+  enabledOverride?: boolean,
 ) {
   return useQuery({
-    queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId),
+    queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr),
     queryFn: async () =>
       assertOk(
         await client.streaming.items.hls.get(itemId, {
           start_seconds: startSeconds ?? 0,
           client_session_id: clientSessionId(),
           ...(subtitleTrackId ? { subtitle_track_id: subtitleTrackId } : {}),
+          ...(hdr ? { hdr: true } : {}),
         }),
       ),
     // Sessions expire server-side, so reopening the player must re-mint; run only
     // in HLS mode, once the playback mode has been decided.
-    enabled: itemId.length > 0 && startSeconds !== null && mode === "hls" && !partyMode,
+    enabled:
+      itemId.length > 0 &&
+      startSeconds !== null &&
+      mode === "hls" &&
+      !partyMode &&
+      (enabledOverride ?? true),
     staleTime: 0,
     ...SESSION_SCOPED,
     // A 503 means another session holds the transcode slot (e.g. a tab at the cap)

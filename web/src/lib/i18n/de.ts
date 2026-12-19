@@ -788,6 +788,11 @@ export const deStrings: LocaleBundle = {
     remuxPreparing:
       "Volle Qualität in etwa einer Minute bereit. Danach wird Spulen möglich.",
     qualityAutoManaged: "Die Qualität wird automatisch von deinem Browser angepasst.",
+    hdr: "HDR",
+    tenBit: "10-Bit",
+    hdrHint: "Spielt die HDR-Version ab, wenn dieses Gerät sie unterstützt.",
+    tenBitHint: "Spielt die 10-Bit-Version ab, wenn dieses Gerät sie unterstützt.",
+    hdrSwitching: "Neuer Stream wird vorbereitet…",
     subtitleSync: "Untertitel-Synchronisierung",
     subtitleSyncHint: (offset: string) =>
       `Zeitpunkte um ${offset} verschoben (nutzen, falls Untertitel abweichen)`,
@@ -1868,6 +1873,8 @@ export const deStrings: LocaleBundle = {
       hlsOutputCodec: "HLS-Ausgabe-Videocodec",
       hlsOutputCodecHint:
         "h264 (der immer verfügbare Standard), hevc oder av1. HEVC/AV1 sind nur hardwarebasiert und werden beim Start mit einer Codec-Prüfung verifiziert. Ein Mechanismus, der den gewählten Codec nicht kodieren kann, fällt auf die H.264-Leiter zurück. Gilt nach einem Neustart.",
+      hlsHdrOutputCodec: "HDR-Ausgabe-Videocodec",
+      hlsHdrOutputCodecHint: "Codec für explizite HDR/10-Bit-HLS-Anfragen: off, auto (Hardware-HEVC, dann AV1), hevc oder av1. Nur Hardware-Streaming; fällt bei Nichtverfügbarkeit auf SDR-Tonemapping zurück. Gilt nach einem Neustart.",
       hlsPauseGrace: "HLS-Pausen-Karenzzeit (Sekunden)",
       hlsPauseGraceHint:
         "Wie lange ein pausierter Player keine Videos mehr anfordern darf, bevor die Umwandlung im Hintergrund pausiert wird (Playlists zählen nicht). Gilt nach einem Neustart.",
@@ -1896,6 +1903,8 @@ export const deStrings: LocaleBundle = {
       streamingStallTimeoutHint: "Beendet einen laufenden Produzenten (HLS, Remux oder Direkttranskodierung), der weder Ausgabe- noch CPU-Fortschritt über diese Dauer macht. 30–3600 Sekunden. Gilt nach einem Neustart.",
       streamingDirectTranscodeMaxConcurrent: "Max. gleichzeitige Direkttranskodierungen",
       streamingDirectTranscodeMaxConcurrentHint: "Direkte HTTP-/stream-Transkodierungen, die gleichzeitig laufen dürfen. HLS und Remux behalten ihre eigenen Grenzen. Gilt nach einem Neustart.",
+      streamingTonemapEnabled: "Automatisches HDR-Tonemapping",
+      streamingTonemapEnabledHint: "HDR-Quellen für HLS, Direkttranskodierung und vorbereitete Downloads nach SDR tonemappen. Wenn deaktiviert, bleibt das bisherige 8-Bit-Verhalten erhalten. Gilt nach einem Neustart.",
       remuxMaxConcurrent: "Max. gleichzeitige Remuxes",
       remuxMaxConcurrentHint:
         "Hintergrundkonvertierungen von mkv→fMP4, die gleichzeitig laufen dürfen. Gilt nach einem Neustart.",
@@ -2154,6 +2163,7 @@ export const deStrings: LocaleBundle = {
     codecH264: "H.264: läuft überall",
     codecOther: (label: string) => `${label}: kleiner, benötigt einen kompatiblen Player`,
     codecWarning: "Dieses Gerät kann dieses Format möglicherweise nicht abspielen.",
+    hdrHint: "HDR / 10-Bit in der vorbereiteten Kopie beibehalten.",
     hardwareNote: "GPU-Kodierung: schneller und CPU-schonender.",
     tierOption: (name: string, width: number, height: number, kbps: number) =>
       `${name} · ${width}×${height} · ${kbps} kbps`,

@@ -67,6 +67,14 @@ export interface PlayerContextValue {
   /** False on direct play and Safari-native HLS, where the quality ladder is
    *  informational only. */
   qualityControllable: boolean;
+  /** Whether the HDR/10-bit toggle is offered for this item/client right now. */
+  hdrToggleAvailable: boolean;
+  /** Whether the current/target HDR session is active. */
+  hdrEnabled: boolean;
+  /** True while the next HDR/SDR session is warming (toggle disabled). */
+  hdrTransitioning: boolean;
+  /** Contextual label kind: "hdr" for PQ/HLG sources, "tenbit" for 10-bit SDR. */
+  hdrKind: "hdr" | "tenbit";
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
 
@@ -134,6 +142,7 @@ export interface PlayerContextValue {
     setSubtitleOffset: (seconds: number) => void;
     setSubtitleStyle: (style: SubtitleStyle) => void;
     setQuality: (id: string) => void;
+    setHdrEnabled: (enabled: boolean) => void;
     setSettingsOpen: (open: boolean) => void;
     setSettingsTab: (tab: SettingsTab) => void;
     setNextUpVisible: (visible: boolean) => void;

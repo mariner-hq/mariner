@@ -69,6 +69,9 @@ pub struct DownloadRequest {
     /// An existing subtitle track to burn in. Omitted = none.
     #[serde(default)]
     subtitle_track_id: Option<String>,
+    /// Explicitly request HDR/10-bit output (default false = SDR tone-mapped).
+    #[serde(default)]
+    hdr: bool,
 }
 
 fn actor(auth: &AuthUser) -> DownloadActor {
@@ -149,6 +152,7 @@ async fn request_download(
                 tier: body.tier,
                 video_codec: body.video_codec,
                 subtitle_track_id,
+                hdr: body.hdr,
             },
         )
         .await?;
@@ -609,6 +613,8 @@ mod tests {
                 video_codec: "h264".to_owned(),
                 audio_codec: "aac".to_owned(),
                 subtitle_track_id: None,
+                hdr: false,
+                delivered_mode: "sdr".to_owned(),
                 rendition_hash: "hash".to_owned(),
                 estimated_bytes: 1024,
                 created_at: now,

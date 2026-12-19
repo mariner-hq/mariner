@@ -40,7 +40,7 @@ pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
 pub use probe::{
     PROBE_VERSION, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
-    classify_chapter,
+    classify_chapter, is_hdr_transfer, is_high_bit_depth_pix_fmt, is_hlg_transfer, is_pq_transfer,
 };
 pub use theme::*;
 pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id};

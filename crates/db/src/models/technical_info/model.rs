@@ -22,6 +22,20 @@ pub struct MediaTechnicalInfo {
     /// HDR transfer characteristic ("smpte2084"/"arib-std-b67" = HDR), when reported.
     pub color_transfer: Option<String>,
     pub color_primaries: Option<String>,
+    /// Color matrix, e.g. "bt2020nc" / "bt709".
+    pub color_space: Option<String>,
+    /// Color range, e.g. "tv" / "pc".
+    pub color_range: Option<String>,
+    /// Mastering-display side data as a JSON object string.
+    pub mastering_display: Option<String>,
+    /// HDR10 max content light level (nits).
+    pub max_content_light_level: Option<i64>,
+    /// HDR10 max frame-average light level (nits).
+    pub max_frame_average_light_level: Option<i64>,
+    /// Dolby Vision profile (`DOVI configuration record`), when reported.
+    pub dolby_vision_profile: Option<i64>,
+    /// Dolby Vision level, when reported.
+    pub dolby_vision_level: Option<i64>,
     /// Codec of the primary (first) audio stream, e.g. "aac".
     pub audio_codec: Option<String>,
     /// Channel count of the primary audio stream, e.g. 6 for 5.1.

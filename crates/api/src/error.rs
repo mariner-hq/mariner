@@ -303,6 +303,9 @@ impl From<TranscodeServiceError> for ApiError {
                 }
                 other => ApiError::Internal(other.to_string()),
             },
+            TranscodeServiceError::TonemapUnavailable(msg) => {
+                ApiError::UnprocessableEntity(format!("tone mapping unavailable: {msg}"))
+            }
             TranscodeServiceError::UnsupportedTarget(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
             }
@@ -362,6 +365,9 @@ impl From<HlsServiceError> for ApiError {
             }
             // Source vanished before start — 404 lets the client fall back.
             HlsServiceError::SourceUnavailable(msg) => ApiError::NotFound(msg),
+            HlsServiceError::TonemapUnavailable(msg) => {
+                ApiError::UnprocessableEntity(format!("tone mapping unavailable: {msg}"))
+            }
             HlsServiceError::UnsupportedEncoder(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported encoder for HLS: {msg}"))
             }

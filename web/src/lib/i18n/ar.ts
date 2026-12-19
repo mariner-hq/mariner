@@ -814,6 +814,11 @@ export const arStrings: LocaleBundle = {
     remuxPreparing:
       "ستتمكن من تقديم الفيديو وإرجاعه عند اكتمال تجهيزه بالجودة الأصلية خلال دقيقة تقريبًا.",
     qualityAutoManaged: "يضبط المتصفح الجودة تلقائيًا.",
+    hdr: "HDR",
+    tenBit: "10 بت",
+    hdrHint: "شغّل نسخة HDR عندما يدعمها هذا الجهاز.",
+    tenBitHint: "شغّل نسخة 10 بت عندما يدعمها هذا الجهاز.",
+    hdrSwitching: "جارٍ تجهيز البث الجديد…",
     subtitleSync: "مزامنة الترجمة",
     subtitleSyncHint: (offset: string) =>
       `فرق التوقيت: ${offset}. اضبطه إذا ظهرت الترجمة قبل الحوار أو بعده.`,
@@ -1908,6 +1913,8 @@ export const arStrings: LocaleBundle = {
       hlsOutputCodec: "ترميز فيديو مخرج HLS",
       hlsOutputCodecHint:
         "h264 (الافتراضي المتاح دائمًا)، أو hevc، أو av1. HEVC/AV1 للعتاد فقط ويُتحقق منهما بفحص لكل ترميز عند بدء التشغيل، وأي آلية لا تستطيع ترميز الترميز المختار تعود إلى سلسلة H.264. يُطبَّق بعد إعادة التشغيل.",
+      hlsHdrOutputCodec: "ترميز فيديو إخراج HDR",
+      hlsHdrOutputCodecHint: "الترميز لطلبات HLS الصريحة بدقة HDR/10 بت: off أو auto (HEVC عتادي ثم AV1) أو hevc أو av1. البث بالعتاد فقط؛ يعود إلى تحويل الألوان SDR عند عدم توفره. يُطبق بعد إعادة التشغيل.",
       hlsPauseGrace: "مهلة إيقاف HLS المؤقت (ثوانٍ)",
       hlsPauseGraceHint:
         "مدة السماح لمشغّل متوقف مؤقتًا بالتوقف عن طلب الفيديو قبل إيقاف التحويل في الخلفية (قوائم التشغيل لا تُحتسب). يُطبَّق بعد إعادة التشغيل.",
@@ -1936,6 +1943,8 @@ export const arStrings: LocaleBundle = {
       streamingStallTimeoutHint: "يوقف منتجًا نشطًا (HLS أو remux أو الترميز المباشر) لا يتقدم في الإخراج أو المعالج خلال هذه المدة. من 30 إلى 3600 ثانية. تنطبق بعد إعادة التشغيل.",
       streamingDirectTranscodeMaxConcurrent: "الحد الأقصى للترميز المباشر المتزامن",
       streamingDirectTranscodeMaxConcurrentHint: "طلبات الترميز المباشر عبر HTTP /stream التي يمكن تشغيلها في الوقت نفسه. يحتفظ HLS وremux بحدودهما الخاصة. تنطبق بعد إعادة التشغيل.",
+      streamingTonemapEnabled: "تحويل ألوان HDR التلقائي",
+      streamingTonemapEnabledHint: "حوّل مصادر HDR إلى SDR لـ HLS والترميز المباشر والتنزيلات المجهزة. عند الإيقاف يبقى سلوك 8 بت السابق. يُطبق بعد إعادة التشغيل.",
       remuxMaxConcurrent: "الحد الأقصى لعمليات إعادة التغليف المتزامنة",
       remuxMaxConcurrentHint:
         "تحويلات mkv→fMP4 الخلفية التي يمكن تشغيلها في آن واحد. يُطبَّق بعد إعادة التشغيل.",
@@ -2196,6 +2205,7 @@ export const arStrings: LocaleBundle = {
     codecOther: (label: string) => `${label}: أصغر حجمًا ويحتاج إلى مشغّل متوافق`,
     codecWarning: "قد لا يشغّل هذا الجهاز هذه الصيغة.",
     hardwareNote: "ترميز GPU: أسرع وأخف على المعالج.",
+    hdrHint: "أبقِ HDR / 10 بت في النسخة المجهزة.",
     tierOption: (name: string, width: number, height: number, kbps: number) =>
       `${name} · ${width}×${height} · ${kbps} كيلوبت/ث`,
     subtitleTrack: "دمج الترجمات",

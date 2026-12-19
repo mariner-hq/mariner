@@ -56,10 +56,12 @@ pub async fn get_technical_info(
             probe.as_ref(),
         )
         .await?;
-    Ok(Json(TechnicalInfoResponse::from_detail(
-        &detail,
-        auth.is_admin(),
-    )))
+    Ok(Json(
+        TechnicalInfoResponse::from_detail(&detail, auth.is_admin()).with_hdr_output(
+            service.hdr_output_available(),
+            service.hdr_output_codec().map(str::to_owned),
+        ),
+    ))
 }
 
 #[cfg(test)]
@@ -116,6 +118,13 @@ mod tests {
                 video_pix_fmt: Some("yuv420p".to_owned()),
                 color_transfer: Some("bt709".to_owned()),
                 color_primaries: Some("bt709".to_owned()),
+                color_space: None,
+                color_range: None,
+                mastering_display: None,
+                max_content_light_level: None,
+                max_frame_average_light_level: None,
+                dolby_vision_profile: None,
+                dolby_vision_level: None,
                 audio_channels: Some(6),
                 audio_sample_rate: Some(48000),
                 resolution_width: Some(1920),

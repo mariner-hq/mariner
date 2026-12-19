@@ -36,6 +36,8 @@ fn new_download(
         video_codec: "h264".to_owned(),
         audio_codec: "aac".to_owned(),
         subtitle_track_id: None,
+        hdr: false,
+        delivered_mode: "sdr".to_owned(),
         rendition_hash: hash.to_owned(),
         estimated_bytes,
         created_at,

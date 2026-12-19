@@ -52,6 +52,10 @@ export const PlayerShell = memo(function PlayerShell() {
     qualityLevels,
     activeQuality,
     qualityControllable,
+    hdrToggleAvailable,
+    hdrEnabled,
+    hdrTransitioning,
+    hdrKind,
     state,
     derived,
     actions,
@@ -78,6 +82,7 @@ export const PlayerShell = memo(function PlayerShell() {
     setSubtitleOffset,
     setSubtitleStyle,
     setQuality,
+    setHdrEnabled,
     setNextUpVisible,
     setAutoplayNext,
     resumeFromPosition,
@@ -374,6 +379,11 @@ export const PlayerShell = memo(function PlayerShell() {
         activeQuality={activeQuality}
         onQualityChange={setQuality}
         qualityControllable={qualityControllable}
+        hdrAvailable={hdrToggleAvailable}
+        hdrEnabled={hdrEnabled}
+        hdrTransitioning={hdrTransitioning}
+        hdrKind={hdrKind}
+        onHdrChange={setHdrEnabled}
         explanation={state.playback}
         audioTracks={NO_AUDIO_TRACKS}
         activeAudio={null}

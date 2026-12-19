@@ -751,6 +751,11 @@ export const enStrings = {
     remuxPreparing: "Full quality and seeking will be available in about a minute.",
     // Safari plays HLS natively: the browser (not the UI) picks the rendition.
     qualityAutoManaged: "Quality is adjusted automatically by your browser.",
+    hdr: "HDR",
+    tenBit: "10-bit",
+    hdrHint: "Play the HDR version when this device supports it.",
+    tenBitHint: "Play the 10-bit version when this device supports it.",
+    hdrSwitching: "Preparing the new stream…",
     subtitleSync: "Subtitle sync",
     subtitleSyncHint: (offset: string) => `Cues shifted ${offset} (use if subtitles drift)`,
     // Positive = subtitles appear EARLIER (t = position + offset), so + moves the
@@ -1753,6 +1758,8 @@ export const enStrings = {
       hlsAudioPassthroughHint: "Source audio codecs whose bitstream the ladder copies instead of re-encoding to 128k AAC (preserves 5.1 ac3/eac3). Comma-separated. dts/truehd always stay AAC. Applies after a restart.",
       hlsOutputCodec: "HLS output video codec",
       hlsOutputCodecHint: "h264 (the always-available default), hevc, or av1. HEVC/AV1 are hardware-only and are verified with a per-codec probe at startup. A mechanism that can't encode the selected codec falls back to the H.264 ladder. Applies after a restart.",
+      hlsHdrOutputCodec: "HDR output video codec",
+      hlsHdrOutputCodecHint: "Codec for explicit HDR/10-bit HLS requests: off, auto (hardware HEVC then AV1), hevc, or av1. Hardware-only streaming; falls back to SDR tone-mapping when unavailable. Applies after a restart.",
       hlsPauseGrace: "HLS pause grace (seconds)",
       hlsPauseGraceHint: "How long a paused player may stop requesting video before the conversion is paused in the background (playlists don't count). Applies after a restart.",
       hlsTeardownGrace: "HLS teardown grace (seconds)",
@@ -1777,6 +1784,8 @@ export const enStrings = {
       streamingStallTimeoutHint: "Reap a live producer (HLS, remux, or direct transcode) that makes neither output nor CPU progress for this long. 30–3600 seconds. Applies after a restart.",
       streamingDirectTranscodeMaxConcurrent: "Max concurrent direct transcodes",
       streamingDirectTranscodeMaxConcurrentHint: "Direct HTTP /stream transcodes that may run at once. HLS and remux keep their own limits. Applies after a restart.",
+      streamingTonemapEnabled: "Automatic HDR tone mapping",
+      streamingTonemapEnabledHint: "Tone-map HDR sources to SDR for HLS, direct transcode, and prepared downloads. When off, outputs keep the pre-HDR 8-bit behavior. Applies after a restart.",
       remuxMaxConcurrent: "Max concurrent remuxes",
       remuxMaxConcurrentHint: "Background mkv→fMP4 conversions that may run at once. Applies after a restart.",
       remuxTtl: "Remux cache lifetime (seconds)",
@@ -1990,6 +1999,7 @@ export const enStrings = {
     codecOther: (label: string) => `${label}: smaller, needs a compatible player`,
     codecWarning: "This device may not play this format.",
     hardwareNote: "GPU encoding: faster and lighter on the CPU.",
+    hdrHint: "Keep HDR / 10-bit in the prepared copy.",
     tierOption: (name: string, width: number, height: number, kbps: number) =>
       `${name} · ${width}×${height} · ${kbps} kbps`,
     subtitleTrack: "Burn in subtitles",

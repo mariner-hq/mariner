@@ -343,6 +343,33 @@ pub async fn start_hls_transcode(
     audio_channels: Option<i64>,
     burn_in: Option<HlsBurnIn>,
 ) -> Result<HlsTranscodeHandle, HlsError> {
+    start_hls_transcode_with_color(
+        input,
+        output_dir,
+        tiers,
+        video_enc,
+        audio,
+        start_seconds,
+        audio_channels,
+        burn_in,
+        &crate::color::ColorPlan::LegacySdr,
+    )
+    .await
+}
+
+/// Spawn ffmpeg for an HLS session with an explicit HDR/color plan.
+#[allow(clippy::too_many_arguments)]
+pub async fn start_hls_transcode_with_color(
+    input: &Path,
+    output_dir: &Path,
+    tiers: &[RenditionTier],
+    video_enc: &crate::hardware::LadderEncoder,
+    audio: HlsAudioMode,
+    start_seconds: f64,
+    audio_channels: Option<i64>,
+    burn_in: Option<HlsBurnIn>,
+    color: &crate::color::ColorPlan,
+) -> Result<HlsTranscodeHandle, HlsError> {
     if tiers.is_empty() {
         return Err(HlsError::NoVideoStream);
     }
@@ -358,9 +385,9 @@ pub async fn start_hls_transcode(
         })?;
     }
 
-    let filter_complex = build_hls_filter_complex(tiers, video_enc, burn_in);
+    let filter_complex = build_hls_filter_complex_with_color(tiers, video_enc, burn_in, color);
 
-    let mut cmd: tokio::process::Command = build_hls_command(
+    let mut cmd: tokio::process::Command = build_hls_command_with_color(
         input,
         output_dir,
         tiers,
@@ -369,6 +396,7 @@ pub async fn start_hls_transcode(
         start_seconds,
         audio_channels,
         &filter_complex,
+        color,
     )
     .into();
 
@@ -403,13 +431,28 @@ pub async fn start_hls_transcode(
 /// Build the filter_complex graph: optional bitmap burn-in, then split + scale
 /// each tier. Burn-in runs on the source-resolution CPU frames before the split so
 /// every rendition gets the subtitle and the graph never touches VAAPI surfaces.
+#[cfg(test)]
 fn build_hls_filter_complex(
     tiers: &[RenditionTier],
     video_enc: &crate::hardware::LadderEncoder,
     burn_in: Option<HlsBurnIn>,
 ) -> String {
-    let mut filter_parts = Vec::with_capacity(tiers.len() + 2);
-    let source = match burn_in {
+    build_hls_filter_complex_with_color(
+        tiers,
+        video_enc,
+        burn_in,
+        &crate::color::ColorPlan::LegacySdr,
+    )
+}
+
+fn build_hls_filter_complex_with_color(
+    tiers: &[RenditionTier],
+    video_enc: &crate::hardware::LadderEncoder,
+    burn_in: Option<HlsBurnIn>,
+    color: &crate::color::ColorPlan,
+) -> String {
+    let mut filter_parts = Vec::with_capacity(tiers.len() + 3);
+    let mut source = match burn_in {
         Some(HlsBurnIn::EmbeddedBitmap { stream_index }) => {
             // Pass the main video through after the subtitle stream ends and do
             // not hold the last bitmap on screen; `shortest=1` would truncate
@@ -421,6 +464,10 @@ fn build_hls_filter_complex(
         }
         None => "0:v",
     };
+    if let Some(tone_map) = color.tone_map_filter() {
+        filter_parts.push(format!("[{source}]{tone_map}[vtm]"));
+        source = "vtm";
+    }
     let split_labels: Vec<String> = (0..tiers.len()).map(|i| format!("v{i}")).collect();
     filter_parts.push(format!(
         "[{source}]split={}{}",
@@ -432,7 +479,7 @@ fn build_hls_filter_complex(
             .join("")
     ));
     for (i, tier) in tiers.iter().enumerate() {
-        filter_parts.push(tier_filter_chain(i, tier, video_enc));
+        filter_parts.push(tier_filter_chain_with_color(i, tier, video_enc, color));
     }
     filter_parts.join(";")
 }
@@ -441,12 +488,22 @@ fn build_hls_filter_complex(
 /// `start_hls_transcode` converts it to a tokio command.
 /// The per-tier filter chain: full-GPU `scale_vaapi` or the CPU chain (scale + pad +
 /// 8-bit format + optional hwupload).
+#[cfg(test)]
 fn tier_filter_chain(
     i: usize,
     tier: &RenditionTier,
     video_enc: &crate::hardware::LadderEncoder,
 ) -> String {
-    if video_enc.uses_gpu_ladder() {
+    tier_filter_chain_with_color(i, tier, video_enc, &crate::color::ColorPlan::LegacySdr)
+}
+
+fn tier_filter_chain_with_color(
+    i: usize,
+    tier: &RenditionTier,
+    video_enc: &crate::hardware::LadderEncoder,
+    color: &crate::color::ColorPlan,
+) -> String {
+    if video_enc.uses_gpu_ladder() && *color == crate::color::ColorPlan::LegacySdr {
         // Fix F: keep frames on the GPU — decode stays on the surface
         // (`-hwaccel_output_format vaapi`), `scale_vaapi` scales, the encoder
         // receives VAAPI frames; no download round-trip. `format=nv12` is required:
@@ -457,19 +514,21 @@ fn tier_filter_chain(
             h = tier.height,
         );
     }
-    // Force an explicit 8-bit 4:2:0 format in the graph: a high-bit-depth source
-    // survives `scale` unchanged, and NVENC may then pick p010le and fail
-    // `CreateInputBuffer`; the graph guarantees NV12 input for every encoder.
+    // The CPU chain forces an explicit pixel format in the graph: a high-bit-depth
+    // source survives `scale` unchanged, and NVENC may then pick a format the
+    // encoder rejects. HDR/10-bit plans select `yuv420p10le`; SDR forces `yuv420p`.
     format!(
-        "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p{upload}[v{i}out]",
+        "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format={fmt}{upload}[v{i}out]",
         w = tier.width,
         h = tier.height,
-        upload = video_enc.filter_suffix(),
+        fmt = color.output_pix_fmt(),
+        upload = video_enc.filter_suffix_for(color.is_ten_bit()),
     )
 }
 
 // Deliberate style exception (same as `TrickplayService::new`): one param per knob.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn build_hls_command(
     input: &Path,
     output_dir: &Path,
@@ -479,6 +538,31 @@ fn build_hls_command(
     start_seconds: f64,
     audio_channels: Option<i64>,
     filter_complex: &str,
+) -> std::process::Command {
+    build_hls_command_with_color(
+        input,
+        output_dir,
+        tiers,
+        video_enc,
+        audio,
+        start_seconds,
+        audio_channels,
+        filter_complex,
+        &crate::color::ColorPlan::LegacySdr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_hls_command_with_color(
+    input: &Path,
+    output_dir: &Path,
+    tiers: &[RenditionTier],
+    video_enc: &crate::hardware::LadderEncoder,
+    audio: HlsAudioMode,
+    start_seconds: f64,
+    audio_channels: Option<i64>,
+    filter_complex: &str,
+    color: &crate::color::ColorPlan,
 ) -> std::process::Command {
     let mut cmd = std::process::Command::new("ffmpeg");
 
@@ -496,7 +580,7 @@ fn build_hls_command(
         .args(video_enc.decode_flags());
     // Keep decoded frames on the GPU so `scale_vaapi` + the surface-fed encoder
     // never round-trip through RAM (VAAPI GPU ladder only).
-    if video_enc.uses_gpu_ladder() {
+    if video_enc.uses_gpu_ladder() && *color == crate::color::ColorPlan::LegacySdr {
         cmd.arg("-hwaccel_output_format").arg("vaapi");
     }
     cmd.args(&video_enc.input_flags)
@@ -515,7 +599,11 @@ fn build_hls_command(
         // targets the i-th VIDEO output; a bare index would hit an audio stream and
         // be silently dropped. Skipped for VAAPI, whose graph owns the input format.
         if video_enc.allows_pixel_format_override() {
-            cmd.arg(format!("-pix_fmt:v:{i}")).arg("yuv420p");
+            cmd.arg(format!("-pix_fmt:v:{i}"))
+                .arg(color.output_pix_fmt());
+        }
+        for (flag, value) in color.color_tags() {
+            cmd.arg(format!("{flag}:v:{i}")).arg(value);
         }
         // Mechanism-global device flags (e.g. `-gpu 0`, `-vaapi_device …`), applied
         // to every encoder instance.
@@ -1756,6 +1844,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
             gpu_ladder: true,
+            supports_10bit: false,
         };
 
         // Device CAN hw-decode AV1: GPU ladder stays, decode hwaccel stays.
@@ -1806,6 +1895,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
             gpu_ladder: true,
+            supports_10bit: false,
         };
 
         // AV1: CPU-chain fallback decodes in software (dav1d), keeps h264_vaapi.
@@ -2047,6 +2137,7 @@ mod tests {
             input_flags: Vec::new(),
             decode_hw: true,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2096,6 +2187,7 @@ mod tests {
             input_flags: Vec::new(),
             decode_hw: false,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2138,6 +2230,7 @@ mod tests {
             input_flags: Vec::new(),
             decode_hw: false,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2195,6 +2288,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2246,6 +2340,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
             gpu_ladder: true,
+            supports_10bit: false,
         };
         let chain = tier_filter_chain(0, &RENDITION_LADDER[0], &enc);
         assert!(
@@ -2302,6 +2397,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
             gpu_ladder: true,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2356,6 +2452,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: true,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2416,6 +2513,7 @@ mod tests {
             input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
             decode_hw: false,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -2512,6 +2610,7 @@ mod tests {
             input_flags: Vec::new(),
             decode_hw: false,
             gpu_ladder: false,
+            supports_10bit: false,
         };
         let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
         let mut handle = start_hls_transcode(
@@ -2838,5 +2937,103 @@ mod tests {
         write_positive_session(tmp.path());
         let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "exit 1");
         assert!(session_has_playable_content_with_ffprobe(tmp.path(), &fake).await);
+    }
+
+    #[test]
+    fn hdr_tone_map_graph_and_sdr_tags_are_emitted() {
+        use crate::color::ColorPlan;
+        let sw = crate::hardware::LadderEncoder::software();
+        let tiers = &RENDITION_LADDER[0..1];
+        let color = ColorPlan::for_source(
+            true,
+            false,
+            true,
+            Some("smpte2084"),
+            Some("bt2020"),
+            Some("bt2020nc"),
+            Some("tv"),
+            true,
+            None,
+        );
+        let graph = build_hls_filter_complex_with_color(tiers, &sw, None, &color);
+        assert!(
+            graph.contains("setparams=color_primaries=bt2020"),
+            "{graph}"
+        );
+        assert!(graph.contains("zscale=t=linear:npl=100"), "{graph}");
+        assert!(graph.contains("tonemap=tonemap=hable:desat=0"), "{graph}");
+        assert!(graph.contains("[vtm]split=1"), "{graph}");
+        let args: Vec<String> = build_hls_command_with_color(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            tiers,
+            &sw,
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            None,
+            &graph,
+            &color,
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(args.windows(2).any(|p| p == ["-pix_fmt:v:0", "yuv420p"]));
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["-color_primaries:v:0", "bt709"])
+        );
+        assert!(args.windows(2).any(|p| p == ["-color_trc:v:0", "bt709"]));
+        assert!(args.windows(2).any(|p| p == ["-colorspace:v:0", "bt709"]));
+        assert!(args.windows(2).any(|p| p == ["-color_range:v:0", "tv"]));
+    }
+
+    #[test]
+    fn hdr_passthrough_graph_uses_10bit_and_preserves_hdr_tags() {
+        use crate::color::ColorPlan;
+        let enc = crate::hardware::ladder_encoder_for_mechanism(
+            crate::hardware::Mechanism::Vaapi,
+            0,
+            crate::hardware::OutputCodec::Hevc,
+        )
+        .expect("veapi hevc")
+        .without_gpu_ladder();
+        let tiers = &RENDITION_LADDER[0..1];
+        let color = ColorPlan::for_source(
+            true,
+            true,
+            true,
+            Some("arib-std-b67"),
+            Some("bt2020"),
+            Some("bt2020nc"),
+            Some("tv"),
+            true,
+            None,
+        );
+        let graph = build_hls_filter_complex_with_color(tiers, &enc, None, &color);
+        assert!(!graph.contains("tonemap"), "{graph}");
+        assert!(graph.contains("format=yuv420p10le"), "{graph}");
+        assert!(graph.contains("format=p010le,hwupload"), "{graph}");
+        let args: Vec<String> = build_hls_command_with_color(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            tiers,
+            &enc,
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            None,
+            &graph,
+            &color,
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["-color_trc:v:0", "arib-std-b67"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|p| p == ["-color_primaries:v:0", "bt2020"])
+        );
     }
 }

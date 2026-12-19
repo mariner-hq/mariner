@@ -62,6 +62,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_HLS__FULL_GPU_LADDER",
     "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS",
     "MARINER_HLS__OUTPUT_VIDEO_CODEC",
+    "MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC",
     "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS",
     "MARINER_HLS__MAX_SESSION_BYTES",
     "MARINER_HLS__MAX_CACHE_BYTES",
@@ -75,6 +76,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS",
     "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS",
     "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT",
+    "MARINER_STREAMING__TONEMAP_ENABLED",
     "MARINER_TRICKPLAY__CACHE_DIR",
     "MARINER_TRICKPLAY__INTERVAL_SECONDS",
     "MARINER_TRICKPLAY__THUMB_WIDTH",
@@ -310,6 +312,10 @@ fn test_defaults() {
             config.hls.output_video_codec, "h264",
             "default hls.output_video_codec should be h264"
         );
+        assert_eq!(
+            config.hls.hdr_output_video_codec, "auto",
+            "default hls.hdr_output_video_codec should be auto"
+        );
         assert_eq!(config.hls.lookahead_limit_seconds, 0);
         assert_eq!(config.hls.max_session_bytes, 0);
         assert_eq!(config.hls.max_cache_bytes, 0);
@@ -331,6 +337,7 @@ fn test_defaults() {
         assert_eq!(config.streaming.startup_timeout_seconds, 10);
         assert_eq!(config.streaming.producer_stall_timeout_seconds, 300);
         assert_eq!(config.streaming.direct_transcode_max_concurrent, 2);
+        assert!(config.streaming.tonemap_enabled);
 
         assert!(
             config.hardware.encoding.enabled,
@@ -836,6 +843,22 @@ fn test_hls_env_vars() {
         );
     });
 
+    with_env_var("MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC", "hevc", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.hls.hdr_output_video_codec, "hevc",
+            "MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC should set hls.hdr_output_video_codec"
+        );
+    });
+
+    with_env_var("MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC", "vp9", || {
+        let err = Config::load(None).expect_err("an unknown HDR output codec is invalid");
+        assert!(
+            format!("{err}").contains("MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC"),
+            "the error should name the offending env var: {err}"
+        );
+    });
+
     with_env_var("MARINER_HLS__OUTPUT_VIDEO_CODEC", "vp9", || {
         let err = Config::load(None).expect_err("an unknown output codec is invalid");
         assert!(
@@ -906,6 +929,7 @@ fn test_hls_env_vars() {
         || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(config.streaming.direct_transcode_max_concurrent, 4);
+            assert!(config.streaming.tonemap_enabled);
         },
     );
     with_env_var(
@@ -918,6 +942,10 @@ fn test_hls_env_vars() {
             );
         },
     );
+    with_env_var("MARINER_STREAMING__TONEMAP_ENABLED", "false", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(!config.streaming.tonemap_enabled);
+    });
 }
 
 #[test]
@@ -1266,6 +1294,7 @@ max_concurrent_sessions = 2
 max_sessions_per_user = 1
 audio_passthrough_codecs = ["ac3", "eac3"]
 output_video_codec = "hevc"
+hdr_output_video_codec = "av1"
 lookahead_limit_seconds = 90
 max_session_bytes = 500000000
 max_cache_bytes = 2000000000
@@ -1281,6 +1310,7 @@ acquire_timeout_seconds = 25
 startup_timeout_seconds = 20
 producer_stall_timeout_seconds = 420
 direct_transcode_max_concurrent = 4
+tonemap_enabled = false
 
 [trickplay]
 cache_dir = "./data/trickplay"
@@ -1594,6 +1624,7 @@ field_enrichers = [{ name = "wikipedia" }]
             config.hls.output_video_codec, "hevc",
             "hls.output_video_codec should come from the [hls] section"
         );
+        assert_eq!(config.hls.hdr_output_video_codec, "av1");
         assert_eq!(config.hls.lookahead_limit_seconds, 90);
         assert_eq!(config.hls.max_session_bytes, 500_000_000);
         assert_eq!(config.hls.max_cache_bytes, 2_000_000_000);
@@ -1616,6 +1647,7 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(config.streaming.startup_timeout_seconds, 20);
         assert_eq!(config.streaming.producer_stall_timeout_seconds, 420);
         assert_eq!(config.streaming.direct_transcode_max_concurrent, 4);
+        assert!(!config.streaming.tonemap_enabled);
 
         assert_eq!(
             config.trickplay.cache_dir,
@@ -2049,6 +2081,7 @@ fn every_editable_setting_round_trips_get_and_set() {
                 serde_json::json!(["ac3", "dts"]),
             ),
             ("hls.output_video_codec", serde_json::json!("hevc")),
+            ("hls.hdr_output_video_codec", serde_json::json!("av1")),
             ("remux.max_concurrent", serde_json::json!(4)),
             ("remux.ttl_seconds", serde_json::json!(86400)),
             ("streaming.acquire_timeout_seconds", serde_json::json!(20)),
@@ -2061,6 +2094,7 @@ fn every_editable_setting_round_trips_get_and_set() {
                 "streaming.direct_transcode_max_concurrent",
                 serde_json::json!(3),
             ),
+            ("streaming.tonemap_enabled", serde_json::json!(false)),
             ("oidc.auto_provision", serde_json::json!(false)),
             ("enrichment.metadata_language", serde_json::json!("de-DE")),
             ("enrichment.probe_enabled", serde_json::json!(false)),
@@ -2149,6 +2183,9 @@ fn registry_validates_ranges_and_types() {
         ),
         ("hls.output_video_codec", serde_json::json!("vp9")),
         ("hls.output_video_codec", serde_json::json!("")),
+        ("hls.hdr_output_video_codec", serde_json::json!("vp9")),
+        ("hls.hdr_output_video_codec", serde_json::json!("")),
+        ("streaming.tonemap_enabled", serde_json::json!("yes")),
         ("remux.max_concurrent", serde_json::json!(0)),
         ("remux.ttl_seconds", serde_json::json!(30)),
         ("streaming.acquire_timeout_seconds", serde_json::json!(0)),

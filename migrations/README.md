@@ -55,6 +55,8 @@ timestamped filename in version order:
 | `20261215000001_metadata_refresh_state.sql` | scheduled metadata refresh state |
 | `20261218000001_scanner_identity_collisions_and_episode_gaps.sql` | relink identity, present-only episode uniqueness, collision records, provider episode gaps |
 | `20261219000001_hash_opaque_tokens.sql` | invalidate legacy plaintext tokens; add share-token management id |
+| `20261219000002_media_color_metadata.sql` | additive color-space/range and HDR side-data columns on `media_technical_info` |
+| `20261219000003_download_hdr.sql` | record requested HDR flag and delivered dynamic range on `downloads` |
 
 The events sidecar has its own migration set under `migrations/events/`:
 

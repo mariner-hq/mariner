@@ -140,7 +140,7 @@ FROM debian:trixie-slim AS runtime-deps
 # libva2/mesa-va-drivers + codec libs — the distro runtime deps of the
 # (dynamically-linked) ffmpeg artifact: VAAPI stack, oneVPL (QSV) runtime,
 # x264/x265/lame/opus/…, plus libass/libaom for subtitle burn-in and software
-# AV1. fontconfig + DejaVu give libass a font to render.
+# AV1, and libzimg2 for HDR zscale tone mapping. fontconfig + DejaVu give libass a font to render.
 # libzstd1, passwd — transitive base-image dependencies (via apt/curl and
 # login.defs/shadow-utils). `apt-get install` does not upgrade an
 # already-installed package just because the repo has a newer revision, so
@@ -156,7 +156,7 @@ RUN apt-get update \
         curl \
         libva2 libva-drm2 mesa-va-drivers libdrm2 \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
-        libass9 libaom3 fontconfig fonts-dejavu-core \
+        libass9 libaom3 libzimg2 fontconfig fonts-dejavu-core \
         libzstd1 \
         passwd \
         libc6 libc-bin \

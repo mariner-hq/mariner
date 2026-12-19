@@ -48,6 +48,7 @@ function mockHlsSession(overrides: Partial<HlsSessionResponse> = {}): HlsSession
     active_tiers: ["1080p", "720p"],
     duration_seconds: 2_590,
     start_seconds: 0,
+    delivered_mode: "sdr",
     ...overrides,
   };
 }
@@ -111,6 +112,23 @@ describe("useHlsSession", () => {
   it("does not mint for an empty item id", async () => {
     renderHook(() => useHlsSession("", 0, "hls"), { wrapper: wrapper() });
     expect(hlsGetMock).not.toHaveBeenCalled();
+  });
+
+  it("sends hdr=true only when the explicit HDR mode is requested", async () => {
+    hlsGetMock.mockResolvedValue(apiOk(mockHlsSession()));
+    const { rerender } = renderHook(
+      ({ hdr }: { hdr: boolean }) => useHlsSession("item-1", 0, "hls", false, null, hdr),
+      { initialProps: { hdr: false }, wrapper: wrapper() },
+    );
+    await waitFor(() => expect(hlsGetMock).toHaveBeenCalledTimes(1));
+    expect(hlsGetMock.mock.calls[0][1]).not.toHaveProperty("hdr");
+
+    rerender({ hdr: true });
+    await waitFor(() => expect(hlsGetMock).toHaveBeenCalledTimes(2));
+    expect(hlsGetMock).toHaveBeenLastCalledWith(
+      "item-1",
+      expect.objectContaining({ hdr: true }),
+    );
   });
 });
 

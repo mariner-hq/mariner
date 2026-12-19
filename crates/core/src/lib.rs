@@ -92,15 +92,16 @@ pub mod shutdown;
 pub mod system;
 pub mod util;
 
+pub use mariner_media::color::{ColorPlan, HdrTransfer};
 pub use mariner_media::config::{
     HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, StreamingConfig,
     SubtitlesConfig, TrickplayConfig,
 };
 pub use mariner_media::hardware::{
-    AUTO_DETECT_CANDIDATES, AccelPlan, LadderEncoder, Mechanism, OutputCodec, accel_plan,
-    decode_probe_plan, detect_devices, h264_encoder, h264_encoder_for, ladder_encoder_for,
-    ladder_encoder_for_mechanism, probe_codec_decode, probe_h264_decode, probe_ladder_encoder,
-    vaapi_device,
+    AUTO_DETECT_CANDIDATES, AccelPlan, HdrOutputCodec, LadderEncoder, Mechanism, OutputCodec,
+    accel_plan, decode_probe_plan, detect_devices, h264_encoder, h264_encoder_for,
+    ladder_encoder_for, ladder_encoder_for_mechanism, probe_codec_decode, probe_h264_decode,
+    probe_ladder_encoder, probe_ladder_encoder_10bit, probe_tonemap_filters, vaapi_device,
 };
 pub use mariner_media::hls::RenditionTier;
 pub use mariner_media::hls::touch_session_dir;
@@ -130,7 +131,8 @@ pub use mariner_types::{
     WebhookConfigId,
 };
 pub use mariner_types::{
-    SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_supported_metadata_language,
+    SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_hdr_transfer,
+    is_high_bit_depth_pix_fmt, is_hlg_transfer, is_pq_transfer, is_supported_metadata_language,
     normalize_language, normalize_name, romanize, romanize_checked,
 };
 pub use parental::ContentRestriction;

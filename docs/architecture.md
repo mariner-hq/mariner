@@ -544,6 +544,13 @@ erDiagram
         TEXT video_pix_fmt "e.g. yuv420p10le"
         TEXT color_transfer "HDR detection"
         TEXT color_primaries
+        TEXT color_space
+        TEXT color_range
+        TEXT mastering_display "JSON side data"
+        INTEGER max_content_light_level
+        INTEGER max_frame_average_light_level
+        INTEGER dolby_vision_profile
+        INTEGER dolby_vision_level
         TEXT audio_codec
         INTEGER audio_channels
         INTEGER audio_sample_rate
@@ -1688,6 +1695,7 @@ setting) and write the picked device id.
 | `seek_back_grace_seconds` | `u64` | `0` | Protected history floor behind the furthest-behind active reader (0 = no extra floor, otherwise at least 60); env `MARINER_HLS__SEEK_BACK_GRACE_SECONDS` |
 | `audio_passthrough_codecs` | `String[]` | `[]` | Source audio codecs whose bitstream the ladder copies into every variant instead of re-encoding to 128k AAC, preserves 5.1 where the CLIENT can play it; the master `CODECS` reflects the real codec so hls.js filters for engines that can't; dts/truehd stay AAC; env `MARINER_HLS__AUDIO_PASSTHROUGH_CODECS` (comma-separated). **Empty by default (Issue 12):** desktop Chrome's MSE has no AC-3, so a non-empty whitelist makes hls.js filter out every variant and playback hangs, set `["ac3", "eac3"]` only for clients that can carry the bitstream (Safari, TV apps) |
 | `output_video_codec` | `String` | `"h264"` | The HLS ladder's output video codec: `h264` (always-available default), `hevc`, or `av1`; HEVC/AV1 are hardware-only and per-codec-probed at startup, falling back to the H.264 ladder when the mechanism can't encode them; restart to apply; env `MARINER_HLS__OUTPUT_VIDEO_CODEC` |
+| `hdr_output_video_codec` | `String` | `"auto"` | Codec for explicit HDR/10-bit HLS requests: `off`, `auto` (hardware HEVC 10-bit then AV1), `hevc`, or `av1`; hardware-only streaming, falls back to SDR tone-mapping when unavailable; restart to apply; env `MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC` |
 
 **`[remux]` section:** the mkv→fMP4 **Direct
 Stream** cache between direct play and transcode. Sources whose codecs the
@@ -1728,6 +1736,29 @@ apply; wrong values are rejected at the config/env/settings boundary.
 | `startup_timeout_seconds` | `u64` | `10` | Upper bound on waiting for the first output: HLS master playlist/child exit and direct HTTP transcode first stdout byte. Returns immediately once output is ready. Range 1–60; env `MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS` |
 | `producer_stall_timeout_seconds` | `u64` | `300` | Two-signal stall watchdog for live producers (no output progress **and** no child CPU progress); applies to HLS, remux, and direct HTTP transcode. Disabled when no reliable CPU reading exists. Range 30–3600; env `MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS` |
 | `direct_transcode_max_concurrent` | `usize` | `2` | Maximum concurrent direct HTTP `/stream` transcode sessions (HLS and remux keep their own caps). Range 1–64; env `MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT` |
+| `tonemap_enabled` | `bool` | `true` | Automatically tone-map HDR sources to BT.709 SDR for HLS, direct transcode, and prepared downloads; false keeps the pre-HDR 8-bit behavior and disables HDR output; env `MARINER_STREAMING__TONEMAP_ENABLED` |
+
+**HDR tone mapping (2026-12-19).** `streaming.tonemap_enabled` (default true)
+runs the CPU `zscale`/`tonemap` chain (setparams → linear → `hable` curve →
+BT.709 limited-range 8-bit with error-diffusion dither) automatically for HDR
+(PQ/HLG or Dolby Vision base-layer) sources on HLS, direct `/stream`, and
+prepared downloads, tagging the output BT.709. Disabled preserves the pre-HDR
+8-bit behavior. An explicit `hdr=true` opt-in requests 10-bit/HDR output
+(HEVC/AV1 only, never H.264): HLS streaming is hardware-only and governed by
+`hls.hdr_output_video_codec` (`off|auto|hevc|av1`, default `auto` = hardware
+HEVC 10-bit then AV1; `auto`/pinned candidates are verified by startup 8-bit
+and 10-bit probes), while prepared downloads may use software HEVC/AV1. A
+failed HDR ladder falls back to SDR tone-mapping, and HLS/stream/download
+responses expose the delivered dynamic range. The startup probe checks that
+`zscale` and `tonemap` exist; missing filters fail HDR tone-map requests
+explicitly while SDR keeps working. Probe metadata adds `color_space`,
+`color_range`, mastering-display JSON, max content/frame-average light levels,
+and Dolby Vision profile/level (`PROBE_VERSION = 2`, additive migration); the
+web player offers an explicit per-playback HDR/10-bit toggle only when the
+source is HDR/high-bit-depth, the server reports HDR output capability, and
+the browser passes conservative decode + display-capability checks. Party and
+guest HDR toggling, seamless pre-warm switching (blocked by the one-session
+default cap), and trickplay tone-mapping are deferred.
 
 The direct-transcode service owns one lease per stream (child session,
 semaphore permit, bounded stderr tail, and armed stall watchdog); the lease is

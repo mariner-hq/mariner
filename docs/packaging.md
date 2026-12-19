@@ -32,7 +32,8 @@ The runtime image contains:
 
 - The `mariner` binary, with SQLite linked in.
 - The built web client, served at `/`.
-- Dynamically linked `ffmpeg` and `ffprobe` from the `mariner-ffmpeg` image.
+- Dynamically linked `ffmpeg` and `ffprobe` from the `mariner-ffmpeg` image
+  (including libzimg2 for HDR `zscale` tone mapping).
 - VAAPI, QSV, and Intel oneVPL runtime libraries. NVIDIA uses the host
   driver.
 - `ca-certificates`.

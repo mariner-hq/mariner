@@ -4343,6 +4343,8 @@ export interface components {
         /** @description The download options for an item: original file, quality ladder and codecs. */
         DownloadOptionsResponse: {
             codecs: components["schemas"]["DownloadCodecResponse"][];
+            /** @description Whether the server can encode an HDR/10-bit prepared copy. */
+            hdr_available: boolean;
             original?: null | components["schemas"]["DownloadOriginalResponse"];
             tiers: components["schemas"]["DownloadTierResponse"][];
         };
@@ -4372,6 +4374,8 @@ export interface components {
             unit: string;
         };
         DownloadRequest: {
+            /** @description Explicitly request HDR/10-bit output (default false = SDR tone-mapped). */
+            hdr?: boolean;
             /** @description An existing subtitle track to burn in. Omitted = none. */
             subtitle_track_id?: string | null;
             /** @description Quality tier name (from the options endpoint). Omitted = 720p. */
@@ -4385,6 +4389,8 @@ export interface components {
             container: string;
             /** Format: int64 */
             created_at: number;
+            /** @description Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`). */
+            delivered_mode: string;
             /** @description The device that requested it (cosmetic snapshot). */
             device_label?: string | null;
             /** @description The preparation's failure reason, when it failed. */
@@ -4402,6 +4408,8 @@ export interface components {
             expires_at?: number | null;
             /** Format: int64 */
             file_size?: number | null;
+            /** @description Whether HDR/10-bit output was requested. */
+            hdr: boolean;
             id: string;
             job_id?: string | null;
             media_item_id: string;
@@ -4693,6 +4701,8 @@ export interface components {
          */
         HlsSessionResponse: {
             active_tiers: string[];
+            /** @description Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`). */
+            delivered_mode: string;
             /**
              * Format: double
              * @description Total item duration in seconds (probed) — the player uses this as the
@@ -6509,6 +6519,12 @@ export interface components {
          */
         TechnicalInfoResponse: {
             audio_tracks: components["schemas"]["AudioTrackResponse"][];
+            /** @description Whether the server has a passing HDR/10-bit output path. */
+            hdr_output_available: boolean;
+            /** @description Best available HDR output codec (`hevc`/`av1`), when available. */
+            hdr_output_codec?: string | null;
+            /** @description Whether the primary video stream is higher than 8-bit depth. */
+            high_bit_depth: boolean;
             /**
              * Format: int64
              * @description Consecutive failures for the current file version.
@@ -6518,6 +6534,8 @@ export interface components {
             probe_error?: string | null;
             /** @description `pending`, `ok`, or `failed` (terminal for this file). */
             probe_state: components["schemas"]["ProbeStateResponse"];
+            /** @description Whether the primary video stream is HDR (PQ/HLG or Dolby Vision). */
+            source_hdr: boolean;
             subtitle_tracks: components["schemas"]["SubtitleTrackResponse"][];
             summary?: null | components["schemas"]["TechnicalSummaryResponse"];
         };
@@ -6534,12 +6552,23 @@ export interface components {
             /** Format: int64 */
             audio_sample_rate?: number | null;
             color_primaries?: string | null;
+            color_range?: string | null;
+            color_space?: string | null;
             color_transfer?: string | null;
             container?: string | null;
             /** Format: int64 */
             created_at: number;
+            /** Format: int64 */
+            dolby_vision_level?: number | null;
+            /** Format: int64 */
+            dolby_vision_profile?: number | null;
             /** Format: double */
             duration_seconds?: number | null;
+            mastering_display?: string | null;
+            /** Format: int64 */
+            max_content_light_level?: number | null;
+            /** Format: int64 */
+            max_frame_average_light_level?: number | null;
             /** Format: int64 */
             resolution_height?: number | null;
             /** Format: int64 */
@@ -11161,6 +11190,8 @@ export interface operations {
                 client_session_id?: string;
                 /** @description Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead. */
                 subtitle_track_id?: string;
+                /** @description Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default. */
+                hdr?: boolean;
             };
             header?: never;
             path: {
@@ -11741,6 +11772,8 @@ export interface operations {
                 audio_codec?: string;
                 /** @description Remux only: the playhead to anchor the remux at (resume/far-seek). Omitted or 0 = from the start. */
                 start_seconds?: number;
+                /** @description Explicit HDR/10-bit opt-in for transcodes (default false = SDR tone-mapped). */
+                hdr?: boolean;
             };
             header?: never;
             path: {

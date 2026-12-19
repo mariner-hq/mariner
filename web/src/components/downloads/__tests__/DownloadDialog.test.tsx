@@ -20,6 +20,7 @@ const mocks = createClientMocks(clientRef.current!);
 const tiersMock = mocks("downloads.items.download.options.get");
 const tracksMock = mocks("subtitles.items.subtitles.get");
 const startMock = mocks("downloads.items.download.post");
+const technicalMock = mocks("items.technical_info.get");
 
 describe("DownloadDialog", () => {
   beforeEach(() => {
@@ -96,6 +97,69 @@ describe("DownloadDialog", () => {
 
     await vi.waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
     expect(startMock.mock.calls[0][1]).toMatchObject({ subtitle_track_id: "sub-pgs" });
+  });
+
+  it("offers HDR for an HDR source when HEVC is chosen and sends hdr=true", async () => {
+    startMock.mockResolvedValue(apiOk({ id: "dl-1" }));
+    tiersMock.mockResolvedValue(
+      apiOk({
+        tiers: [{ name: "720p", width: 1280, height: 720, video_bitrate_kbps: 2800 }],
+        codecs: [
+          { video_codec: "h264", container: "mp4", label: "H.264" },
+          { video_codec: "hevc", container: "mp4", label: "H.265 / HEVC" },
+        ],
+        hdr_available: true,
+        original: null,
+      }),
+    );
+    technicalMock.mockResolvedValue(
+      apiOk({
+        probe_state: "ok",
+        probe_attempts: 0,
+        probe_error: null,
+        summary: {
+          container: "matroska",
+          video_codec: "hevc",
+          audio_codec: "aac",
+          container_format: "matroska",
+          video_profile: "Main 10",
+          video_pix_fmt: "yuv420p10le",
+          color_transfer: "smpte2084",
+          color_primaries: "bt2020",
+          audio_channels: 2,
+          audio_sample_rate: 48000,
+          resolution_width: 3840,
+          resolution_height: 2160,
+          duration_seconds: 120,
+          created_at: 0,
+          updated_at: 0,
+        },
+        source_hdr: true,
+        high_bit_depth: true,
+        hdr_output_available: true,
+        hdr_output_codec: "hevc",
+        audio_tracks: [],
+        subtitle_tracks: [],
+      }),
+    );
+    renderWithProvider(<DownloadDialog item={mockItems[0]} onClose={() => {}} />);
+
+    const more = await screen.findByRole("button", { name: strings.downloads.moreOptions });
+    fireEvent.click(more);
+    fireEvent.change(await screen.findByLabelText(strings.downloads.codec), {
+      target: { value: "hevc" },
+    });
+    const checkbox = await screen.findByRole("checkbox", { name: strings.player.hdr });
+    fireEvent.click(checkbox);
+    const start = screen.getByRole("button", { name: "Start download" });
+    await vi.waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+
+    await vi.waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
+    expect(startMock.mock.calls[0][1]).toMatchObject({
+      video_codec: "hevc",
+      hdr: true,
+    });
   });
 
   it("surfaces an error when the options cannot be loaded", async () => {

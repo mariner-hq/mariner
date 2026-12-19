@@ -98,6 +98,7 @@ impl PartySessionOps for FakeOps {
                     session_dir: PathBuf::from("/tmp/party-test"),
                     master_playlist_path: PathBuf::from("/tmp/party-test/master.m3u8"),
                     tiers: vec![],
+                    delivered_mode: "sdr".to_owned(),
                 },
                 start_seconds: options.start_seconds,
                 duration_seconds: 7_200.0,

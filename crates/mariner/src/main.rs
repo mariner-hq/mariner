@@ -597,6 +597,100 @@ async fn run() {
     };
     tracing::info!(av1_hw_decode, "HLS AV1 hardware decode");
 
+    // HDR tone-mapping capabilities: probe the CPU zscale/tonemap filters and
+    // resolve the hardware 10-bit HDR encoder for explicit HDR requests.
+    let tonemap_filters_available = match mariner_core::probe_tonemap_filters().await {
+        Ok(()) => true,
+        Err(reason) => {
+            tracing::warn!(
+                error = %reason,
+                "HDR tone-mapping filters unavailable; HDR tone-map requests will fail"
+            );
+            false
+        }
+    };
+    let hdr_output_pref = mariner_core::HdrOutputCodec::parse(&config.hls.hdr_output_video_codec)
+        .unwrap_or(mariner_core::HdrOutputCodec::DEFAULT);
+    let mut hdr_encoder: Option<LadderEncoder> = None;
+    if config.streaming.tonemap_enabled && encode_reason.is_none() && encode_mechanism.is_active() {
+        for codec in hdr_output_pref.codecs() {
+            let Some(enc) =
+                mariner_core::ladder_encoder_for_mechanism(encode_mechanism, encode_device, *codec)
+            else {
+                continue;
+            };
+            if !enc.is_hardware() {
+                continue;
+            }
+            match mariner_core::probe_ladder_encoder(&enc, config.hardware.probe).await {
+                Ok(()) => {
+                    match mariner_core::probe_ladder_encoder_10bit(&enc, config.hardware.probe)
+                        .await
+                    {
+                        Ok(()) => {
+                            tracing::info!(
+                                codec = codec.label(),
+                                encoder = enc.name,
+                                "HLS HDR output codec verified (10-bit)"
+                            );
+                            hdr_encoder = Some(enc);
+                            break;
+                        }
+                        Err(reason) => tracing::warn!(
+                            codec = codec.label(),
+                            encoder = enc.name,
+                            error = %reason,
+                            "HDR output codec lacks 10-bit support; trying next"
+                        ),
+                    }
+                }
+                Err(reason) => tracing::warn!(
+                    codec = codec.label(),
+                    encoder = enc.name,
+                    error = %reason,
+                    "HDR output codec unavailable; trying next"
+                ),
+            }
+        }
+    }
+    // Direct-transcode HDR hardware codecs: only NVENC/VAAPI are wired there.
+    let mut direct_hdr_codecs: Vec<mariner_core::OutputCodec> = Vec::new();
+    if config.streaming.tonemap_enabled
+        && encode_reason.is_none()
+        && matches!(encode_mechanism, Mechanism::Nvenc | Mechanism::Vaapi)
+    {
+        for codec in [
+            mariner_core::OutputCodec::Hevc,
+            mariner_core::OutputCodec::Av1,
+        ] {
+            let Some(enc) =
+                mariner_core::ladder_encoder_for_mechanism(encode_mechanism, encode_device, codec)
+            else {
+                continue;
+            };
+            if !enc.is_hardware() {
+                continue;
+            }
+            let ok = mariner_core::probe_ladder_encoder(&enc, config.hardware.probe)
+                .await
+                .is_ok()
+                && mariner_core::probe_ladder_encoder_10bit(&enc, config.hardware.probe)
+                    .await
+                    .is_ok();
+            if ok {
+                direct_hdr_codecs.push(codec);
+            }
+        }
+    }
+    tracing::info!(
+        tonemap_enabled = config.streaming.tonemap_enabled,
+        tonemap_filters_available,
+        hdr_output_codec = ?config.hls.hdr_output_video_codec,
+        hls_hdr_encoder = hdr_encoder.as_ref().map(|enc| enc.name),
+        direct_hdr_codecs = ?direct_hdr_codecs.iter().map(|c| c.label()).collect::<Vec<_>>(),
+        "HDR tone-mapping capability"
+    );
+
     let trickplay_svc = build_trickplay_service(
         pool.clone(),
         &config,
@@ -627,7 +721,12 @@ async fn run() {
             Duration::from_secs(config.streaming.startup_timeout_seconds),
             Duration::from_secs(config.streaming.producer_stall_timeout_seconds),
         )
-        .with_shutdown(media_shutdown.clone());
+        .with_shutdown(media_shutdown.clone())
+        .with_tonemap(
+            config.streaming.tonemap_enabled,
+            tonemap_filters_available,
+            direct_hdr_codecs.clone(),
+        );
     // Per-library mount circuit breaker: fail fast on a hung/dead mount. Shared
     // by browse (503 when offline) and the scanner (probe before a walk).
     let mount_health = mariner_core::services::MountHealth::new(pool.clone());
@@ -784,18 +883,32 @@ async fn run() {
             download_encoders,
             &events,
         )
+        .with_tonemap(config.streaming.tonemap_enabled, tonemap_filters_available)
         .with_subtitle_service(subtitle_service.clone()),
     );
 
     // Replace the software-only AppState default with the configured encoder.
     state = state.with_hls(
-        wire_hls_service(&config, hls_encoder, av1_hw_decode)
-            .with_shutdown(media_shutdown.clone())
-            .with_subtitle_service(subtitle_service),
+        wire_hls_service(
+            &config,
+            hls_encoder,
+            av1_hw_decode,
+            hdr_encoder.clone(),
+            tonemap_filters_available,
+        )
+        .with_shutdown(media_shutdown.clone())
+        .with_subtitle_service(subtitle_service),
     );
 
     // Replace the stock AppState default with the configured remux limits.
     state = state.with_remux(wire_remux_service(&config).with_shutdown(media_shutdown.clone()));
+
+    // Boot-resolved HDR output capability for technical-info reads.
+    let hdr_available = config.streaming.tonemap_enabled && hdr_encoder.is_some();
+    let hdr_codec = hdr_encoder.as_ref().map(|enc| enc.codec.label().to_owned());
+    state.technical_info_service = state
+        .technical_info_service
+        .with_hdr_output(hdr_available, hdr_codec);
 
     // Local artwork cache behind the fetch-through proxy and the enrichment
     // prefetch hook.
@@ -1756,7 +1869,13 @@ fn build_subtitle_providers(
 
 /// HLS service with the configured cache dir, TTL and resolved encoder, replacing
 /// the software-only AppState default.
-fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool) -> HlsService {
+fn wire_hls_service(
+    config: &Config,
+    encoder: LadderEncoder,
+    av1_hw_decode: bool,
+    hdr_encoder: Option<LadderEncoder>,
+    tonemap_filters_available: bool,
+) -> HlsService {
     // The constructor creates the cache dir and canonicalizes it for the traversal
     // guard.
     let encoder_name = encoder.name;
@@ -1782,6 +1901,8 @@ fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool
         Duration::from_secs(config.streaming.startup_timeout_seconds),
     )
     .with_encoder(encoder)
+    .with_hdr_encoder(hdr_encoder)
+    .with_tonemap(config.streaming.tonemap_enabled, tonemap_filters_available)
     .with_gpu_ladder(config.hls.full_gpu_ladder)
     .with_audio_passthrough(config.hls.audio_passthrough_codecs.clone())
     .with_av1_gpu_ladder(av1_hw_decode);

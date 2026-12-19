@@ -29,6 +29,10 @@ pub struct Download {
     pub audio_codec: String,
     /// Burned-in subtitle track, if any (provenance, no FK).
     pub subtitle_track_id: Option<SubtitleId>,
+    /// Whether HDR/10-bit output was explicitly requested.
+    pub hdr: bool,
+    /// Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`).
+    pub delivered_mode: String,
     /// Stable hash over the rendition fields — the reuse/dedupe key.
     pub rendition_hash: String,
 
@@ -68,6 +72,8 @@ pub struct DownloadWithUser {
     pub video_codec: String,
     pub audio_codec: String,
     pub subtitle_track_id: Option<SubtitleId>,
+    pub hdr: bool,
+    pub delivered_mode: String,
     pub rendition_hash: String,
     pub file_path: Option<String>,
     pub file_size: Option<i64>,
@@ -100,6 +106,8 @@ pub struct NewDownload {
     pub video_codec: String,
     pub audio_codec: String,
     pub subtitle_track_id: Option<SubtitleId>,
+    pub hdr: bool,
+    pub delivered_mode: String,
     pub rendition_hash: String,
     pub estimated_bytes: i64,
     pub created_at: i64,

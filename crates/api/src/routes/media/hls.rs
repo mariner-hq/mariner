@@ -60,6 +60,9 @@ pub(crate) struct HlsStartQuery {
     /// video. Omitted / none = no burn-in.
     #[serde(default)]
     pub(crate) subtitle_track_id: Option<String>,
+    /// Explicit HDR/10-bit opt-in (default false = SDR tone-mapped).
+    #[serde(default)]
+    pub(crate) hdr: bool,
 }
 
 /// Query parameters for ending an HLS session. `client_session_id` lets the
@@ -84,7 +87,8 @@ pub(crate) struct HlsEndQuery {
         ("id" = String, Path, description = "Media item ID"),
         ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
         ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running."),
-        ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.")
+        ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead."),
+        ("hdr" = Option<bool>, Query, description = "Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default.")
     ),
     responses(
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
@@ -159,6 +163,7 @@ async fn start_hls_session(
                 party_id: None,
                 per_user_permit_key: None,
                 subtitle_track_id,
+                hdr: query.hdr,
             },
         )
         .await?;

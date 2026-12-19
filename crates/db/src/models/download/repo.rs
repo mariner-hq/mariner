@@ -11,8 +11,8 @@ use sqlx::{Sqlite, SqlitePool};
 
 const DOWNLOAD_COLUMNS: &str = "id, user_id, media_item_id, job_id, device_id, device_label, \
      requested_session_id, tier_name, width, height, video_bitrate_kbps, container, video_codec, \
-     audio_codec, subtitle_track_id, rendition_hash, file_path, file_size, estimated_bytes, \
-     created_at, ready_at, expires_at";
+     audio_codec, subtitle_track_id, hdr, delivered_mode, rendition_hash, file_path, file_size, \
+     estimated_bytes, created_at, ready_at, expires_at";
 
 fn text(value: impl ToString) -> SqlValue {
     SqlValue::text(value.to_string())
@@ -47,6 +47,8 @@ pub async fn insert(
                 "video_codec",
                 "audio_codec",
                 "subtitle_track_id",
+                "hdr",
+                "delivered_mode",
                 "rendition_hash",
                 "estimated_bytes",
                 "created_at",
@@ -72,6 +74,8 @@ pub async fn insert(
                         .as_ref()
                         .map(crate::SubtitleId::as_str),
                 ),
+                SqlValue::integer(i64::from(new.hdr)),
+                text(&new.delivered_mode),
                 text(&new.rendition_hash),
                 SqlValue::integer(new.estimated_bytes),
                 SqlValue::integer(new.created_at),
@@ -97,6 +101,8 @@ pub async fn insert(
         video_codec: new.video_codec.clone(),
         audio_codec: new.audio_codec.clone(),
         subtitle_track_id: new.subtitle_track_id.clone(),
+        hdr: new.hdr,
+        delivered_mode: new.delivered_mode.clone(),
         rendition_hash: new.rendition_hash.clone(),
         file_path: None,
         file_size: None,
@@ -432,7 +438,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelE
         "SELECT d.id, d.user_id, d.media_item_id, d.job_id, d.device_id, d.device_label, \
                 d.requested_session_id, d.tier_name, d.width, d.height, \
                 d.video_bitrate_kbps, d.container, d.video_codec, d.audio_codec, \
-                d.subtitle_track_id, d.rendition_hash, d.file_path, \
+                d.subtitle_track_id, d.hdr, d.delivered_mode, d.rendition_hash, d.file_path, \
                 d.file_size, d.estimated_bytes, d.created_at, d.ready_at, d.expires_at, \
                 u.username, j.status AS job_status, j.waiting_reason AS job_waiting_reason \
          FROM downloads d JOIN users u ON u.id = d.user_id \

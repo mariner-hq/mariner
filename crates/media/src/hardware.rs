@@ -97,6 +97,45 @@ impl OutputCodec {
             OutputCodec::Av1 => "av1",
         }
     }
+
+    /// Whether the codec can encode 10-bit video in practice.
+    pub fn supports_10bit(self) -> bool {
+        matches!(self, OutputCodec::Hevc | OutputCodec::Av1)
+    }
+}
+
+/// HDR output codec selection for explicit HDR/10-bit HLS requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HdrOutputCodec {
+    Off,
+    /// Try hardware HEVC 10-bit, then hardware AV1 10-bit.
+    Auto,
+    Hevc,
+    Av1,
+}
+
+impl HdrOutputCodec {
+    pub const DEFAULT: HdrOutputCodec = HdrOutputCodec::Auto;
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "auto" => Some(Self::Auto),
+            "hevc" | "h265" => Some(Self::Hevc),
+            "av1" => Some(Self::Av1),
+            _ => None,
+        }
+    }
+
+    /// Codec candidates in preference order.
+    pub fn codecs(self) -> &'static [OutputCodec] {
+        match self {
+            Self::Off => &[],
+            Self::Auto => &[OutputCodec::Hevc, OutputCodec::Av1],
+            Self::Hevc => &[OutputCodec::Hevc],
+            Self::Av1 => &[OutputCodec::Av1],
+        }
+    }
 }
 
 /// A resolved video encoder for the HLS ladder (codec × mechanism): the software
@@ -140,6 +179,9 @@ pub struct LadderEncoder {
     /// Whether the ladder keeps frames on the GPU end-to-end (`scale_vaapi`, no
     /// download → CPU scale → `hwupload` round-trip). VAAPI only.
     pub gpu_ladder: bool,
+    /// Whether this encoder has a verified 10-bit encode path (always false for
+    /// H.264; verified by a startup probe for hardware HEVC/AV1).
+    pub supports_10bit: bool,
 }
 
 impl LadderEncoder {
@@ -154,6 +196,7 @@ impl LadderEncoder {
             input_flags: Vec::new(),
             decode_hw: false,
             gpu_ladder: false,
+            supports_10bit: false,
         }
     }
 
@@ -167,11 +210,32 @@ impl LadderEncoder {
     /// The filter-graph suffix that feeds this mechanism, appended after the
     /// scale/format chain; empty when CPU frames feed the encoder directly.
     pub fn filter_suffix(&self) -> &'static str {
+        self.filter_suffix_for(false)
+    }
+
+    /// Like [`filter_suffix`](Self::filter_suffix), with the surface format for
+    /// 10-bit output (`p010le`) when `ten_bit` is true.
+    pub fn filter_suffix_for(&self, ten_bit: bool) -> &'static str {
         if self.is_hardware_surface_encoder() {
-            ",format=nv12,hwupload"
+            if ten_bit {
+                ",format=p010le,hwupload"
+            } else {
+                ",format=nv12,hwupload"
+            }
         } else {
             ""
         }
+    }
+
+    /// Whether a startup 10-bit encode probe proved this encoder can emit 10-bit.
+    pub fn ten_bit_capable(&self) -> bool {
+        self.supports_10bit && self.codec.supports_10bit()
+    }
+
+    /// Record the 10-bit probe verdict.
+    pub fn with_10bit(mut self, supported: bool) -> Self {
+        self.supports_10bit = supported;
+        self
     }
 
     /// Whether a `-pix_fmt yuv420p` override may be applied (never for
@@ -286,6 +350,7 @@ fn encoder_for_mechanism(
         input_flags,
         decode_hw: true,
         gpu_ladder: false,
+        supports_10bit: codec.supports_10bit(),
     })
 }
 
@@ -755,6 +820,92 @@ pub async fn probe_ladder_encoder(encoder: &LadderEncoder, probe: bool) -> Resul
             encoder.name,
             stderr.trim()
         ))
+    }
+}
+
+/// Probe that a hardware HEVC/AV1 encoder can initialize a 10-bit encode.
+///
+/// Same shape as [`probe_ladder_encoder`] but with `-pix_fmt yuv420p10le` (or
+/// the P010 upload graph for VAAPI surface encoders). Returns `Ok(())` for
+/// non-hardware encoders or when probing is disabled; callers only treat a
+/// hardware HEVC/AV1 probe failure as "no 10-bit path".
+pub async fn probe_ladder_encoder_10bit(
+    encoder: &LadderEncoder,
+    probe: bool,
+) -> Result<(), String> {
+    if !probe || !encoder.is_hardware() || !encoder.codec.supports_10bit() {
+        return Ok(());
+    }
+    let mut cmd = tokio::process::Command::new("ffmpeg");
+    cmd.arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .args(&encoder.input_flags)
+        .arg("-f")
+        .arg("lavfi")
+        .arg("-i")
+        .arg("testsrc=duration=0.2:size=320x180:rate=30")
+        .arg("-frames:v")
+        .arg("1");
+    if encoder.is_hardware_surface_encoder() {
+        cmd.arg("-vf").arg(format!(
+            "scale=320:180,format=yuv420p10le{}",
+            encoder.filter_suffix_for(true)
+        ));
+    } else {
+        cmd.arg("-pix_fmt").arg("yuv420p10le");
+    }
+    cmd.arg("-c:v")
+        .arg(encoder.name)
+        .arg("-b:v")
+        .arg("4500k")
+        .arg("-g")
+        .arg("48");
+    cmd.args(&encoder.flags).arg("-f").arg("null").arg("-");
+    let output = match tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("failed to spawn ffmpeg 10-bit probe: {e}")),
+        Err(_) => return Err("ffmpeg 10-bit probe timed out".to_string()),
+    };
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!(
+            "{} failed 10-bit initialize: {}",
+            encoder.name,
+            stderr.trim()
+        ))
+    }
+}
+
+/// Startup probe for the CPU `zscale`/`tonemap` filters (libzimg-enabled
+/// ffmpeg). Returns `Ok(())` only when both filters are compiled in.
+pub async fn probe_tonemap_filters() -> Result<(), String> {
+    let output = tokio::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-filters"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("failed to run ffmpeg filter probe: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ffmpeg filter probe failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let has_zscale = listing
+        .lines()
+        .any(|line| line.split_whitespace().any(|t| t == "zscale"));
+    let has_tonemap = listing
+        .lines()
+        .any(|line| line.split_whitespace().any(|t| t == "tonemap"));
+    match (has_zscale, has_tonemap) {
+        (true, true) => Ok(()),
+        (false, true) => Err("ffmpeg is missing the zscale filter (libzimg)".to_string()),
+        (true, false) => Err("ffmpeg is missing the tonemap filter".to_string()),
+        (false, false) => Err("ffmpeg is missing the zscale and tonemap filters".to_string()),
     }
 }
 

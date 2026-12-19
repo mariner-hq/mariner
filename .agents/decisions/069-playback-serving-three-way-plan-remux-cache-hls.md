@@ -78,11 +78,10 @@ to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
 - **Shared streaming lifecycle (MAR-260/262/279, 2026-12-18):** the shared
   `[streaming]` settings own the acquire/startup/stall deadlines and direct-transcode
   cap; core `TranscodeLease` holds the slot/stderr/watchdog, remux shares the tracker.
+- **HDR tone mapping (MAR-218, 2026-12-19):** `streaming.tonemap_enabled` (default true) tone-maps HDR (PQ/HLG)→BT.709 SDR for HLS, direct `/stream`, and prepared downloads; an additive `hdr=true` opts into 10-bit HDR/10-bit SDR (HEVC/AV1 only, hardware-only for streaming via `hls.hdr_output_video_codec`, software allowed for downloads), falling back to SDR when capability is unavailable; responses report delivered mode. Probe fields are additive (`PROBE_VERSION = 2`) and the web toggle is explicit + capability-gated; DOVI profile 5/7 and trickplay tone-mapping are deferred. Detail: `docs/architecture.md`.
 
-Spend CPU only when the browser can't play the source. The anchor-keyed cache
-makes every rewatch/resume an instant cache hit; the lifecycle work turns a
-fire-and-forget transcode into a supervised, reaped session; the per-codec
-probes make the new config surface fail-closed.
+Spend CPU only when the browser can't play the source; the anchor-keyed cache makes every rewatch/resume an instant cache hit, and the lifecycle work turns a fire-and-forget transcode into a supervised, reaped session.
+The per-codec probes and HDR/tone-map capability checks keep the config surface fail-closed.
 
 ## Enforcement
 

@@ -25,6 +25,11 @@ export interface SettingsPanelProps {
   onQualityChange: (id: string) => void;
   /** False on direct and Safari-native HLS — the ladder renders disabled. */
   qualityControllable: boolean;
+  hdrAvailable?: boolean;
+  hdrEnabled?: boolean;
+  hdrTransitioning?: boolean;
+  hdrKind?: "hdr" | "tenbit";
+  onHdrChange?: (enabled: boolean) => void;
   /** How this item is playing and why; the quality tab describes the
    *  experience without exposing direct/remux/HLS mechanics. `null` = undecided. */
   explanation: PlaybackExplanation | null;
@@ -56,6 +61,11 @@ export const SettingsPanel = memo(function SettingsPanel({
   activeQuality,
   onQualityChange,
   qualityControllable,
+  hdrAvailable = false,
+  hdrEnabled = false,
+  hdrTransitioning = false,
+  hdrKind = "hdr",
+  onHdrChange,
   explanation,
   audioTracks,
   activeAudio,
@@ -101,6 +111,11 @@ export const SettingsPanel = memo(function SettingsPanel({
             activeQuality={activeQuality}
             onQualityChange={onQualityChange}
             controllable={qualityControllable}
+            hdrAvailable={hdrAvailable}
+            hdrEnabled={hdrEnabled}
+            hdrTransitioning={hdrTransitioning}
+            hdrKind={hdrKind}
+            onHdrChange={onHdrChange}
           />
         )}
 

@@ -71,6 +71,59 @@ describe("SettingsQualitySection", () => {
     expect(screen.getByText(strings.player.directPlayNote)).toBeInTheDocument();
   });
 
+  it("offers the contextual HDR/10-bit toggle and disables it while switching", () => {
+    const onHdrChange = vi.fn();
+    const { rerender } = render(
+      <SettingsQualitySection
+        explanation={{ mode: "hls", reason: "high_bit_depth" }}
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        hdrAvailable
+        hdrEnabled={false}
+        hdrKind="hdr"
+        onHdrChange={onHdrChange}
+      />,
+    );
+
+    const toggle = screen.getByRole("switch", { name: strings.player.hdr });
+    expect(toggle).not.toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(onHdrChange).toHaveBeenCalledWith(true);
+
+    rerender(
+      <SettingsQualitySection
+        explanation={{ mode: "hls", reason: "high_bit_depth" }}
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        hdrAvailable
+        hdrEnabled={false}
+        hdrTransitioning
+        hdrKind="hdr"
+        onHdrChange={onHdrChange}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: strings.player.hdr })).toBeDisabled();
+    expect(screen.getByText(strings.player.hdrSwitching)).toBeInTheDocument();
+  });
+
+  it("labels the toggle 10-bit for high-bit-depth SDR sources", () => {
+    render(
+      <SettingsQualitySection
+        explanation={{ mode: "hls", reason: "high_bit_depth" }}
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        hdrAvailable
+        hdrKind="tenbit"
+        onHdrChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: strings.player.tenBit })).toBeInTheDocument();
+  });
+
   it("reveals the item-specific reason through the Why? disclosure", () => {
     render(
       <SettingsQualitySection

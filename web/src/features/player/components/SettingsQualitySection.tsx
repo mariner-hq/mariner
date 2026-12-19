@@ -16,6 +16,11 @@ export interface SettingsQualitySectionProps {
   /** False when no hls.js instance drives playback (direct, or Safari's native
    *  HLS where the browser picks variants) — the ladder renders disabled. */
   controllable?: boolean;
+  hdrAvailable?: boolean;
+  hdrEnabled?: boolean;
+  hdrTransitioning?: boolean;
+  hdrKind?: "hdr" | "tenbit";
+  onHdrChange?: (enabled: boolean) => void;
 }
 
 /** The quality tab: a plain-language note about how the item plays plus the HLS ladder. */
@@ -25,6 +30,11 @@ export function SettingsQualitySection({
   activeQuality,
   onQualityChange,
   controllable = true,
+  hdrAvailable = false,
+  hdrEnabled = false,
+  hdrTransitioning = false,
+  hdrKind = "hdr",
+  onHdrChange,
 }: SettingsQualitySectionProps) {
   const [whyOpen, setWhyOpen] = useState(false);
   const whyId = useId();
@@ -68,6 +78,48 @@ export function SettingsQualitySection({
       )}
       {mode !== "direct" && mode !== "remux" && (
         <>
+          {hdrAvailable && onHdrChange && (
+            <div className="mb-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={hdrEnabled}
+                aria-label={hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
+                disabled={hdrTransitioning}
+                onClick={() => onHdrChange(!hdrEnabled)}
+                className={cn(
+                  "flex w-full items-center justify-between gap-3 text-left transition-colors disabled:cursor-wait disabled:opacity-60",
+                )}
+              >
+                <span>
+                  <span className="block text-sm font-medium text-on-surface">
+                    {hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
+                  </span>
+                  <span className="block text-xs text-on-surface-variant">
+                    {hdrTransitioning
+                      ? strings.player.hdrSwitching
+                      : hdrKind === "hdr"
+                        ? strings.player.hdrHint
+                        : strings.player.tenBitHint}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "relative h-6 w-11 shrink-0 rounded-full transition-colors",
+                    hdrEnabled ? "bg-accent-sea-glass" : "bg-outline-variant/50",
+                  )}
+                  aria-hidden="true"
+                >
+                  <span
+                    className={cn(
+                      "absolute top-0.5 h-5 w-5 rounded-full bg-surface shadow transition-transform",
+                      hdrEnabled ? "translate-x-[22px]" : "translate-x-0.5",
+                    )}
+                  />
+                </span>
+              </button>
+            </div>
+          )}
           {/* Safari plays HLS natively — this ladder is transparency, not interaction. */}
           {!controllable && (
             <p className="mb-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-xs text-on-surface-variant">
