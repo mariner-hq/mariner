@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM media_items mi JOIN libraries l ON l.id = mi.library_id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE mi.missing_since IS NULL AND mi.season_id IS NULL AND (mm.id IS NULL OR (l.type = 'movie' AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' AND mm.needs_review = 0 AND mm.poster_url IS NULL))",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "efa9411c28bbfc4bf526c275e29cb4dcefb6503fa6a7ee16ecd355fbd44e78b2"
+}

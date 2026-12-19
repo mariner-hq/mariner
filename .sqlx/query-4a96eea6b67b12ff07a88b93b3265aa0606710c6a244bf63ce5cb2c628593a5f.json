@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT enabled AS \"enabled!: i64\" FROM theme_state WHERE id = 'active'",
+  "describe": {
+    "columns": [
+      {
+        "name": "enabled!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "theme_state",
+            "name": "enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4a96eea6b67b12ff07a88b93b3265aa0606710c6a244bf63ce5cb2c628593a5f"
+}

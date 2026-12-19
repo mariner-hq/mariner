@@ -120,14 +120,15 @@ pub async fn find_entity_ids_by_key(
     provider: &str,
     provider_key: &str,
 ) -> Result<Vec<String>, ModelError> {
-    let rows: Vec<EntityIdRow> = sqlx::query_as(
-        "SELECT entity_id FROM provider_ids \
+    let rows = sqlx::query_as!(
+        EntityIdRow,
+        "SELECT entity_id AS \"entity_id!: String\" FROM provider_ids \
          WHERE entity_type = ?1 AND provider = ?2 AND provider_key = ?3",
+        entity_type.as_str(),
+        // Lowercased for symmetry with the insert-side normalization.
+        provider.to_ascii_lowercase(),
+        provider_key
     )
-    .bind(entity_type.as_str())
-    // Lowercased for symmetry with the insert-side normalization.
-    .bind(provider.to_ascii_lowercase())
-    .bind(provider_key)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -228,13 +229,20 @@ pub async fn find_ids_for_entity(
     entity_type: ProviderIdEntity,
     entity_id: &str,
 ) -> Result<Vec<ProviderId>, ModelError> {
-    sqlx::query_as::<_, ProviderId>(
-        "SELECT id, entity_type, entity_id, provider, provider_key, created_at, updated_at \
+    sqlx::query_as!(
+        ProviderId,
+        "SELECT id AS \"id!: String\", \
+                entity_type AS \"entity_type!: String\", \
+                entity_id AS \"entity_id!: String\", \
+                provider AS \"provider!: String\", \
+                provider_key AS \"provider_key!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM provider_ids WHERE entity_type = ?1 AND entity_id = ?2 \
          ORDER BY provider, provider_key",
+        entity_type.as_str(),
+        entity_id
     )
-    .bind(entity_type.as_str())
-    .bind(entity_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

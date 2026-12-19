@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: MediaAudioTrackId\", media_item_id AS \"media_item_id!: ItemId\", track_index AS \"track_index!: i64\", codec AS \"codec?: String\", language AS \"language?: String\", channels AS \"channels?: i64\", created_at AS \"created_at!: i64\" FROM media_audio_tracks WHERE media_item_id = ?1 ORDER BY track_index",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MediaAudioTrackId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "track_index!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "track_index"
+          }
+        }
+      },
+      {
+        "name": "codec?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "codec"
+          }
+        }
+      },
+      {
+        "name": "language?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "channels?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "channels"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "4fb2649b47caf258f9d02c15e2244e8d7891b37b9a71e99e1996b14fd1a291ac"
+}

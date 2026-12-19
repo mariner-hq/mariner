@@ -12,15 +12,25 @@ pub async fn find_for_entity(
     entity: ScoreEntity,
     entity_id: &str,
 ) -> Result<Vec<ProviderScore>, ModelError> {
-    let rows = sqlx::query_as::<_, ProviderScoreRow>(
-        "SELECT id, entity_type, entity_id, provider, metric, value, scale_min, \
-                scale_max, sample_size, normalized, updated_at \
+    let rows = sqlx::query_as!(
+        ProviderScoreRow,
+        "SELECT id AS \"id!: String\", \
+                entity_type AS \"entity_type!: String\", \
+                entity_id AS \"entity_id!: String\", \
+                provider AS \"provider!: String\", \
+                metric AS \"metric!: String\", \
+                value AS \"value!: f64\", \
+                scale_min AS \"scale_min!: f64\", \
+                scale_max AS \"scale_max!: f64\", \
+                sample_size AS \"sample_size?: i64\", \
+                normalized AS \"normalized!: f64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM provider_scores \
          WHERE entity_type = ?1 AND entity_id = ?2 \
          ORDER BY metric, provider",
+        entity.as_str(),
+        entity_id
     )
-    .bind(entity.as_str())
-    .bind(entity_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;

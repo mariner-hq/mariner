@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS \"month!: String\", CAST(SUM(duration_seconds * play_count) AS INTEGER) AS \"watched_seconds!: i64\" FROM playback_state WHERE user_id = ?1 AND completed = 1 AND updated_at >= ?2 GROUP BY 1 ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "month!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "watched_seconds!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "94d07800113c396288717b06ef9108db81b23979a033de3222cd154cdaac8560"
+}

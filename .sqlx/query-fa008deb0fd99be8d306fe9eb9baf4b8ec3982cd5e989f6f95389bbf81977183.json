@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT collection_id AS \"collection_id!: CollectionId\" FROM collection_items WHERE media_item_id = ?1 OR show_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "collection_id!: CollectionId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "collection_items",
+            "name": "collection_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fa008deb0fd99be8d306fe9eb9baf4b8ec3982cd5e989f6f95389bbf81977183"
+}

@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\", mm.title AS \"title?: String\", mi.path AS \"path!: String\", CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS \"is_track!: bool\" FROM media_items mi JOIN libraries l ON l.id = mi.library_id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE mi.missing_since IS NULL AND mi.season_id IS NULL AND (mm.id IS NULL OR (l.type = 'movie' AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' AND mm.needs_review = 0 AND mm.poster_url IS NULL)) ORDER BY mi.updated_at DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "is_track!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "25d544cbae8ffe0a0e768354c52ae2581ca957513f1d40f95dcea151e5f67c6f"
+}

@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!: ShowId\", s.title AS \"title!: String\", (s.poster_url IS NULL) AS \"missing_poster!: bool\", (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) AS \"incomplete_episodes!: i64\" FROM tv_shows s WHERE s.poster_url IS NULL OR EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) ORDER BY s.updated_at DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ShowId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "missing_poster!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "incomplete_episodes!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3a8396bcbb3806788cf1d81e3fe5bc4bdc63afa3eee9ed7370481d8bb48f8e09"
+}

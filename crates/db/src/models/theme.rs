@@ -35,8 +35,12 @@ pub struct NewThemeRow {
 pub async fn find_all(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
 ) -> Result<Vec<ThemeRow>, ModelError> {
-    sqlx::query_as::<_, ThemeRow>(
-        "SELECT id, manifest_json, created_at, updated_at
+    sqlx::query_as!(
+        ThemeRow,
+        "SELECT id AS \"id!: String\", \
+                manifest_json AS \"manifest_json!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM themes ORDER BY created_at ASC, id ASC",
     )
     .fetch_all(executor)
@@ -48,25 +52,27 @@ pub async fn find_all(
 pub async fn active_id(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
 ) -> Result<String, ModelError> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT active_theme_id FROM theme_state WHERE id = 'active'")
-            .fetch_optional(executor)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row
-        .map(|(id,)| id)
-        .unwrap_or_else(|| default_active_theme_id().to_owned()))
+    let row = sqlx::query_scalar!(
+        "SELECT active_theme_id AS \"active_theme_id!: String\" \
+         FROM theme_state WHERE id = 'active'",
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.unwrap_or_else(|| default_active_theme_id().to_owned()))
 }
 
 /// Whether the theming engine is enabled (`true` when the state row is missing).
 pub async fn engine_enabled(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
 ) -> Result<bool, ModelError> {
-    let row: Option<(i64,)> = sqlx::query_as("SELECT enabled FROM theme_state WHERE id = 'active'")
-        .fetch_optional(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.map(|(enabled,)| enabled != 0).unwrap_or(true))
+    let row = sqlx::query_scalar!(
+        "SELECT enabled AS \"enabled!: i64\" FROM theme_state WHERE id = 'active'",
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.map(|enabled| enabled != 0).unwrap_or(true))
 }
 
 /// Toggle the engine kill switch.

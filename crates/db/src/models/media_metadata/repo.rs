@@ -1,7 +1,7 @@
 use super::model::MediaMetadata;
-use crate::ItemId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{ItemId, MediaMetadataId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
@@ -93,13 +93,36 @@ pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<MediaMetadata, ModelError> {
-    sqlx::query_as::<_, MediaMetadata>(
-        "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
-                    backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
-                    content_rating, needs_review, tagline, status, original_language, original_country, budget, revenue, mariner_score, mariner_popularity, created_at, updated_at \
-             FROM media_metadata WHERE media_item_id = ?1",
+    sqlx::query_as!(
+        MediaMetadata,
+        "SELECT id AS \"id!: MediaMetadataId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                title AS \"title!: String\", \
+                year AS \"year?: i64\", \
+                runtime AS \"runtime?: i64\", \
+                overview AS \"overview?: String\", \
+                poster_url AS \"poster_url?: String\", \
+                backdrop_url AS \"backdrop_url?: String\", \
+                provider_id AS \"provider_id?: String\", \
+                provider AS \"provider?: String\", \
+                release_date AS \"release_date?: String\", \
+                vote_average AS \"vote_average?: f64\", \
+                vote_count AS \"vote_count?: i64\", \
+                content_rating AS \"content_rating?: String\", \
+                needs_review AS \"needs_review!: bool\", \
+                tagline AS \"tagline?: String\", \
+                status AS \"status?: String\", \
+                original_language AS \"original_language?: String\", \
+                original_country AS \"original_country?: String\", \
+                budget AS \"budget?: i64\", \
+                revenue AS \"revenue?: i64\", \
+                mariner_score AS \"mariner_score?: f64\", \
+                mariner_popularity AS \"mariner_popularity?: f64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_metadata WHERE media_item_id = ?1",
+        media_item_id.clone()
     )
-    .bind(media_item_id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -112,13 +135,36 @@ pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Option<MediaMetadata>, ModelError> {
-    sqlx::query_as::<_, MediaMetadata>(
-        "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
-                    backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
-                    content_rating, needs_review, tagline, status, original_language, original_country, budget, revenue, mariner_score, mariner_popularity, created_at, updated_at \
-             FROM media_metadata WHERE media_item_id = ?1",
+    sqlx::query_as!(
+        MediaMetadata,
+        "SELECT id AS \"id!: MediaMetadataId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                title AS \"title!: String\", \
+                year AS \"year?: i64\", \
+                runtime AS \"runtime?: i64\", \
+                overview AS \"overview?: String\", \
+                poster_url AS \"poster_url?: String\", \
+                backdrop_url AS \"backdrop_url?: String\", \
+                provider_id AS \"provider_id?: String\", \
+                provider AS \"provider?: String\", \
+                release_date AS \"release_date?: String\", \
+                vote_average AS \"vote_average?: f64\", \
+                vote_count AS \"vote_count?: i64\", \
+                content_rating AS \"content_rating?: String\", \
+                needs_review AS \"needs_review!: bool\", \
+                tagline AS \"tagline?: String\", \
+                status AS \"status?: String\", \
+                original_language AS \"original_language?: String\", \
+                original_country AS \"original_country?: String\", \
+                budget AS \"budget?: i64\", \
+                revenue AS \"revenue?: i64\", \
+                mariner_score AS \"mariner_score?: f64\", \
+                mariner_popularity AS \"mariner_popularity?: f64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_metadata WHERE media_item_id = ?1",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -156,29 +202,29 @@ pub async fn find_by_media_item_ids(
 /// Count non-episode metadata rows flagged `needs_review`; episodes roll up into
 /// their show instead.
 pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM media_metadata mm \
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
          WHERE mm.needs_review = 1 AND mi.season_id IS NULL",
     )
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0)
+    Ok(count)
 }
 
 /// Count non-episode metadata rows written as a filename-title fallback — items a
 /// failed enrichment left with a bare title; episodes roll up into their show.
 pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM media_metadata mm \
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
          WHERE mm.provider = 'fallback' AND mi.season_id IS NULL AND mm.needs_review = 0",
     )
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0)
+    Ok(count)
 }
 
 /// Write a filename-title fallback row for an item. The write refreshes an absent

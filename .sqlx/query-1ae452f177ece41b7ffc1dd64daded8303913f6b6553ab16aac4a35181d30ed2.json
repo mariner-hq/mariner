@@ -1,0 +1,290 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ShowId\", library_id AS \"library_id!: LibraryId\", title AS \"title!: String\", provider_id AS \"provider_id?: String\", provider AS \"provider?: String\", poster_url AS \"poster_url?: String\", backdrop_url AS \"backdrop_url?: String\", overview AS \"overview?: String\", year AS \"year?: i64\", content_rating AS \"content_rating?: String\", status AS \"status?: String\", original_language AS \"original_language?: String\", original_country AS \"original_country?: String\", original_network AS \"original_network?: String\", first_aired AS \"first_aired?: i64\", last_aired AS \"last_aired?: i64\", next_aired AS \"next_aired?: i64\", average_runtime AS \"average_runtime?: i64\", score AS \"score?: f64\", mariner_score AS \"mariner_score?: f64\", mariner_popularity AS \"mariner_popularity?: f64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM tv_shows WHERE library_id = ?1 ORDER BY title",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ShowId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "library_id!: LibraryId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "provider_id?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "name": "provider?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "poster_url?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "poster_url"
+          }
+        }
+      },
+      {
+        "name": "backdrop_url?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "backdrop_url"
+          }
+        }
+      },
+      {
+        "name": "overview?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "name": "year?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "name": "content_rating?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "content_rating"
+          }
+        }
+      },
+      {
+        "name": "status?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "original_language?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "name": "original_country?: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "original_country"
+          }
+        }
+      },
+      {
+        "name": "original_network?: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "original_network"
+          }
+        }
+      },
+      {
+        "name": "first_aired?: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "first_aired"
+          }
+        }
+      },
+      {
+        "name": "last_aired?: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "last_aired"
+          }
+        }
+      },
+      {
+        "name": "next_aired?: i64",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "next_aired"
+          }
+        }
+      },
+      {
+        "name": "average_runtime?: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "average_runtime"
+          }
+        }
+      },
+      {
+        "name": "score?: f64",
+        "ordinal": 18,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "score"
+          }
+        }
+      },
+      {
+        "name": "mariner_score?: f64",
+        "ordinal": 19,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "mariner_score"
+          }
+        }
+      },
+      {
+        "name": "mariner_popularity?: f64",
+        "ordinal": 20,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "mariner_popularity"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 22,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1ae452f177ece41b7ffc1dd64daded8303913f6b6553ab16aac4a35181d30ed2"
+}

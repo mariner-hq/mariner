@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entity_type AS \"entity_type!: String\", entity_id AS \"entity_id!: String\", source AS \"source!: String\", language AS \"language!: String\", title AS \"title!: String\", normalized_title AS \"normalized_title!: String\" FROM alternate_titles WHERE entity_type = ?1 AND entity_id = ?2 AND source NOT LIKE '%:transliteration' ORDER BY language, title",
+  "describe": {
+    "columns": [
+      {
+        "name": "entity_type!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "entity_type"
+          }
+        }
+      },
+      {
+        "name": "entity_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "name": "source!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "language!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "normalized_title!: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "normalized_title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e07c52c57b591f76a539fa60e370f61ec13080267879688e33dbd4cd73b483d7"
+}

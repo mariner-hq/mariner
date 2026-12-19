@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT micr.id AS \"id!: crate::MediaItemCrewId\", micr.media_item_id AS \"media_item_id!: ItemId\", micr.person_id AS \"person_id!: PersonId\", p.name AS \"name!: String\", p.headshot_url AS \"headshot_url?: String\", micr.job AS \"job!: String\", micr.created_at AS \"created_at!: i64\" FROM media_item_crew micr JOIN people p ON p.id = micr.person_id WHERE micr.media_item_id = ?1 ORDER BY micr.job, micr.id ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: crate::MediaItemCrewId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "person_id!: PersonId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "person_id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "headshot_url?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "headshot_url"
+          }
+        }
+      },
+      {
+        "name": "job!: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "job"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "be000f09de8aa322130bc56fa024b5990d0520075e3d8df1daffdad18ca9e166"
+}

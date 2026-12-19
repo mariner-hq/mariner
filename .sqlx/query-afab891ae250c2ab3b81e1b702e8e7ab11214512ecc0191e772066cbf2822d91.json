@@ -1,0 +1,64 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mic.person_id AS \"person_id!: PersonId\", p.name AS \"name!: String\", p.headshot_url AS \"headshot_url?: String\", GROUP_CONCAT(DISTINCT mic.character_name) AS \"characters?: String\", COUNT(*) AS \"appearances!: i64\" FROM media_item_cast mic JOIN media_items mi ON mi.id = mic.media_item_id JOIN people p ON p.id = mic.person_id WHERE mi.season_id = ?1 GROUP BY mic.person_id ORDER BY COUNT(*) DESC, p.name ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "person_id!: PersonId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "person_id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "headshot_url?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "headshot_url"
+          }
+        }
+      },
+      {
+        "name": "characters?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "appearances!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "afab891ae250c2ab3b81e1b702e8e7ab11214512ecc0191e772066cbf2822d91"
+}

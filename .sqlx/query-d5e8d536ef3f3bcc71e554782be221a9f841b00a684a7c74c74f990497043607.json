@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entity_type AS \"entity_type!: RefreshEntityType\", entity_id AS \"entity_id!: String\", provider AS \"provider!: String\", provider_key AS \"provider_key!: String\", last_success_at AS \"last_success_at?: i64\", last_attempt_at AS \"last_attempt_at?: i64\", attempt_count AS \"attempt_count!: i64\", last_error AS \"last_error?: String\", next_attempt_at AS \"next_attempt_at?: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM metadata_refresh_state ORDER BY updated_at DESC, entity_id DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "entity_type!: RefreshEntityType",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "entity_type"
+          }
+        }
+      },
+      {
+        "name": "entity_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "provider_key!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "provider_key"
+          }
+        }
+      },
+      {
+        "name": "last_success_at?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "last_success_at"
+          }
+        }
+      },
+      {
+        "name": "last_attempt_at?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "last_attempt_at"
+          }
+        }
+      },
+      {
+        "name": "attempt_count!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "attempt_count"
+          }
+        }
+      },
+      {
+        "name": "last_error?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "last_error"
+          }
+        }
+      },
+      {
+        "name": "next_attempt_at?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "next_attempt_at"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d5e8d536ef3f3bcc71e554782be221a9f841b00a684a7c74c74f990497043607"
+}

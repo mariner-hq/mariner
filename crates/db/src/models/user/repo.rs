@@ -89,13 +89,21 @@ pub async fn insert_with_profile(
 }
 
 pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User, ModelError> {
-    sqlx::query_as::<_, User>(
-        "SELECT id, username, password_hash, display_name, is_admin, \
-                    pin_hash, pin_failed_attempts, pin_locked_until, \
-                    created_at, updated_at \
-             FROM users WHERE username = ?1",
+    sqlx::query_as!(
+        User,
+        "SELECT id AS \"id!: UserId\", \
+                username AS \"username!: String\", \
+                password_hash AS \"password_hash!: String\", \
+                display_name AS \"display_name?: String\", \
+                is_admin AS \"is_admin!: bool\", \
+                pin_hash AS \"pin_hash?: String\", \
+                pin_failed_attempts AS \"pin_failed_attempts!: i64\", \
+                pin_locked_until AS \"pin_locked_until?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM users WHERE username = ?1",
+        username
     )
-    .bind(username)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -227,29 +235,38 @@ pub async fn update_password(
 /// Count the total number of users. Zero means the first admin may register
 /// without auth (the first-run check).
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+    let count = sqlx::query_scalar!("SELECT COUNT(*) AS \"count!: i64\" FROM users")
         .fetch_one(pool)
         .await
         .map_err(ModelError::from)?;
-    Ok(row.0)
+    Ok(count)
 }
 
 /// Count admin accounts — the last-admin guard refuses a demote/delete that
 /// would drop this to zero.
 pub async fn count_admins(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE is_admin = 1")
-        .fetch_one(pool)
-        .await
-        .map_err(ModelError::from)?;
-    Ok(row.0)
+    let count =
+        sqlx::query_scalar!("SELECT COUNT(*) AS \"count!: i64\" FROM users WHERE is_admin = 1")
+            .fetch_one(pool)
+            .await
+            .map_err(ModelError::from)?;
+    Ok(count)
 }
 
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
-    sqlx::query_as::<_, User>(
-        "SELECT id, username, password_hash, display_name, is_admin, \
-                    pin_hash, pin_failed_attempts, pin_locked_until, \
-                    created_at, updated_at \
-         FROM users ORDER BY username",
+    sqlx::query_as!(
+        User,
+        "SELECT id AS \"id!: UserId\", \
+                username AS \"username!: String\", \
+                password_hash AS \"password_hash!: String\", \
+                display_name AS \"display_name?: String\", \
+                is_admin AS \"is_admin!: bool\", \
+                pin_hash AS \"pin_hash?: String\", \
+                pin_failed_attempts AS \"pin_failed_attempts!: i64\", \
+                pin_locked_until AS \"pin_locked_until?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM users ORDER BY username"
     )
     .fetch_all(pool)
     .await
@@ -279,14 +296,22 @@ pub async fn find_by_oidc(
     issuer: &str,
     subject: &str,
 ) -> Result<User, ModelError> {
-    sqlx::query_as::<_, User>(
-        "SELECT id, username, password_hash, display_name, is_admin, \
-                    pin_hash, pin_failed_attempts, pin_locked_until, \
-                    created_at, updated_at \
+    sqlx::query_as!(
+        User,
+        "SELECT id AS \"id!: UserId\", \
+                username AS \"username!: String\", \
+                password_hash AS \"password_hash!: String\", \
+                display_name AS \"display_name?: String\", \
+                is_admin AS \"is_admin!: bool\", \
+                pin_hash AS \"pin_hash?: String\", \
+                pin_failed_attempts AS \"pin_failed_attempts!: i64\", \
+                pin_locked_until AS \"pin_locked_until?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM users WHERE oidc_issuer = ?1 AND oidc_subject = ?2",
+        issuer,
+        subject
     )
-    .bind(issuer)
-    .bind(subject)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?

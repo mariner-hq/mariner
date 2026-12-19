@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\" FROM media_metadata mm JOIN media_items mi ON mi.id = mm.media_item_id WHERE mm.provider = ?1 AND mm.provider_id = ?2 AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' AND mm.provider_id IS NOT NULL AND mi.missing_since IS NULL AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr WHERE dr.group_key = ?3) LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "4f05d01cd4eeae8b2bd420819b420f6a3102df53b8d36e2af61e2d41e7a3d6ec"
+}

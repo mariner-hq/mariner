@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"queued!: i64\", MIN(available_at) AS \"min_available_at?: i64\" FROM jobs WHERE status = 'queued'",
+  "describe": {
+    "columns": [
+      {
+        "name": "queued!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "min_available_at?: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "80ae91ceb0825cf95082ba9f99e0b5b8ece059d7bf8644ca9db86f4a4babf17b"
+}

@@ -1,0 +1,54 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT provider AS \"provider!: String\", COUNT(*) AS \"tracked!: i64\", COALESCE(SUM(CASE WHEN attempt_count > 0 THEN 1 ELSE 0 END), 0) AS \"failed!: i64\", MIN(last_success_at) AS \"oldest_refreshed_at?: i64\", MAX(last_success_at) AS \"newest_refreshed_at?: i64\" FROM metadata_refresh_state GROUP BY provider ORDER BY provider",
+  "describe": {
+    "columns": [
+      {
+        "name": "provider!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_refresh_state",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "tracked!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "failed!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "oldest_refreshed_at?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "newest_refreshed_at?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c555d75190c0e81e80d58bb85f1ce3908d09e9594967110dbaefbb9ec11ae25a"
+}

@@ -1,6 +1,6 @@
 use super::model::{MediaAudioTrack, MediaTechnicalInfo};
-use crate::ItemId;
 use crate::models::error::ModelError;
+use crate::{ItemId, MediaAudioTrackId, MediaTechnicalInfoId};
 use mariner_types::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -46,15 +46,28 @@ pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Option<MediaTechnicalInfo>, ModelError> {
-    sqlx::query_as::<_, MediaTechnicalInfo>(
-        "SELECT id, media_item_id, container, video_codec, video_profile, \
-                    video_pix_fmt, color_transfer, color_primaries, \
-                    audio_codec, audio_channels, audio_sample_rate, \
-                    resolution_width, resolution_height, video_frame_rate, duration_seconds, \
-                    created_at, updated_at \
-             FROM media_technical_info WHERE media_item_id = ?1",
+    sqlx::query_as!(
+        MediaTechnicalInfo,
+        "SELECT id AS \"id!: MediaTechnicalInfoId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                container AS \"container?: String\", \
+                video_codec AS \"video_codec?: String\", \
+                video_profile AS \"video_profile?: String\", \
+                video_pix_fmt AS \"video_pix_fmt?: String\", \
+                color_transfer AS \"color_transfer?: String\", \
+                color_primaries AS \"color_primaries?: String\", \
+                audio_codec AS \"audio_codec?: String\", \
+                audio_channels AS \"audio_channels?: i64\", \
+                audio_sample_rate AS \"audio_sample_rate?: i64\", \
+                resolution_width AS \"resolution_width?: i64\", \
+                resolution_height AS \"resolution_height?: i64\", \
+                video_frame_rate AS \"video_frame_rate?: f64\", \
+                duration_seconds AS \"duration_seconds?: f64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_technical_info WHERE media_item_id = ?1",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -106,12 +119,19 @@ pub async fn find_audio_tracks_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<MediaAudioTrack>, ModelError> {
-    sqlx::query_as::<_, MediaAudioTrack>(
-        "SELECT id, media_item_id, track_index, codec, language, channels, created_at \
-             FROM media_audio_tracks WHERE media_item_id = ?1 \
-             ORDER BY track_index",
+    sqlx::query_as!(
+        MediaAudioTrack,
+        "SELECT id AS \"id!: MediaAudioTrackId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                track_index AS \"track_index!: i64\", \
+                codec AS \"codec?: String\", \
+                language AS \"language?: String\", \
+                channels AS \"channels?: i64\", \
+                created_at AS \"created_at!: i64\" \
+         FROM media_audio_tracks WHERE media_item_id = ?1 \
+         ORDER BY track_index",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)

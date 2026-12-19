@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT content_type AS \"content_type?: String\" FROM tv_show_images WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "content_type?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "content_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7ae437a7fd152704434df772f74ea5503536807c0b8f3ed64ea09bb68a517fbf"
+}

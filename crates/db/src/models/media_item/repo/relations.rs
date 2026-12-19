@@ -5,12 +5,23 @@ pub async fn find_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE season_id = ?1 ORDER BY episode_number",
+    sqlx::query_as!(
+        MediaItem,
+        "SELECT id AS \"id!: ItemId\", \
+                library_id AS \"library_id!: LibraryId\", \
+                path AS \"path!: String\", \
+                size AS \"size!: i64\", \
+                mtime AS \"mtime!: i64\", \
+                missing_since AS \"missing_since?: i64\", \
+                season_id AS \"season_id?: SeasonId\", \
+                episode_number AS \"episode_number?: i64\", \
+                album_id AS \"album_id?: AlbumId\", \
+                track_number AS \"track_number?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_items WHERE season_id = ?1 ORDER BY episode_number",
+        season_id
     )
-    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -25,17 +36,26 @@ pub async fn find_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                    mi.missing_since, mi.season_id, mi.episode_number, \
-                    mi.album_id, mi.track_number, \
-                    mi.created_at, mi.updated_at \
-             FROM media_items mi \
-             JOIN tv_seasons ts ON ts.id = mi.season_id \
-             WHERE ts.show_id = ?1 \
-             ORDER BY ts.season_number, mi.episode_number",
+    sqlx::query_as!(
+        MediaItem,
+        "SELECT mi.id AS \"id!: ItemId\", \
+                mi.library_id AS \"library_id!: LibraryId\", \
+                mi.path AS \"path!: String\", \
+                mi.size AS \"size!: i64\", \
+                mi.mtime AS \"mtime!: i64\", \
+                mi.missing_since AS \"missing_since?: i64\", \
+                mi.season_id AS \"season_id?: SeasonId\", \
+                mi.episode_number AS \"episode_number?: i64\", \
+                mi.album_id AS \"album_id?: AlbumId\", \
+                mi.track_number AS \"track_number?: i64\", \
+                mi.created_at AS \"created_at!: i64\", \
+                mi.updated_at AS \"updated_at!: i64\" \
+         FROM media_items mi \
+         JOIN tv_seasons ts ON ts.id = mi.season_id \
+         WHERE ts.show_id = ?1 \
+         ORDER BY ts.season_number, mi.episode_number",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

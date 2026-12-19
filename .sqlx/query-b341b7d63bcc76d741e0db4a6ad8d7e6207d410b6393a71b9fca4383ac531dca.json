@@ -1,0 +1,172 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT d.id AS \"id!: DeviceId\", d.user_id AS \"user_id!: UserId\", u.username AS \"username!: String\", u.display_name AS \"display_name?: String\", d.kind AS \"kind!: String\", d.label AS \"label?: String\", d.name AS \"name?: String\", d.platform AS \"platform?: String\", d.browser AS \"browser?: String\", d.model AS \"model?: String\", d.first_seen_at AS \"first_seen_at!: i64\", d.last_seen_at AS \"last_seen_at!: i64\", COUNT(s.id) AS \"session_count!: i64\", COALESCE(SUM(CASE WHEN s.expires_at > unixepoch() THEN 1 ELSE 0 END), 0) AS \"active_session_count!: i64\" FROM devices d JOIN users u ON u.id = d.user_id LEFT JOIN sessions s ON s.device_id = d.id WHERE d.merged_into_id IS NULL GROUP BY d.id ORDER BY d.last_seen_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: DeviceId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id!: UserId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "username!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "name": "display_name?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "label?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "name?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "platform?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "platform"
+          }
+        }
+      },
+      {
+        "name": "browser?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "name": "model?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "name": "first_seen_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "first_seen_at"
+          }
+        }
+      },
+      {
+        "name": "last_seen_at!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "name": "session_count!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "active_session_count!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b341b7d63bcc76d741e0db4a6ad8d7e6207d410b6393a71b9fca4383ac531dca"
+}

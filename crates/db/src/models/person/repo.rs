@@ -11,11 +11,17 @@ use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, ModelError> {
-    sqlx::query_as::<_, Person>(
-        "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
+    sqlx::query_as!(
+        Person,
+        "SELECT id AS \"id!: PersonId\", \
+                name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", \
+                headshot_url AS \"headshot_url?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
              FROM people WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -24,9 +30,15 @@ pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, Model
 
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Person>, ModelError> {
-    sqlx::query_as::<_, Person>(
-        "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
-             FROM people ORDER BY name",
+    sqlx::query_as!(
+        Person,
+        "SELECT id AS \"id!: PersonId\", \
+                name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", \
+                headshot_url AS \"headshot_url?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+             FROM people ORDER BY name"
     )
     .fetch_all(pool)
     .await
@@ -290,11 +302,17 @@ fn push_visible_credits_cte(
 
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person>, ModelError> {
-    sqlx::query_as::<_, Person>(
-        "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
+    sqlx::query_as!(
+        Person,
+        "SELECT id AS \"id!: PersonId\", \
+                name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", \
+                headshot_url AS \"headshot_url?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
              FROM people WHERE name = ?1",
+        name
     )
-    .bind(name)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -333,15 +351,22 @@ pub async fn find_cast_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<CastWithPerson>, ModelError> {
-    sqlx::query_as::<_, CastWithPerson>(
-        "SELECT mic.id, mic.media_item_id, mic.person_id, p.name, \
-                    p.headshot_url, mic.character_name, mic.billing_order, mic.created_at \
+    sqlx::query_as!(
+        CastWithPerson,
+        "SELECT mic.id AS \"id!: crate::MediaItemCastId\", \
+                mic.media_item_id AS \"media_item_id!: ItemId\", \
+                mic.person_id AS \"person_id!: PersonId\", \
+                p.name AS \"name!: String\", \
+                p.headshot_url AS \"headshot_url?: String\", \
+                mic.character_name AS \"character_name?: String\", \
+                mic.billing_order AS \"billing_order?: i64\", \
+                mic.created_at AS \"created_at!: i64\" \
              FROM media_item_cast mic \
              JOIN people p ON p.id = mic.person_id \
              WHERE mic.media_item_id = ?1 \
              ORDER BY mic.billing_order IS NULL, mic.billing_order ASC, mic.id ASC",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -353,15 +378,21 @@ pub async fn find_crew_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<CrewWithPerson>, ModelError> {
-    sqlx::query_as::<_, CrewWithPerson>(
-        "SELECT micr.id, micr.media_item_id, micr.person_id, p.name, \
-                    p.headshot_url, micr.job, micr.created_at \
+    sqlx::query_as!(
+        CrewWithPerson,
+        "SELECT micr.id AS \"id!: crate::MediaItemCrewId\", \
+                micr.media_item_id AS \"media_item_id!: ItemId\", \
+                micr.person_id AS \"person_id!: PersonId\", \
+                p.name AS \"name!: String\", \
+                p.headshot_url AS \"headshot_url?: String\", \
+                micr.job AS \"job!: String\", \
+                micr.created_at AS \"created_at!: i64\" \
              FROM media_item_crew micr \
              JOIN people p ON p.id = micr.person_id \
              WHERE micr.media_item_id = ?1 \
              ORDER BY micr.job, micr.id ASC",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -373,18 +404,21 @@ pub async fn find_aggregated_cast_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
 ) -> Result<Vec<AggregatedCast>, ModelError> {
-    sqlx::query_as::<_, AggregatedCast>(
-        "SELECT mic.person_id, p.name, p.headshot_url, \
-                GROUP_CONCAT(DISTINCT mic.character_name) AS characters, \
-                COUNT(*) AS appearances \
+    sqlx::query_as!(
+        AggregatedCast,
+        "SELECT mic.person_id AS \"person_id!: PersonId\", \
+                p.name AS \"name!: String\", \
+                p.headshot_url AS \"headshot_url?: String\", \
+                GROUP_CONCAT(DISTINCT mic.character_name) AS \"characters?: String\", \
+                COUNT(*) AS \"appearances!: i64\" \
          FROM media_item_cast mic \
          JOIN media_items mi ON mi.id = mic.media_item_id \
          JOIN people p ON p.id = mic.person_id \
          WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
          GROUP BY mic.person_id \
-         ORDER BY appearances DESC, p.name ASC",
+         ORDER BY COUNT(*) DESC, p.name ASC",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -396,17 +430,21 @@ pub async fn find_aggregated_crew_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
 ) -> Result<Vec<AggregatedCrew>, ModelError> {
-    sqlx::query_as::<_, AggregatedCrew>(
-        "SELECT micr.person_id, p.name, p.headshot_url, micr.job, \
-                COUNT(*) AS appearances \
+    sqlx::query_as!(
+        AggregatedCrew,
+        "SELECT micr.person_id AS \"person_id!: PersonId\", \
+                p.name AS \"name!: String\", \
+                p.headshot_url AS \"headshot_url?: String\", \
+                micr.job AS \"job!: String\", \
+                COUNT(*) AS \"appearances!: i64\" \
          FROM media_item_crew micr \
          JOIN media_items mi ON mi.id = micr.media_item_id \
          JOIN people p ON p.id = micr.person_id \
          WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
          GROUP BY micr.person_id, micr.job \
-         ORDER BY appearances DESC, p.name ASC, micr.job ASC",
+         ORDER BY COUNT(*) DESC, p.name ASC, micr.job ASC",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -418,18 +456,21 @@ pub async fn find_aggregated_cast_for_season(
     pool: &SqlitePool,
     season_id: SeasonId,
 ) -> Result<Vec<AggregatedCast>, ModelError> {
-    sqlx::query_as::<_, AggregatedCast>(
-        "SELECT mic.person_id, p.name, p.headshot_url, \
-                GROUP_CONCAT(DISTINCT mic.character_name) AS characters, \
-                COUNT(*) AS appearances \
+    sqlx::query_as!(
+        AggregatedCast,
+        "SELECT mic.person_id AS \"person_id!: PersonId\", \
+                p.name AS \"name!: String\", \
+                p.headshot_url AS \"headshot_url?: String\", \
+                GROUP_CONCAT(DISTINCT mic.character_name) AS \"characters?: String\", \
+                COUNT(*) AS \"appearances!: i64\" \
          FROM media_item_cast mic \
          JOIN media_items mi ON mi.id = mic.media_item_id \
          JOIN people p ON p.id = mic.person_id \
          WHERE mi.season_id = ?1 \
          GROUP BY mic.person_id \
-         ORDER BY appearances DESC, p.name ASC",
+         ORDER BY COUNT(*) DESC, p.name ASC",
+        season_id
     )
-    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -440,17 +481,21 @@ pub async fn find_aggregated_crew_for_season(
     pool: &SqlitePool,
     season_id: SeasonId,
 ) -> Result<Vec<AggregatedCrew>, ModelError> {
-    sqlx::query_as::<_, AggregatedCrew>(
-        "SELECT micr.person_id, p.name, p.headshot_url, micr.job, \
-                COUNT(*) AS appearances \
+    sqlx::query_as!(
+        AggregatedCrew,
+        "SELECT micr.person_id AS \"person_id!: PersonId\", \
+                p.name AS \"name!: String\", \
+                p.headshot_url AS \"headshot_url?: String\", \
+                micr.job AS \"job!: String\", \
+                COUNT(*) AS \"appearances!: i64\" \
          FROM media_item_crew micr \
          JOIN media_items mi ON mi.id = micr.media_item_id \
          JOIN people p ON p.id = micr.person_id \
          WHERE mi.season_id = ?1 \
          GROUP BY micr.person_id, micr.job \
-         ORDER BY appearances DESC, p.name ASC, micr.job ASC",
+         ORDER BY COUNT(*) DESC, p.name ASC, micr.job ASC",
+        season_id
     )
-    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
