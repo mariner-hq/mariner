@@ -8,6 +8,7 @@ pub mod playback;
 pub mod probe;
 pub mod probe_state;
 pub mod remux;
+pub(crate) mod source_color;
 pub mod stream;
 pub mod subtitle;
 pub mod transcode;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { CheckCircle2, Download, FileVideo } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -38,6 +38,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
   const [subtitleTrackId, setSubtitleTrackId] = useState<string | null>(null);
   const [hdr, setHdr] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const hdrHintId = useId();
 
   // A detached <video> is enough for the canPlayType recommendation probe.
   const probe = useMemo(
@@ -256,7 +257,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
                   <span className="block font-medium text-on-surface">
                     {hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
                   </span>
-                  <span className="block text-label-sm text-on-surface-variant">
+                  <span id={hdrHintId} className="block text-label-sm text-on-surface-variant">
                     {strings.downloads.hdrHint}
                   </span>
                 </span>
@@ -266,6 +267,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
                   onChange={(event) => setHdr(event.target.checked)}
                   disabled={request.isPending}
                   aria-label={hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
+                  aria-describedby={hdrHintId}
                   className="h-4 w-4 accent-accent-sea-glass"
                 />
               </label>

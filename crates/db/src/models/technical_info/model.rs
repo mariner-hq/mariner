@@ -52,6 +52,19 @@ pub struct MediaTechnicalInfo {
     pub updated_at: i64,
 }
 
+impl MediaTechnicalInfo {
+    /// Whether the probed source is HDR (PQ/HLG transfer or Dolby Vision metadata).
+    pub fn is_hdr(&self) -> bool {
+        mariner_types::is_hdr_transfer(self.color_transfer.as_deref())
+            || self.dolby_vision_profile.is_some()
+    }
+
+    /// Whether the probed source is higher than 8-bit (including HDR sources).
+    pub fn is_high_bit_depth(&self) -> bool {
+        mariner_types::is_high_bit_depth_pix_fmt(self.video_pix_fmt.as_deref()) || self.is_hdr()
+    }
+}
+
 /// One probed audio stream for a media item.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaAudioTrack {

@@ -394,13 +394,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     mode === "hls" &&
     hdrClientCapable &&
     Boolean(technicalInfo?.source_hdr || technicalInfo?.high_bit_depth);
+  const deliveredMode = partyActive ? undefined : hlsSession?.delivered_mode;
+  const hdrDelivered =
+    deliveredMode === "hdr10" || deliveredMode === "hlg" || deliveredMode === "sdr10";
+  const effectiveHdrEnabled = deliveredMode != null ? hdrDelivered : hdrRequested;
   /** Contextual HDR/10-bit toggle: re-mint the HLS session at the current
    *  position with the new mode. The toggle stays disabled until the new
    *  session lands (a seamless pre-warm is deferred; the default one-session
    *  server cap cannot host two producers at once). */
   const setHdrEnabled = useCallback(
     (enabled: boolean) => {
-      if (!hdrToggleAvailable || hdrTransitioning || enabled === hdrRequested) return;
+      if (
+        !hdrToggleAvailable ||
+        hdrTransitioning ||
+        (enabled === hdrRequested && enabled === effectiveHdrEnabled)
+      )
+        return;
       const video = videoRef.current;
       const { startSeconds: start, totalDuration: total } = liveRef.current;
       const current = (video?.currentTime ?? 0) + start;
@@ -420,6 +429,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       hdrToggleAvailable,
       hdrTransitioning,
       hdrRequested,
+      effectiveHdrEnabled,
       videoRef,
       liveRef,
       autoPlayRef,
@@ -1159,7 +1169,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       activeQuality,
       qualityControllable,
       hdrToggleAvailable,
-      hdrEnabled: hdrRequested,
+      hdrEnabled: effectiveHdrEnabled,
       hdrTransitioning,
       hdrKind,
       videoRef,
@@ -1259,8 +1269,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
       nextUpDurationMinutes, markers,
       hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality,
-      qualityControllable, hdrToggleAvailable, hdrRequested, hdrTransitioning, hdrKind,
-      setHdrEnabled,
+      qualityControllable, hdrToggleAvailable, effectiveHdrEnabled,
+      hdrTransitioning, hdrKind, setHdrEnabled,
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,

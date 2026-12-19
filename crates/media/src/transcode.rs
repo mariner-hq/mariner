@@ -1615,12 +1615,14 @@ mod tests {
             true,
             false,
             true,
-            Some("smpte2084"),
-            Some("bt2020"),
-            Some("bt2020nc"),
-            Some("tv"),
-            true,
-            None,
+            &crate::color::SourceColor::new(
+                Some("smpte2084"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
         );
         let mut spec = spec(DownloadVideoEncoder {
             name: "libx264",
@@ -1651,12 +1653,14 @@ mod tests {
             true,
             true,
             true,
-            Some("smpte2084"),
-            Some("bt2020"),
-            Some("bt2020nc"),
-            Some("tv"),
-            true,
-            None,
+            &crate::color::SourceColor::new(
+                Some("smpte2084"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
         );
         let mut spec = spec(DownloadVideoEncoder {
             name: "libx265",

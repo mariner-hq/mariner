@@ -124,15 +124,14 @@ impl TechnicalInfoResponse {
                 .as_ref()
                 .map(TechnicalSummaryResponse::from_summary),
             probe_state: ProbeStateResponse::from(detail.probe.status),
-            source_hdr: detail.summary.as_ref().is_some_and(|summary| {
-                mariner_core::is_hdr_transfer(summary.color_transfer.as_deref())
-                    || summary.dolby_vision_profile.is_some()
-            }),
-            high_bit_depth: detail.summary.as_ref().is_some_and(|summary| {
-                mariner_core::is_high_bit_depth_pix_fmt(summary.video_pix_fmt.as_deref())
-                    || mariner_core::is_hdr_transfer(summary.color_transfer.as_deref())
-                    || summary.dolby_vision_profile.is_some()
-            }),
+            source_hdr: detail
+                .summary
+                .as_ref()
+                .is_some_and(|summary| summary.is_hdr()),
+            high_bit_depth: detail
+                .summary
+                .as_ref()
+                .is_some_and(|summary| summary.is_high_bit_depth()),
             hdr_output_available: false,
             hdr_output_codec: None,
             probe_error: detail.probe.error.clone().filter(|_| include_error),

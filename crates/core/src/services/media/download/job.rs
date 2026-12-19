@@ -7,6 +7,7 @@ use super::{DownloadService, DownloadStatus};
 use crate::ProgressUnit;
 use crate::UserId;
 use crate::events::DownloadProgress;
+use crate::services::media::source_color::from_tech_info;
 use crate::services::{JobContext, JobError, JobOutcome, JobProgressUpdate};
 use mariner_db::models::download as download_repo;
 use mariner_db::models::download::Download;
@@ -126,33 +127,14 @@ impl DownloadService {
             technical_info::find_optional_by_media_item_id(&self.pool, row.media_item_id.clone())
                 .await
                 .map_err(|e| internal_error("load technical info", e))?;
-        let high_bit_depth = tech.as_ref().is_some_and(|info| {
-            mariner_types::is_high_bit_depth_pix_fmt(info.video_pix_fmt.as_deref())
-                || mariner_types::is_hdr_transfer(info.color_transfer.as_deref())
-                || info.dolby_vision_profile.is_some()
-        });
-        let codec_supports_10bit = matches!(row.video_codec.as_str(), "hevc" | "av1");
-        let hardware_ten_bit = self
-            .encoders
-            .get(&row.video_codec)
-            .is_some_and(|encoder| encoder.ten_bit_capable());
-        let software_available = if hardware_ten_bit || !codec_supports_10bit {
-            true
-        } else {
-            mariner_media::transcode::encoder_available(&row.video_codec).await
-        };
+        let source_color = from_tech_info(tech.as_ref());
         let ten_bit_possible =
-            row.hdr && codec_supports_10bit && (hardware_ten_bit || software_available);
+            row.hdr && self.tonemap_enabled && self.codec_can_encode_10bit(&row.video_codec).await;
         let color_plan = ColorPlan::for_source(
             self.tonemap_enabled,
             row.hdr,
-            ten_bit_possible && self.tonemap_enabled,
-            tech.as_ref().and_then(|t| t.color_transfer.as_deref()),
-            tech.as_ref().and_then(|t| t.color_primaries.as_deref()),
-            tech.as_ref().and_then(|t| t.color_space.as_deref()),
-            tech.as_ref().and_then(|t| t.color_range.as_deref()),
-            high_bit_depth,
-            tech.as_ref().and_then(|t| t.dolby_vision_profile),
+            ten_bit_possible,
+            &source_color,
         );
         if color_plan.tone_maps() && !self.tonemap_filters_available {
             return Err(JobError::new(

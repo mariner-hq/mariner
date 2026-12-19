@@ -42,6 +42,52 @@ impl HdrTransfer {
     }
 }
 
+/// Source color metadata used to choose an output [`ColorPlan`]. Bundled in
+/// one value so call sites cannot transpose the interchangeable optional
+/// color strings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceColor {
+    pub color_transfer: Option<String>,
+    pub color_primaries: Option<String>,
+    pub color_space: Option<String>,
+    pub color_range: Option<String>,
+    pub video_pix_fmt: Option<String>,
+    pub dolby_vision_profile: Option<i64>,
+}
+
+impl SourceColor {
+    /// Build from probed fields; all are optional because ffprobe legitimately
+    /// omits color metadata.
+    pub fn new(
+        color_transfer: Option<&str>,
+        color_primaries: Option<&str>,
+        color_space: Option<&str>,
+        color_range: Option<&str>,
+        video_pix_fmt: Option<&str>,
+        dolby_vision_profile: Option<i64>,
+    ) -> Self {
+        Self {
+            color_transfer: color_transfer.map(str::to_owned),
+            color_primaries: color_primaries.map(str::to_owned),
+            color_space: color_space.map(str::to_owned),
+            color_range: color_range.map(str::to_owned),
+            video_pix_fmt: video_pix_fmt.map(str::to_owned),
+            dolby_vision_profile,
+        }
+    }
+
+    /// Whether the source is HDR (PQ/HLG transfer or Dolby Vision metadata).
+    pub fn is_hdr(&self) -> bool {
+        HdrTransfer::from_transfer(self.color_transfer.as_deref()).is_some()
+            || self.dolby_vision_profile.is_some()
+    }
+
+    /// Whether the source video is higher than 8-bit (including HDR sources).
+    pub fn is_high_bit_depth(&self) -> bool {
+        mariner_types::is_high_bit_depth_pix_fmt(self.video_pix_fmt.as_deref()) || self.is_hdr()
+    }
+}
+
 /// Curated, hard-coded SDR tone-map filter chain. Input properties are read
 /// from the decoded frames' metadata; output is BT.709 limited-range 8-bit
 /// with error-diffusion dithering.
@@ -169,74 +215,53 @@ impl ColorPlan {
 
     /// Recommended source color plan from probed metadata and output capability.
     /// The caller decides whether tone mapping/HDR output is enabled/requested.
-    #[allow(clippy::too_many_arguments)]
     pub fn for_source(
         tone_map_enabled: bool,
         hdr_requested: bool,
         ten_bit_possible: bool,
-        color_transfer: Option<&str>,
-        color_primaries: Option<&str>,
-        color_space: Option<&str>,
-        color_range: Option<&str>,
-        high_bit_depth: bool,
-        dolby_vision_profile: Option<i64>,
+        source: &SourceColor,
     ) -> Self {
         if !tone_map_enabled {
             return Self::LegacySdr;
         }
-        let transfer = HdrTransfer::from_transfer(color_transfer);
-        let is_hdr = transfer.is_some() || dolby_vision_profile.is_some();
+        let transfer = HdrTransfer::from_transfer(source.color_transfer.as_deref());
+        let is_hdr = transfer.is_some() || source.dolby_vision_profile.is_some();
+        let primaries = source
+            .color_primaries
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        let colorspace = source
+            .color_space
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        let range = source
+            .color_range
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
         if is_hdr {
             if hdr_requested && ten_bit_possible {
                 return Self::TenBit {
                     hdr: true,
                     transfer: Some(transfer.unwrap_or(HdrTransfer::Pq)),
-                    primaries: color_primaries
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or("bt2020")
-                        .to_owned(),
-                    colorspace: color_space
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or("bt2020nc")
-                        .to_owned(),
-                    range: color_range
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or("tv")
-                        .to_owned(),
+                    primaries: primaries.unwrap_or("bt2020").to_owned(),
+                    colorspace: colorspace.unwrap_or("bt2020nc").to_owned(),
+                    range: range.unwrap_or("tv").to_owned(),
                 };
             }
             return Self::ToneMapToSdr {
                 transfer: transfer.unwrap_or(HdrTransfer::Pq),
-                primaries: color_primaries
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("bt2020")
-                    .to_owned(),
-                colorspace: color_space
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("bt2020nc")
-                    .to_owned(),
-                range: color_range
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("tv")
-                    .to_owned(),
+                primaries: primaries.unwrap_or("bt2020").to_owned(),
+                colorspace: colorspace.unwrap_or("bt2020nc").to_owned(),
+                range: range.unwrap_or("tv").to_owned(),
             };
         }
-        if high_bit_depth && hdr_requested && ten_bit_possible {
+        if source.is_high_bit_depth() && hdr_requested && ten_bit_possible {
             return Self::TenBit {
                 hdr: false,
                 transfer: None,
-                primaries: color_primaries
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("bt709")
-                    .to_owned(),
-                colorspace: color_space
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("bt709")
-                    .to_owned(),
-                range: color_range
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("tv")
-                    .to_owned(),
+                primaries: primaries.unwrap_or("bt709").to_owned(),
+                colorspace: colorspace.unwrap_or("bt709").to_owned(),
+                range: range.unwrap_or("tv").to_owned(),
             };
         }
         Self::LegacySdr
@@ -268,12 +293,14 @@ mod tests {
                 false,
                 true,
                 true,
-                Some("smpte2084"),
-                Some("bt2020"),
-                Some("bt2020nc"),
-                Some("tv"),
-                true,
-                None
+                &SourceColor::new(
+                    Some("smpte2084"),
+                    Some("bt2020"),
+                    Some("bt2020nc"),
+                    Some("tv"),
+                    None,
+                    None
+                )
             ),
             ColorPlan::LegacySdr
         );
@@ -285,12 +312,14 @@ mod tests {
             true,
             false,
             true,
-            Some("smpte2084"),
-            Some("bt2020"),
-            Some("bt2020nc"),
-            Some("tv"),
-            true,
-            None,
+            &SourceColor::new(
+                Some("smpte2084"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                None,
+                None,
+            ),
         );
         assert!(matches!(
             plan,
@@ -310,12 +339,14 @@ mod tests {
             true,
             true,
             true,
-            Some("arib-std-b67"),
-            Some("bt2020"),
-            Some("bt2020nc"),
-            Some("tv"),
-            true,
-            None,
+            &SourceColor::new(
+                Some("arib-std-b67"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                None,
+                None,
+            ),
         );
         assert!(plan.is_ten_bit());
         assert_eq!(plan.delivered_mode(), "hlg");
@@ -330,12 +361,7 @@ mod tests {
             true,
             true,
             false,
-            Some("smpte2084"),
-            Some("bt2020"),
-            None,
-            None,
-            true,
-            None,
+            &SourceColor::new(Some("smpte2084"), Some("bt2020"), None, None, None, None),
         );
         assert!(matches!(
             plan,
@@ -352,24 +378,28 @@ mod tests {
             true,
             false,
             true,
-            Some("bt709"),
-            Some("bt709"),
-            Some("bt709"),
-            Some("tv"),
-            true,
-            None,
+            &SourceColor::new(
+                Some("bt709"),
+                Some("bt709"),
+                Some("bt709"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
         );
         assert_eq!(default_plan, ColorPlan::LegacySdr);
         let requested = ColorPlan::for_source(
             true,
             true,
             true,
-            Some("bt709"),
-            Some("bt709"),
-            Some("bt709"),
-            Some("tv"),
-            true,
-            None,
+            &SourceColor::new(
+                Some("bt709"),
+                Some("bt709"),
+                Some("bt709"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
         );
         assert!(requested.is_ten_bit());
         assert_eq!(requested.delivered_mode(), "sdr10");

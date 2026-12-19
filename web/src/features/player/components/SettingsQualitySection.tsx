@@ -38,6 +38,7 @@ export function SettingsQualitySection({
 }: SettingsQualitySectionProps) {
   const [whyOpen, setWhyOpen] = useState(false);
   const whyId = useId();
+  const hdrHintId = useId();
   const mode = explanation?.mode ?? null;
   const description = explanation ? playbackReasonText(explanation.reason) : null;
 
@@ -85,17 +86,21 @@ export function SettingsQualitySection({
                 role="switch"
                 aria-checked={hdrEnabled}
                 aria-label={hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
-                disabled={hdrTransitioning}
-                onClick={() => onHdrChange(!hdrEnabled)}
+                aria-describedby={hdrHintId}
+                aria-disabled={hdrTransitioning}
+                onClick={() => {
+                  if (!hdrTransitioning) onHdrChange(!hdrEnabled);
+                }}
                 className={cn(
-                  "flex w-full items-center justify-between gap-3 text-left transition-colors disabled:cursor-wait disabled:opacity-60",
+                  "flex w-full items-center justify-between gap-3 text-left transition-colors",
+                  hdrTransitioning && "cursor-wait opacity-60",
                 )}
               >
                 <span>
                   <span className="block text-sm font-medium text-on-surface">
                     {hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
                   </span>
-                  <span className="block text-xs text-on-surface-variant">
+                  <span id={hdrHintId} className="block text-xs text-on-surface-variant">
                     {hdrTransitioning
                       ? strings.player.hdrSwitching
                       : hdrKind === "hdr"
@@ -118,6 +123,9 @@ export function SettingsQualitySection({
                   />
                 </span>
               </button>
+              <span role="status" aria-live="polite" className="sr-only">
+                {hdrTransitioning ? strings.player.hdrSwitching : ""}
+              </span>
             </div>
           )}
           {/* Safari plays HLS natively — this ladder is transparency, not interaction. */}

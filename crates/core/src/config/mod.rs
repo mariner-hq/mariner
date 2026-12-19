@@ -683,13 +683,11 @@ impl Config {
                 }
             }
             "hls.hdr_output_video_codec" => {
-                if let Some(s) = value.as_str().filter(|s| {
-                    matches!(
-                        s.to_ascii_lowercase().as_str(),
-                        "off" | "auto" | "hevc" | "av1"
-                    )
-                }) {
-                    self.hls.hdr_output_video_codec = s.to_owned();
+                if let Some(codec) = value
+                    .as_str()
+                    .and_then(mariner_media::hardware::HdrOutputCodec::parse)
+                {
+                    self.hls.hdr_output_video_codec = codec.as_str().to_owned();
                 }
             }
             "hls.lookahead_limit_seconds" => {
@@ -1124,17 +1122,16 @@ impl Config {
         }
 
         if let Ok(val) = std::env::var("MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC") {
-            if !matches!(
-                val.to_ascii_lowercase().as_str(),
-                "off" | "auto" | "hevc" | "av1"
-            ) {
-                return Err(ConfigError::InvalidEnvVar {
-                    key: "MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC".into(),
-                    value: val,
-                    detail: "expected one of: off, auto, hevc, av1".into(),
-                });
+            match mariner_media::hardware::HdrOutputCodec::parse(&val) {
+                Some(codec) => self.hls.hdr_output_video_codec = codec.as_str().to_owned(),
+                None => {
+                    return Err(ConfigError::InvalidEnvVar {
+                        key: "MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC".into(),
+                        value: val,
+                        detail: "expected one of: off, auto, hevc, av1".into(),
+                    });
+                }
             }
-            self.hls.hdr_output_video_codec = val.to_ascii_lowercase();
         }
 
         if let Ok(val) = std::env::var("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS") {

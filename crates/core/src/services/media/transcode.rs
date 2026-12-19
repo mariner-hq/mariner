@@ -2,6 +2,7 @@
 //! plus ffmpeg orchestration via an injectable [`TranscodeRunner`], so tests
 //! need no real ffmpeg on `PATH`.
 
+use crate::services::media::source_color::from_tech_info;
 use crate::shutdown::ShutdownCoordinator;
 use mariner_db::models::technical_info::MediaTechnicalInfo;
 use mariner_media::color::ColorPlan;
@@ -450,13 +451,6 @@ impl TranscodeService {
         self
     }
 
-    /// Whether the direct-transcode path can offer HDR/10-bit for `codec`.
-    pub fn hdr_codec_available(&self, codec: &str) -> bool {
-        self.tonemap_enabled
-            && matches!(codec.to_ascii_lowercase().as_str(), "hevc" | "h265" | "av1")
-            && !self.hdr_codecs.is_empty()
-    }
-
     /// Best hardware HDR output codec available for direct transcode, if any.
     pub fn hdr_output_codec(&self) -> Option<&'static str> {
         if !self.tonemap_enabled {
@@ -716,11 +710,7 @@ impl TranscodeService {
         };
         let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
         let video_codec = profile.video_codec.as_deref().unwrap_or("");
-        let high_bit_depth = tech_info.is_some_and(|info| {
-            mariner_types::is_high_bit_depth_pix_fmt(info.video_pix_fmt.as_deref())
-                || mariner_types::is_hdr_transfer(info.color_transfer.as_deref())
-                || info.dolby_vision_profile.is_some()
-        });
+        let source_color = from_tech_info(tech_info);
         let ten_bit_possible = hdr_requested
             && matches!(
                 video_codec.to_ascii_lowercase().as_str(),
@@ -740,12 +730,7 @@ impl TranscodeService {
             self.tonemap_enabled,
             hdr_requested,
             ten_bit_possible,
-            tech_info.and_then(|t| t.color_transfer.as_deref()),
-            tech_info.and_then(|t| t.color_primaries.as_deref()),
-            tech_info.and_then(|t| t.color_space.as_deref()),
-            tech_info.and_then(|t| t.color_range.as_deref()),
-            high_bit_depth,
-            tech_info.and_then(|t| t.dolby_vision_profile),
+            &source_color,
         );
         if color_plan.tone_maps() && !self.tonemap_filters_available {
             return Err(TranscodeServiceError::TonemapUnavailable(

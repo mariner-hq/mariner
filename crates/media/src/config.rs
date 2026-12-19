@@ -317,8 +317,10 @@ pub struct StreamingConfig {
     #[serde(default = "default_direct_transcode_max_concurrent")]
     pub direct_transcode_max_concurrent: usize,
 
-    /// Automatically tone-map HDR sources down to SDR for encoded outputs when
-    /// true (default). When false, outputs keep the pre-HDR 8-bit behaviour.
+    /// Enables HDR processing for encoded outputs: automatic HDR→SDR
+    /// tone-mapping plus explicit HDR/10-bit output capability when true
+    /// (default). When false, outputs keep the pre-HDR 8-bit behaviour and HDR
+    /// output affordances are disabled.
     #[serde(default = "default_streaming_tonemap_enabled")]
     pub tonemap_enabled: bool,
 }

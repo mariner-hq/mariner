@@ -1963,4 +1963,85 @@ mod tests {
         }
         env.wait_for_cache_empty().await;
     }
+
+    #[tokio::test]
+    async fn hdr_startup_fallback_rekeys_for_sdr_attach() {
+        use mariner_core::services::{HlsSessionOptions, HlsSessionOwner};
+        use mariner_core::{
+            ItemId, LadderEncoder, Mechanism, OutputCodec, ProbedTechnicalInfo,
+            ladder_encoder_for_mechanism, models::technical_info::store_probe_result,
+        };
+
+        let Some(env) = hls_test_env(false, 2).await else {
+            return;
+        };
+        let item_id = ItemId::parse_str(&env.item_id).expect("item id");
+        let probe = ProbedTechnicalInfo {
+            container: Some("mov,mp4".into()),
+            video_codec: Some("h264".into()),
+            video_pix_fmt: Some("yuv420p10le".into()),
+            color_transfer: Some("smpte2084".into()),
+            color_primaries: Some("bt2020".into()),
+            color_space: Some("bt2020nc".into()),
+            color_range: Some("tv".into()),
+            audio_codec: Some("aac".into()),
+            audio_channels: Some(2),
+            resolution_width: Some(1280),
+            resolution_height: Some(720),
+            duration_seconds: Some(2.0),
+            ..ProbedTechnicalInfo::default()
+        };
+        store_probe_result(&env.db.pool, &env.db.handle, item_id.clone(), &probe)
+            .await
+            .expect("store HDR probe");
+
+        let broken = LadderEncoder {
+            name: "missing_hevc_encoder",
+            ..ladder_encoder_for_mechanism(Mechanism::Nvenc, 0, OutputCodec::Hevc)
+                .expect("NVENC HEVC encoder descriptor")
+        };
+        let service = env.state.hls_service.clone().with_hdr_encoder(Some(broken));
+        let token = "post-fallback-token";
+        let owner = HlsSessionOwner::Guest {
+            token: token.to_owned(),
+            library_id: env.library_id.clone(),
+        };
+
+        let (hdr_info, _) = service
+            .start_session(
+                &env.db.pool,
+                item_id.clone(),
+                &env.input,
+                None,
+                owner.clone(),
+                HlsSessionOptions {
+                    hdr: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("HDR request falls back to SDR");
+        assert_eq!(hdr_info.delivered_mode, "sdr_tone_mapped");
+
+        let (sdr_info, _) = service
+            .start_session(
+                &env.db.pool,
+                item_id,
+                &env.input,
+                None,
+                owner,
+                HlsSessionOptions {
+                    hdr: false,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("SDR request attaches to the re-keyed fallback");
+        assert_eq!(
+            sdr_info.session_id, hdr_info.session_id,
+            "a post-fallback SDR request must attach to the same producer"
+        );
+
+        let _ = service.end_guest_session(&hdr_info.session_id, token).await;
+    }
 }

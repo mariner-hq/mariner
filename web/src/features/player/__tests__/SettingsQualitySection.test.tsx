@@ -105,8 +105,11 @@ describe("SettingsQualitySection", () => {
         onHdrChange={onHdrChange}
       />,
     );
-    expect(screen.getByRole("switch", { name: strings.player.hdr })).toBeDisabled();
-    expect(screen.getByText(strings.player.hdrSwitching)).toBeInTheDocument();
+    const switchingToggle = screen.getByRole("switch", { name: strings.player.hdr });
+    expect(switchingToggle).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(switchingToggle);
+    expect(onHdrChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent(strings.player.hdrSwitching);
   });
 
   it("labels the toggle 10-bit for high-bit-depth SDR sources", () => {

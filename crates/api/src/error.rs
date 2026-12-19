@@ -452,6 +452,9 @@ impl From<DownloadServiceError> for ApiError {
             DownloadServiceError::SubtitleUnsupported(format) => ApiError::UnprocessableEntity(
                 format!("subtitle track cannot be burned into the video: {format}"),
             ),
+            DownloadServiceError::TonemapUnavailable(msg) => {
+                ApiError::UnprocessableEntity(format!("tone mapping unavailable: {msg}"))
+            }
             DownloadServiceError::TranscodeFailed(_)
             | DownloadServiceError::TranscoderNotFound
             | DownloadServiceError::IoError(_)
@@ -844,6 +847,21 @@ mod tests {
             assert!(
                 matches!(error, ApiError::ServiceUnavailable(_)),
                 "expected 503 service unavailable, got {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tonemap_unavailable_maps_to_422_for_every_media_path() {
+        let errors: [ApiError; 3] = [
+            TranscodeServiceError::TonemapUnavailable("missing zscale".into()).into(),
+            HlsServiceError::TonemapUnavailable("missing zscale".into()).into(),
+            DownloadServiceError::TonemapUnavailable("missing zscale".into()).into(),
+        ];
+        for error in errors {
+            assert!(
+                matches!(error, ApiError::UnprocessableEntity(_)),
+                "expected 422, got {error:?}"
             );
         }
     }

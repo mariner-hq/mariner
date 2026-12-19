@@ -26,8 +26,6 @@ export function useHlsSession(
   subtitleTrackId: string | null = null,
   /** Explicit HDR/10-bit request (default false = SDR tone-mapped). */
   hdr = false,
-  /** Optional pre-warm query: callers can enable/disable a query separately. */
-  enabledOverride?: boolean,
 ) {
   return useQuery({
     queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr),
@@ -46,8 +44,7 @@ export function useHlsSession(
       itemId.length > 0 &&
       startSeconds !== null &&
       mode === "hls" &&
-      !partyMode &&
-      (enabledOverride ?? true),
+      !partyMode,
     staleTime: 0,
     ...SESSION_SCOPED,
     // A 503 means another session holds the transcode slot (e.g. a tab at the cap)

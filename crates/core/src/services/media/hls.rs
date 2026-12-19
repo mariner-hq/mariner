@@ -5,6 +5,7 @@ use crate::PartyId;
 use crate::events::{EventBus, StreamStarted};
 use crate::parental::ContentRestriction;
 use crate::services::access;
+use crate::services::media::source_color::from_tech_info;
 use crate::services::parental::assert_item_viewable;
 use crate::services::party::PartyRegistry;
 use crate::services::{
@@ -21,7 +22,6 @@ use mariner_media::hls::{self, HlsError, RenditionTier};
 use mariner_media::probe;
 use mariner_media::process::{STDERR_SETTLE_TIMEOUT, StallTracker};
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
-use mariner_types::{is_hdr_transfer, is_high_bit_depth_pix_fmt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -977,11 +977,7 @@ impl HlsService {
         let sw_video_enc: &str = video_encoder_for("h264")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("h264".into()))?;
         let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
-        let high_bit_depth = tech_info.as_ref().is_some_and(|info| {
-            is_high_bit_depth_pix_fmt(info.video_pix_fmt.as_deref())
-                || is_hdr_transfer(info.color_transfer.as_deref())
-                || info.dolby_vision_profile.is_some()
-        });
+        let source_color = from_tech_info(tech_info.as_ref());
         let hdr_encoder = self
             .hdr_encoder
             .as_ref()
@@ -991,14 +987,7 @@ impl HlsService {
             self.tonemap_enabled,
             options.hdr,
             hdr_encoder.is_some(),
-            tech_info.as_ref().and_then(|t| t.color_transfer.as_deref()),
-            tech_info
-                .as_ref()
-                .and_then(|t| t.color_primaries.as_deref()),
-            tech_info.as_ref().and_then(|t| t.color_space.as_deref()),
-            tech_info.as_ref().and_then(|t| t.color_range.as_deref()),
-            high_bit_depth,
-            tech_info.as_ref().and_then(|t| t.dolby_vision_profile),
+            &source_color,
         );
         if color_plan.tone_maps() && !self.tonemap_filters_available {
             return Err(HlsServiceError::TonemapUnavailable(
@@ -1079,24 +1068,26 @@ impl HlsService {
         } else {
             ShareScope::Solo
         };
-        let share_key = SessionShareKey::new(
-            scope,
-            item_id.clone(),
-            source,
-            options.start_seconds,
-            &tiers,
-            audio_mode,
-            encoder.codec,
-            &color_plan,
-            options.subtitle_track_id.clone(),
-        );
+        let make_share_key = |encoder_codec, color: &ColorPlan| {
+            SessionShareKey::new(
+                scope.clone(),
+                item_id.clone(),
+                source,
+                options.start_seconds,
+                &tiers,
+                audio_mode,
+                encoder_codec,
+                color,
+                options.subtitle_track_id.clone(),
+            )
+        };
+        let mut share_key = make_share_key(encoder.codec, &color_plan);
         let owner_key = owner.owner_key();
         let reader = reader_key(&owner_key, options.client_id.as_deref());
 
         // Serialise creation per share key: the first caller spawns, the second attaches.
-        let creation_lock = self.creation_lock(&share_key);
-        // Held across the spawn-or-attach path; it never coexists with a std registry guard.
-        let _creation_guard = creation_lock.lock().await;
+        // The guard is owned so the HDR→SDR fallback can re-key it to the final target.
+        let mut _creation_guard = self.creation_lock(&share_key).lock_owned().await;
 
         // A new session replaces the same client's previous producer (quick back/forward
         // navigation): detach this reader from its other share keys so the old producer's
@@ -1225,19 +1216,8 @@ impl HlsService {
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown")
                         .to_string();
-                    color_plan = ColorPlan::for_source(
-                        self.tonemap_enabled,
-                        false,
-                        false,
-                        tech_info.as_ref().and_then(|t| t.color_transfer.as_deref()),
-                        tech_info
-                            .as_ref()
-                            .and_then(|t| t.color_primaries.as_deref()),
-                        tech_info.as_ref().and_then(|t| t.color_space.as_deref()),
-                        tech_info.as_ref().and_then(|t| t.color_range.as_deref()),
-                        high_bit_depth,
-                        tech_info.as_ref().and_then(|t| t.dolby_vision_profile),
-                    );
+                    color_plan =
+                        ColorPlan::for_source(self.tonemap_enabled, false, false, &source_color);
                     if color_plan.tone_maps() && !self.tonemap_filters_available {
                         return Err(HlsServiceError::TonemapUnavailable(
                             "ffmpeg is missing the zscale/tonemap filters".to_owned(),
@@ -1254,6 +1234,25 @@ impl HlsService {
                     active_encoder = sdr_encoder;
                     fell_back_to_software = active_encoder.name == sw_video_enc;
                     hdr_fell_back_to_sdr = true;
+                    // The delivered plan is now SDR: re-key under the final
+                    // codec/color shape so matching SDR callers attach instead
+                    // of spawning a second producer against the one-session cap.
+                    let final_key = make_share_key(active_encoder.codec, &color_plan);
+                    if final_key != share_key {
+                        let new_guard = self.creation_lock(&final_key).lock_owned().await;
+                        self.detach_client_from_previous_sessions(&reader, &final_key)
+                            .await;
+                        if let Some(info) = self
+                            .try_attach_session(&final_key, &reader, &owner_key)
+                            .await?
+                        {
+                            let _ = tokio::fs::remove_dir_all(&session_dir).await;
+                            return Ok((info, effective_start));
+                        }
+                        drop(_creation_guard);
+                        _creation_guard = new_guard;
+                        share_key = final_key;
+                    }
                     continue;
                 }
             }

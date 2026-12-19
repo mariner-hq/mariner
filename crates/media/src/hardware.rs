@@ -121,9 +121,18 @@ impl HdrOutputCodec {
         match value.trim().to_ascii_lowercase().as_str() {
             "off" => Some(Self::Off),
             "auto" => Some(Self::Auto),
-            "hevc" | "h265" => Some(Self::Hevc),
+            "hevc" => Some(Self::Hevc),
             "av1" => Some(Self::Av1),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
         }
     }
 
@@ -179,8 +188,8 @@ pub struct LadderEncoder {
     /// Whether the ladder keeps frames on the GPU end-to-end (`scale_vaapi`, no
     /// download → CPU scale → `hwupload` round-trip). VAAPI only.
     pub gpu_ladder: bool,
-    /// Whether this encoder has a verified 10-bit encode path (always false for
-    /// H.264; verified by a startup probe for hardware HEVC/AV1).
+    /// Whether this encoder is treated as 10-bit-capable (always false for H.264;
+    /// starts from codec support and a failed startup 10-bit probe clears it).
     pub supports_10bit: bool,
 }
 
@@ -882,12 +891,14 @@ pub async fn probe_ladder_encoder_10bit(
 /// Startup probe for the CPU `zscale`/`tonemap` filters (libzimg-enabled
 /// ffmpeg). Returns `Ok(())` only when both filters are compiled in.
 pub async fn probe_tonemap_filters() -> Result<(), String> {
-    let output = tokio::process::Command::new("ffmpeg")
-        .args(["-hide_banner", "-filters"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .await
-        .map_err(|e| format!("failed to run ffmpeg filter probe: {e}"))?;
+    let mut cmd = tokio::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-filters"])
+        .stdin(std::process::Stdio::null());
+    let output = match tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("failed to run ffmpeg filter probe: {e}")),
+        Err(_) => return Err("ffmpeg filter probe timed out".to_string()),
+    };
     if !output.status.success() {
         return Err(format!(
             "ffmpeg filter probe failed: {}",

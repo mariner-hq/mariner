@@ -655,10 +655,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 return Err(err("must be one of: h264, hevc, av1"));
             }
             if def.key == "hls.hdr_output_video_codec"
-                && !matches!(
-                    s.to_ascii_lowercase().as_str(),
-                    "off" | "auto" | "hevc" | "av1"
-                )
+                && mariner_media::hardware::HdrOutputCodec::parse(s).is_none()
             {
                 return Err(err("must be one of: off, auto, hevc, av1"));
             }

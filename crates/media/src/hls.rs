@@ -2948,12 +2948,14 @@ mod tests {
             true,
             false,
             true,
-            Some("smpte2084"),
-            Some("bt2020"),
-            Some("bt2020nc"),
-            Some("tv"),
-            true,
-            None,
+            &crate::color::SourceColor::new(
+                Some("smpte2084"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
         );
         let graph = build_hls_filter_complex_with_color(tiers, &sw, None, &color);
         assert!(
@@ -3002,12 +3004,14 @@ mod tests {
             true,
             true,
             true,
-            Some("arib-std-b67"),
-            Some("bt2020"),
-            Some("bt2020nc"),
-            Some("tv"),
-            true,
-            None,
+            &crate::color::SourceColor::new(
+                Some("arib-std-b67"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
         );
         let graph = build_hls_filter_complex_with_color(tiers, &enc, None, &color);
         assert!(!graph.contains("tonemap"), "{graph}");

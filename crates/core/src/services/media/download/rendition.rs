@@ -3,6 +3,7 @@
 use super::{DownloadService, DownloadServiceError};
 use crate::SubtitleId;
 use crate::UserId;
+use crate::services::media::source_color::from_tech_info;
 use mariner_db::models::download as download_repo;
 use mariner_db::models::media_item::MediaItem;
 use mariner_db::models::technical_info;
@@ -162,6 +163,20 @@ impl DownloadService {
         })
     }
 
+    /// Whether one output codec can actually produce a 10-bit copy on this
+    /// server: a hardware encoder whose 10-bit probe passed, or an installed
+    /// software HEVC/AV1 encoder.
+    pub(super) async fn codec_can_encode_10bit(&self, codec: &str) -> bool {
+        if !matches!(codec, "hevc" | "av1") {
+            return false;
+        }
+        let hardware_ten_bit = self
+            .encoders
+            .get(codec)
+            .is_some_and(|encoder| encoder.ten_bit_capable());
+        hardware_ten_bit || mariner_media::transcode::encoder_available(codec).await
+    }
+
     /// Validate the requested tier and codec against the item's ladder and the
     /// build's encoders.
     pub(super) async fn build_rendition(
@@ -200,33 +215,15 @@ impl DownloadService {
         let tech = technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone())
             .await
             .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
-        let high_bit_depth = tech.as_ref().is_some_and(|info| {
-            mariner_types::is_high_bit_depth_pix_fmt(info.video_pix_fmt.as_deref())
-                || mariner_types::is_hdr_transfer(info.color_transfer.as_deref())
-                || info.dolby_vision_profile.is_some()
-        });
-        let codec_supports_10bit = matches!(codec.video_codec, "hevc" | "av1");
-        let hardware_ten_bit = self
-            .encoders
-            .get(codec.video_codec)
-            .is_some_and(|encoder| encoder.ten_bit_capable());
-        let software_available = if hardware_ten_bit || !codec_supports_10bit {
-            true
-        } else {
-            mariner_media::transcode::encoder_available(codec.video_codec).await
-        };
-        let ten_bit_possible =
-            request.hdr && codec_supports_10bit && (hardware_ten_bit || software_available);
+        let source_color = from_tech_info(tech.as_ref());
+        let ten_bit_possible = request.hdr
+            && self.tonemap_enabled
+            && self.codec_can_encode_10bit(codec.video_codec).await;
         let color_plan = ColorPlan::for_source(
             self.tonemap_enabled,
             request.hdr,
-            ten_bit_possible && self.tonemap_enabled,
-            tech.as_ref().and_then(|t| t.color_transfer.as_deref()),
-            tech.as_ref().and_then(|t| t.color_primaries.as_deref()),
-            tech.as_ref().and_then(|t| t.color_space.as_deref()),
-            tech.as_ref().and_then(|t| t.color_range.as_deref()),
-            high_bit_depth,
-            tech.as_ref().and_then(|t| t.dolby_vision_profile),
+            ten_bit_possible,
+            &source_color,
         );
         if color_plan.tone_maps() && !self.tonemap_filters_available {
             return Err(DownloadServiceError::TonemapUnavailable(

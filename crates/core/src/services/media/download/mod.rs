@@ -851,10 +851,15 @@ impl DownloadService {
             duration_seconds: tech.as_ref().and_then(|info| info.duration_seconds),
         });
         let codecs = self.codecs().await;
-        let hdr_available = self.tonemap_enabled
-            && codecs
-                .iter()
-                .any(|codec| matches!(codec.video_codec, "hevc" | "av1"));
+        let mut hdr_available = false;
+        if self.tonemap_enabled {
+            for codec in &codecs {
+                if self.codec_can_encode_10bit(codec.video_codec).await {
+                    hdr_available = true;
+                    break;
+                }
+            }
+        }
         Ok(DownloadOptions {
             tiers,
             original,
