@@ -77,14 +77,24 @@ pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Option<TrickplayData>, ModelError> {
-    sqlx::query_as::<_, TrickplayData>(
-        "SELECT id, media_item_id, frame_count, interval_seconds, \
-                    thumb_width, thumb_height, tile_columns, tile_rows, \
-                    sprite_path, manifest_json, source_mtime, \
-                    created_at, updated_at \
-             FROM trickplay_data WHERE media_item_id = ?1",
+    sqlx::query_as!(
+        TrickplayData,
+        "SELECT id AS \"id!: TrickplayId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                frame_count AS \"frame_count!: i64\", \
+                interval_seconds AS \"interval_seconds!: i64\", \
+                thumb_width AS \"thumb_width!: i64\", \
+                thumb_height AS \"thumb_height!: i64\", \
+                tile_columns AS \"tile_columns!: i64\", \
+                tile_rows AS \"tile_rows!: i64\", \
+                sprite_path AS \"sprite_path!: String\", \
+                manifest_json AS \"manifest_json!: String\", \
+                source_mtime AS \"source_mtime!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM trickplay_data WHERE media_item_id = ?1",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

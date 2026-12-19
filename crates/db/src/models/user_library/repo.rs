@@ -83,12 +83,15 @@ pub async fn find_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<Vec<LibraryId>, ModelError> {
-    let rows: Vec<LibraryIdRow> =
-        sqlx::query_as("SELECT library_id FROM user_libraries WHERE user_id = ?1")
-            .bind(user_id)
-            .fetch_all(pool)
-            .await
-            .map_err(ModelError::from)?;
+    let rows = sqlx::query_as!(
+        LibraryIdRow,
+        "SELECT library_id AS \"library_id!: LibraryId\" \
+         FROM user_libraries WHERE user_id = ?1",
+        user_id
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(ModelError::from)?;
 
     Ok(rows.into_iter().map(|row| row.library_id).collect())
 }
@@ -100,11 +103,12 @@ pub async fn exists(
     user_id: UserId,
     library_id: LibraryId,
 ) -> Result<bool, ModelError> {
-    let row: Option<(i64,)> = sqlx::query_as(
-        "SELECT 1 FROM user_libraries WHERE user_id = ?1 AND library_id = ?2 LIMIT 1",
+    let row = sqlx::query_scalar!(
+        "SELECT 1 AS \"one!: i64\" \
+         FROM user_libraries WHERE user_id = ?1 AND library_id = ?2 LIMIT 1",
+        user_id,
+        library_id
     )
-    .bind(user_id)
-    .bind(library_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?;

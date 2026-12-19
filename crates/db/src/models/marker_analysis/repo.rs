@@ -1,4 +1,4 @@
-use super::model::{AttemptCountOp, MarkerAnalysis};
+use super::model::{AnalysisStatus, AttemptCountOp, MarkerAnalysis};
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
 use crate::{SeasonId, ShowId};
@@ -52,13 +52,24 @@ pub async fn find_by_season(
     pool: &SqlitePool,
     season_id: SeasonId,
 ) -> Result<Option<MarkerAnalysis>, ModelError> {
-    sqlx::query_as::<_, MarkerAnalysis>(
-        "SELECT show_id, season_id, status, episode_set_hash, episode_count, \
-                algorithm_version, intro_found, credits_found, last_error, \
-                attempt_count, analyzed_at, created_at, updated_at \
+    sqlx::query_as!(
+        MarkerAnalysis,
+        "SELECT show_id AS \"show_id!: ShowId\", \
+                season_id AS \"season_id!: SeasonId\", \
+                status AS \"status!: AnalysisStatus\", \
+                episode_set_hash AS \"episode_set_hash!: String\", \
+                episode_count AS \"episode_count!: i64\", \
+                algorithm_version AS \"algorithm_version!: i64\", \
+                intro_found AS \"intro_found?: bool\", \
+                credits_found AS \"credits_found?: bool\", \
+                last_error AS \"last_error?: String\", \
+                attempt_count AS \"attempt_count!: i64\", \
+                analyzed_at AS \"analyzed_at?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
              FROM marker_analysis WHERE season_id = ?1",
+        season_id
     )
-    .bind(season_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)

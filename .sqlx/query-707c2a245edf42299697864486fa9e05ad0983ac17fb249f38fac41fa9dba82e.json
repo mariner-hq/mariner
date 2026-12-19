@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: WebhookConfigId\", url AS \"url!: String\", event_types AS \"event_types!: String\", created_by AS \"created_by!: UserId\", created_at AS \"created_at!: i64\", enabled AS \"enabled!: bool\" FROM webhook_configs WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: WebhookConfigId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_configs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "url!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_configs",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "event_types!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_configs",
+            "name": "event_types"
+          }
+        }
+      },
+      {
+        "name": "created_by!: UserId",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_configs",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_configs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "enabled!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_configs",
+            "name": "enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "707c2a245edf42299697864486fa9e05ad0983ac17fb249f38fac41fa9dba82e"
+}

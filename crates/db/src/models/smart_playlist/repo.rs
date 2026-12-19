@@ -73,11 +73,18 @@ pub async fn find_by_id(
     pool: &SqlitePool,
     id: SmartPlaylistId,
 ) -> Result<SmartPlaylist, ModelError> {
-    sqlx::query_as::<_, SmartPlaylist>(
-        "SELECT id, owner_user_id, name, rules, sorts, created_at, updated_at \
-             FROM smart_playlists WHERE id = ?1",
+    sqlx::query_as!(
+        SmartPlaylist,
+        "SELECT id AS \"id!: SmartPlaylistId\", \
+                owner_user_id AS \"owner_user_id!: UserId\", \
+                name AS \"name!: String\", \
+                rules AS \"rules!: Json<Option<FilterNode>>\", \
+                sorts AS \"sorts?: SortKeys\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM smart_playlists WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -90,12 +97,19 @@ pub async fn find_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,
 ) -> Result<Vec<SmartPlaylist>, ModelError> {
-    sqlx::query_as::<_, SmartPlaylist>(
-        "SELECT id, owner_user_id, name, rules, sorts, created_at, updated_at \
-             FROM smart_playlists WHERE owner_user_id = ?1 \
-             ORDER BY created_at DESC, id DESC",
+    sqlx::query_as!(
+        SmartPlaylist,
+        "SELECT id AS \"id!: SmartPlaylistId\", \
+                owner_user_id AS \"owner_user_id!: UserId\", \
+                name AS \"name!: String\", \
+                rules AS \"rules!: Json<Option<FilterNode>>\", \
+                sorts AS \"sorts?: SortKeys\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM smart_playlists WHERE owner_user_id = ?1 \
+         ORDER BY created_at DESC, id DESC",
+        owner_user_id
     )
-    .bind(owner_user_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)

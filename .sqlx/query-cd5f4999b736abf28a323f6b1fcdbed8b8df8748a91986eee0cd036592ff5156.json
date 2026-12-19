@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: TaskRunId\", task_id AS \"task_id!: ScheduledTaskId\", started_at AS \"started_at!: i64\", finished_at AS \"finished_at?: i64\", status AS \"status!: String\", summary AS \"summary?: String\", error AS \"error?: String\" FROM task_runs WHERE task_id = ?1 ORDER BY started_at DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: TaskRunId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id!: ScheduledTaskId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "started_at!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "name": "finished_at?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "name": "status!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "summary?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "summary"
+          }
+        }
+      },
+      {
+        "name": "error?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_runs",
+            "name": "error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "cd5f4999b736abf28a323f6b1fcdbed8b8df8748a91986eee0cd036592ff5156"
+}

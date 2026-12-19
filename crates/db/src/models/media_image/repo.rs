@@ -10,13 +10,19 @@ pub async fn find_by_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM media_item_images \
          WHERE media_item_id = ?1 ORDER BY sort, created_at, id",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -28,13 +34,19 @@ pub async fn find_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
 ) -> Result<Vec<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM tv_show_images \
          WHERE show_id = ?1 ORDER BY sort, created_at, id",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -46,13 +58,19 @@ pub async fn find_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,
 ) -> Result<Vec<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM tv_season_images \
          WHERE season_id = ?1 ORDER BY sort, created_at, id",
+        season_id
     )
-    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -65,16 +83,22 @@ pub async fn find_best_item_kind(
     media_item_id: ItemId,
     kind: &str,
 ) -> Result<Option<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM media_item_images \
          WHERE media_item_id = ?1 AND kind = ?2 \
          ORDER BY score IS NULL, score DESC, width IS NULL, width DESC, sort, created_at \
          LIMIT 1",
+        media_item_id,
+        kind
     )
-    .bind(media_item_id)
-    .bind(kind)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -150,16 +174,22 @@ pub async fn find_best_show_kind(
     show_id: ShowId,
     kind: &str,
 ) -> Result<Option<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM tv_show_images \
          WHERE show_id = ?1 AND kind = ?2 \
          ORDER BY score IS NULL, score DESC, width IS NULL, width DESC, sort, created_at \
          LIMIT 1",
+        show_id,
+        kind
     )
-    .bind(show_id)
-    .bind(kind)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -171,16 +201,22 @@ pub async fn find_best_season_kind(
     season_id: SeasonId,
     kind: &str,
 ) -> Result<Option<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM tv_season_images \
          WHERE season_id = ?1 AND kind = ?2 \
          ORDER BY score IS NULL, score DESC, width IS NULL, width DESC, sort, created_at \
          LIMIT 1",
+        season_id,
+        kind
     )
-    .bind(season_id)
-    .bind(kind)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -194,16 +230,22 @@ pub async fn find_best_person_kind(
     person_id: PersonId,
     kind: &str,
 ) -> Result<Option<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM people_images \
          WHERE person_id = ?1 AND kind = ?2 \
          ORDER BY score IS NULL, score DESC, width IS NULL, width DESC, sort, created_at \
          LIMIT 1",
+        person_id,
+        kind
     )
-    .bind(person_id)
-    .bind(kind)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -216,14 +258,20 @@ pub async fn find_by_id_and_item(
     image_id: ImageId,
     media_item_id: ItemId,
 ) -> Result<Option<MediaImage>, ModelError> {
-    sqlx::query_as::<_, MediaImage>(
-        "SELECT id, kind, provider, url, width, height, language, score, sort, \
-                content_type, cached_at, cached_size, created_at, updated_at \
+    sqlx::query_as!(
+        MediaImage,
+        "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", \
+                provider AS \"provider!: String\", url AS \"url!: String\", \
+                width AS \"width?: i64\", height AS \"height?: i64\", \
+                language AS \"language?: String\", score AS \"score?: f64\", \
+                sort AS \"sort?: i64\", content_type AS \"content_type?: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM media_item_images \
          WHERE id = ?1 AND media_item_id = ?2",
+        image_id,
+        media_item_id
     )
-    .bind(image_id)
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -237,28 +285,57 @@ pub async fn find_content_type(
     table: TableName,
     image_id: ImageId,
 ) -> Result<Option<String>, ModelError> {
-    let sql = match table {
-        TableName::MediaItemImages => "SELECT content_type FROM media_item_images WHERE id = ?1",
-        TableName::TvShowImages => "SELECT content_type FROM tv_show_images WHERE id = ?1",
-        TableName::TvSeasonImages => "SELECT content_type FROM tv_season_images WHERE id = ?1",
-        TableName::PeopleImages => "SELECT content_type FROM people_images WHERE id = ?1",
-        _ => return Ok(None),
-    };
-    sqlx::query_as::<_, (Option<String>,)>(sql)
-        .bind(image_id)
+    match table {
+        TableName::MediaItemImages => sqlx::query_scalar!(
+            "SELECT content_type AS \"content_type?: String\" \
+             FROM media_item_images WHERE id = ?1",
+            &image_id
+        )
         .fetch_optional(pool)
         .await
-        .map(|row| row.and_then(|(content_type,)| content_type))
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map(Option::flatten)
+        .map_err(|e| ModelError::DatabaseError(e.to_string())),
+        TableName::TvShowImages => sqlx::query_scalar!(
+            "SELECT content_type AS \"content_type?: String\" \
+             FROM tv_show_images WHERE id = ?1",
+            &image_id
+        )
+        .fetch_optional(pool)
+        .await
+        .map(Option::flatten)
+        .map_err(|e| ModelError::DatabaseError(e.to_string())),
+        TableName::TvSeasonImages => sqlx::query_scalar!(
+            "SELECT content_type AS \"content_type?: String\" \
+             FROM tv_season_images WHERE id = ?1",
+            &image_id
+        )
+        .fetch_optional(pool)
+        .await
+        .map(Option::flatten)
+        .map_err(|e| ModelError::DatabaseError(e.to_string())),
+        TableName::PeopleImages => sqlx::query_scalar!(
+            "SELECT content_type AS \"content_type?: String\" \
+             FROM people_images WHERE id = ?1",
+            &image_id
+        )
+        .fetch_optional(pool)
+        .await
+        .map(Option::flatten)
+        .map_err(|e| ModelError::DatabaseError(e.to_string())),
+        _ => Ok(None),
+    }
 }
 
 // `ImageMaintenance` needs every cached row across all four tables (one
 // projection query per table) to reconstruct cache paths from (subject, kind).
 
 pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
-    sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, media_item_id AS subject_id, kind, provider, cached_at, cached_size \
-         FROM media_item_images WHERE cached_at IS NOT NULL",
+    sqlx::query_as!(
+        CachedImageRow,
+        "SELECT id AS \"id!: ImageId\", media_item_id AS \"subject_id!: String\", \
+                kind AS \"kind!: String\", provider AS \"provider!: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" \
+         FROM media_item_images WHERE cached_at IS NOT NULL"
     )
     .fetch_all(pool)
     .await
@@ -266,9 +343,12 @@ pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
 }
 
 pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
-    sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, show_id AS subject_id, kind, provider, cached_at, cached_size \
-         FROM tv_show_images WHERE cached_at IS NOT NULL",
+    sqlx::query_as!(
+        CachedImageRow,
+        "SELECT id AS \"id!: ImageId\", show_id AS \"subject_id!: String\", \
+                kind AS \"kind!: String\", provider AS \"provider!: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" \
+         FROM tv_show_images WHERE cached_at IS NOT NULL"
     )
     .fetch_all(pool)
     .await
@@ -276,9 +356,12 @@ pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
 }
 
 pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
-    sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, season_id AS subject_id, kind, provider, cached_at, cached_size \
-         FROM tv_season_images WHERE cached_at IS NOT NULL",
+    sqlx::query_as!(
+        CachedImageRow,
+        "SELECT id AS \"id!: ImageId\", season_id AS \"subject_id!: String\", \
+                kind AS \"kind!: String\", provider AS \"provider!: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" \
+         FROM tv_season_images WHERE cached_at IS NOT NULL"
     )
     .fetch_all(pool)
     .await
@@ -286,9 +369,12 @@ pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow
 }
 
 pub async fn find_cached_people(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
-    sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, person_id AS subject_id, kind, provider, cached_at, cached_size \
-         FROM people_images WHERE cached_at IS NOT NULL",
+    sqlx::query_as!(
+        CachedImageRow,
+        "SELECT id AS \"id!: ImageId\", person_id AS \"subject_id!: String\", \
+                kind AS \"kind!: String\", provider AS \"provider!: String\", \
+                cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" \
+         FROM people_images WHERE cached_at IS NOT NULL"
     )
     .fetch_all(pool)
     .await

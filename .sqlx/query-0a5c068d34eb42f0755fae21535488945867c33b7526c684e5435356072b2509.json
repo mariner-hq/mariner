@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM activity_feed\n         WHERE id NOT IN (\n             SELECT id FROM activity_feed\n             ORDER BY created_at DESC, id DESC\n             LIMIT ?1\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "0a5c068d34eb42f0755fae21535488945867c33b7526c684e5435356072b2509"
+}

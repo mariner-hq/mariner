@@ -1,0 +1,69 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT micr.person_id AS \"person_id!: PersonId\", p.name AS \"name!: String\", p.headshot_url AS \"headshot_url?: String\", micr.job AS \"job!: String\", COUNT(*) AS \"appearances!: i64\" FROM media_item_crew micr JOIN media_items mi ON mi.id = micr.media_item_id JOIN people p ON p.id = micr.person_id WHERE mi.season_id = ?1 GROUP BY micr.person_id, micr.job ORDER BY COUNT(*) DESC, p.name ASC, micr.job ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "person_id!: PersonId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "person_id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "headshot_url?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "headshot_url"
+          }
+        }
+      },
+      {
+        "name": "job!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_crew",
+            "name": "job"
+          }
+        }
+      },
+      {
+        "name": "appearances!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "8208cd4b042a2bfb76339e098049b77dd0907c071b697293d3a0e963cb8ed6d4"
+}

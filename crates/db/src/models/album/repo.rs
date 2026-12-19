@@ -15,11 +15,15 @@ pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     id: AlbumId,
 ) -> Result<Album, ModelError> {
-    sqlx::query_as::<_, Album>(
-        "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
-             FROM albums WHERE id = ?1",
+    sqlx::query_as!(
+        Album,
+        "SELECT id AS \"id!: AlbumId\", artist_id AS \"artist_id!: ArtistId\", \
+                title AS \"title!: String\", year AS \"year?: i64\", \
+                provider_id AS \"provider_id?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM albums WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -32,11 +36,15 @@ pub async fn find_by_artist_id(
     pool: &SqlitePool,
     artist_id: ArtistId,
 ) -> Result<Vec<Album>, ModelError> {
-    sqlx::query_as::<_, Album>(
-        "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
-             FROM albums WHERE artist_id = ?1 ORDER BY year, title",
+    sqlx::query_as!(
+        Album,
+        "SELECT id AS \"id!: AlbumId\", artist_id AS \"artist_id!: ArtistId\", \
+                title AS \"title!: String\", year AS \"year?: i64\", \
+                provider_id AS \"provider_id?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM albums WHERE artist_id = ?1 ORDER BY year, title",
+        artist_id
     )
-    .bind(artist_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -47,12 +55,16 @@ pub async fn find_by_artist_id_and_title(
     artist_id: ArtistId,
     title: &str,
 ) -> Result<Option<Album>, ModelError> {
-    sqlx::query_as::<_, Album>(
-        "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
-             FROM albums WHERE artist_id = ?1 AND title = ?2",
+    sqlx::query_as!(
+        Album,
+        "SELECT id AS \"id!: AlbumId\", artist_id AS \"artist_id!: ArtistId\", \
+                title AS \"title!: String\", year AS \"year?: i64\", \
+                provider_id AS \"provider_id?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM albums WHERE artist_id = ?1 AND title = ?2",
+        artist_id,
+        title
     )
-    .bind(artist_id)
-    .bind(title)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

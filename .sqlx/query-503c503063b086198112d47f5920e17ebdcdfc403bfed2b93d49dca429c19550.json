@@ -1,0 +1,66 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!: ShowId\", s.title AS \"title!: String\", (s.poster_url IS NULL) AS \"missing_poster!: bool\", (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) AS \"incomplete_episodes!: i64\", (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mm.needs_review = 1) AS \"flagged_episodes!: i64\", (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mm.provider = 'fallback' AND mm.needs_review = 0) AS \"fallback_episodes!: i64\" FROM tv_shows s WHERE s.poster_url IS NULL OR EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) ORDER BY s.updated_at DESC LIMIT ?1 OFFSET ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ShowId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "missing_poster!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "incomplete_episodes!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "flagged_episodes!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "fallback_episodes!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "503c503063b086198112d47f5920e17ebdcdfc403bfed2b93d49dca429c19550"
+}

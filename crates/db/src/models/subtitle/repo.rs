@@ -1,4 +1,4 @@
-use super::model::{NewSubtitle, Subtitle};
+use super::model::{NewSubtitle, Subtitle, SubtitleSource};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{ItemId, SubtitleId};
@@ -101,15 +101,29 @@ pub async fn find_by_media_item_id(
     pool: &sqlx::SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<Subtitle>, ModelError> {
-    sqlx::query_as::<_, Subtitle>(
-        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
-                    hearing_impaired, track_index, file_path, converted_path, provider, \
-                    provider_file_id, created_at, updated_at \
-             FROM subtitles WHERE media_item_id = ?1 \
-             ORDER BY CASE source WHEN 'embedded' THEN 0 WHEN 'external' THEN 1 ELSE 2 END, \
-                      track_index, file_path",
+    sqlx::query_as!(
+        Subtitle,
+        "SELECT id AS \"id!: SubtitleId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                language AS \"language?: String\", \
+                title AS \"title?: String\", \
+                format AS \"format!: String\", \
+                source AS \"source!: SubtitleSource\", \
+                forced AS \"forced!: bool\", \
+                is_default AS \"is_default!: bool\", \
+                hearing_impaired AS \"hearing_impaired!: bool\", \
+                track_index AS \"track_index?: i64\", \
+                file_path AS \"file_path?: String\", \
+                converted_path AS \"converted_path?: String\", \
+                provider AS \"provider?: String\", \
+                provider_file_id AS \"provider_file_id?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM subtitles WHERE media_item_id = ?1 \
+         ORDER BY CASE source WHEN 'embedded' THEN 0 WHEN 'external' THEN 1 ELSE 2 END, \
+                  track_index, file_path",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -120,14 +134,28 @@ pub async fn find_embedded_by_media_item_id(
     pool: &sqlx::SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<Subtitle>, ModelError> {
-    sqlx::query_as::<_, Subtitle>(
-        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
-                    hearing_impaired, track_index, file_path, converted_path, provider, \
-                    provider_file_id, created_at, updated_at \
-             FROM subtitles WHERE media_item_id = ?1 AND source = 'embedded' \
-             ORDER BY track_index",
+    sqlx::query_as!(
+        Subtitle,
+        "SELECT id AS \"id!: SubtitleId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                language AS \"language?: String\", \
+                title AS \"title?: String\", \
+                format AS \"format!: String\", \
+                source AS \"source!: SubtitleSource\", \
+                forced AS \"forced!: bool\", \
+                is_default AS \"is_default!: bool\", \
+                hearing_impaired AS \"hearing_impaired!: bool\", \
+                track_index AS \"track_index?: i64\", \
+                file_path AS \"file_path?: String\", \
+                converted_path AS \"converted_path?: String\", \
+                provider AS \"provider?: String\", \
+                provider_file_id AS \"provider_file_id?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM subtitles WHERE media_item_id = ?1 AND source = 'embedded' \
+         ORDER BY track_index",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -175,10 +203,11 @@ pub async fn count_downloaded_by_item(
     pool: &sqlx::SqlitePool,
     media_item_id: ItemId,
 ) -> Result<i64, ModelError> {
-    let row = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM subtitles WHERE media_item_id = ?1 AND source = 'downloaded'",
+    let row = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM subtitles \
+         WHERE media_item_id = ?1 AND source = 'downloaded'",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_one(pool)
     .await
     .map_err(ModelError::from)?;
@@ -192,14 +221,28 @@ pub async fn find_by_id_and_item(
     track_id: SubtitleId,
     media_item_id: ItemId,
 ) -> Result<Option<Subtitle>, ModelError> {
-    sqlx::query_as::<_, Subtitle>(
-        "SELECT id, media_item_id, language, title, format, source, forced, is_default, \
-                    hearing_impaired, track_index, file_path, converted_path, provider, \
-                    provider_file_id, created_at, updated_at \
-             FROM subtitles WHERE id = ?1 AND media_item_id = ?2",
+    sqlx::query_as!(
+        Subtitle,
+        "SELECT id AS \"id!: SubtitleId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                language AS \"language?: String\", \
+                title AS \"title?: String\", \
+                format AS \"format!: String\", \
+                source AS \"source!: SubtitleSource\", \
+                forced AS \"forced!: bool\", \
+                is_default AS \"is_default!: bool\", \
+                hearing_impaired AS \"hearing_impaired!: bool\", \
+                track_index AS \"track_index?: i64\", \
+                file_path AS \"file_path?: String\", \
+                converted_path AS \"converted_path?: String\", \
+                provider AS \"provider?: String\", \
+                provider_file_id AS \"provider_file_id?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM subtitles WHERE id = ?1 AND media_item_id = ?2",
+        track_id,
+        media_item_id
     )
-    .bind(track_id)
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -268,17 +311,28 @@ pub async fn find_items_with_unconverted_embedded(
     pool: &sqlx::SqlitePool,
     limit: i64,
 ) -> Result<Vec<(ItemId, String)>, ModelError> {
-    sqlx::query_as::<_, (ItemId, String)>(
-        "SELECT DISTINCT s.media_item_id, m.path \
+    let rows = sqlx::query_as!(
+        UnconvertedEmbeddedItem,
+        "SELECT DISTINCT s.media_item_id AS \"media_item_id!: ItemId\", \
+                m.path AS \"path!: String\" \
              FROM subtitles s JOIN media_items m ON m.id = s.media_item_id \
              WHERE s.source = 'embedded' AND s.converted_path IS NULL \
                AND s.track_index IS NOT NULL \
                AND s.format IN ('srt', 'ass', 'vtt') \
                AND m.missing_since IS NULL \
              LIMIT ?1",
+        limit
     )
-    .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(ModelError::from)
+    .map_err(ModelError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.media_item_id, row.path))
+        .collect())
+}
+
+struct UnconvertedEmbeddedItem {
+    media_item_id: ItemId,
+    path: String,
 }

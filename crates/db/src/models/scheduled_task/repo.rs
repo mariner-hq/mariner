@@ -1,7 +1,7 @@
 use super::model::{NewScheduledTask, NewTaskRun, ScheduledTask, TaskRun};
-use crate::ScheduledTaskId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::{ScheduledTaskId, TaskRunId};
 use sqlx::SqlitePool;
 
 #[derive(Debug, Clone)]
@@ -79,13 +79,19 @@ pub async fn find_by_id(
     pool: &SqlitePool,
     id: &ScheduledTaskId,
 ) -> Result<Option<ScheduledTask>, ModelError> {
-    sqlx::query_as::<_, ScheduledTask>(
-        "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                last_status, last_error, last_duration_ms, consecutive_failures, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        ScheduledTask,
+        "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", \
+                subject AS \"subject?: String\", config AS \"config!: String\", \
+                schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", \
+                next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", \
+                last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", \
+                last_duration_ms AS \"last_duration_ms?: i64\", \
+                consecutive_failures AS \"consecutive_failures!: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM scheduled_tasks WHERE id = ?1",
+        id.to_string()
     )
-    .bind(id.to_string())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -99,35 +105,59 @@ pub async fn find_by_kind_subject(
     kind: &str,
     subject: Option<&str>,
 ) -> Result<Option<ScheduledTask>, ModelError> {
-    let query = match subject {
-        Some(_) => {
-            "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                    last_status, last_error, last_duration_ms, consecutive_failures, \
-                    created_at, updated_at \
-             FROM scheduled_tasks WHERE kind = ?1 AND subject = ?2"
+    match subject {
+        Some(subject) => {
+            sqlx::query_as!(
+                ScheduledTask,
+                "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", \
+                        subject AS \"subject?: String\", config AS \"config!: String\", \
+                        schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", \
+                        next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", \
+                        last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", \
+                        last_duration_ms AS \"last_duration_ms?: i64\", \
+                        consecutive_failures AS \"consecutive_failures!: i64\", \
+                        created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+                 FROM scheduled_tasks WHERE kind = ?1 AND subject = ?2",
+                kind,
+                subject
+            )
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))
         }
         None => {
-            "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                    last_status, last_error, last_duration_ms, consecutive_failures, \
-                    created_at, updated_at \
-             FROM scheduled_tasks WHERE kind = ?1 AND subject IS NULL"
+            sqlx::query_as!(
+                ScheduledTask,
+                "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", \
+                        subject AS \"subject?: String\", config AS \"config!: String\", \
+                        schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", \
+                        next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", \
+                        last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", \
+                        last_duration_ms AS \"last_duration_ms?: i64\", \
+                        consecutive_failures AS \"consecutive_failures!: i64\", \
+                        created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+                 FROM scheduled_tasks WHERE kind = ?1 AND subject IS NULL",
+                kind
+            )
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))
         }
-    };
-    let mut q = sqlx::query_as::<_, ScheduledTask>(query).bind(kind);
-    if let Some(subject) = subject {
-        q = q.bind(subject);
     }
-    q.fetch_optional(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 pub async fn list(pool: &SqlitePool) -> Result<Vec<ScheduledTask>, ModelError> {
-    sqlx::query_as::<_, ScheduledTask>(
-        "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                last_status, last_error, last_duration_ms, consecutive_failures, \
-                created_at, updated_at \
-         FROM scheduled_tasks ORDER BY kind, subject",
+    sqlx::query_as!(
+        ScheduledTask,
+        "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", \
+                subject AS \"subject?: String\", config AS \"config!: String\", \
+                schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", \
+                next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", \
+                last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", \
+                last_duration_ms AS \"last_duration_ms?: i64\", \
+                consecutive_failures AS \"consecutive_failures!: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM scheduled_tasks ORDER BY kind, subject"
     )
     .fetch_all(pool)
     .await
@@ -135,13 +165,19 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<ScheduledTask>, ModelError> {
 }
 
 pub async fn list_kind(pool: &SqlitePool, kind: &str) -> Result<Vec<ScheduledTask>, ModelError> {
-    sqlx::query_as::<_, ScheduledTask>(
-        "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                last_status, last_error, last_duration_ms, consecutive_failures, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        ScheduledTask,
+        "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", \
+                subject AS \"subject?: String\", config AS \"config!: String\", \
+                schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", \
+                next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", \
+                last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", \
+                last_duration_ms AS \"last_duration_ms?: i64\", \
+                consecutive_failures AS \"consecutive_failures!: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM scheduled_tasks WHERE kind = ?1 ORDER BY subject",
+        kind
     )
-    .bind(kind)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -149,14 +185,20 @@ pub async fn list_kind(pool: &SqlitePool, kind: &str) -> Result<Vec<ScheduledTas
 
 /// Enabled tasks due at or before `now` (null `next_run_at` counts as due).
 pub async fn list_due(pool: &SqlitePool, now: i64) -> Result<Vec<ScheduledTask>, ModelError> {
-    sqlx::query_as::<_, ScheduledTask>(
-        "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
-                last_status, last_error, last_duration_ms, consecutive_failures, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        ScheduledTask,
+        "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", \
+                subject AS \"subject?: String\", config AS \"config!: String\", \
+                schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", \
+                next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", \
+                last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", \
+                last_duration_ms AS \"last_duration_ms?: i64\", \
+                consecutive_failures AS \"consecutive_failures!: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM scheduled_tasks \
          WHERE enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?1)",
+        now
     )
-    .bind(now)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -307,12 +349,16 @@ pub async fn recent_runs(
     task_id: &ScheduledTaskId,
     limit: i64,
 ) -> Result<Vec<TaskRun>, ModelError> {
-    sqlx::query_as::<_, TaskRun>(
-        "SELECT id, task_id, started_at, finished_at, status, summary, error \
+    sqlx::query_as!(
+        TaskRun,
+        "SELECT id AS \"id!: TaskRunId\", task_id AS \"task_id!: ScheduledTaskId\", \
+                started_at AS \"started_at!: i64\", finished_at AS \"finished_at?: i64\", \
+                status AS \"status!: String\", summary AS \"summary?: String\", \
+                error AS \"error?: String\" \
          FROM task_runs WHERE task_id = ?1 ORDER BY started_at DESC LIMIT ?2",
+        task_id.to_string(),
+        limit
     )
-    .bind(task_id.to_string())
-    .bind(limit)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

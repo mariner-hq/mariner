@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = ?1 AND mi.missing_since IS NULL AND mm.needs_review = 1) AS \"exists!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "exists!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3bbb7f3c2760dc20543ba8da02fdf1d9f57ea08ef3937796d1249323fdd9ce64"
+}

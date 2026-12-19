@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"id!: ShowId\", s.title AS \"title!: String\", (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mm.provider = 'fallback' AND mm.needs_review = 0) AS \"flagged_episodes!: i64\" FROM tv_shows s WHERE EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mm.provider = 'fallback' AND mm.needs_review = 0) ORDER BY s.updated_at DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ShowId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "flagged_episodes!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "9556320c6fbcf46e1b265cec070863b2760170d493c2b6c4576a4e455e3cac26"
+}

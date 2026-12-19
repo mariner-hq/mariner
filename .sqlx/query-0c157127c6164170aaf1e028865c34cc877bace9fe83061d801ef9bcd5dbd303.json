@@ -1,0 +1,66 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) OVER () AS \"total!: i64\", id AS \"id!: ShowId\", title AS \"title!: String\", unmatched_local AS \"unmatched_local!: i64\", provider_only AS \"provider_only!: i64\", special_gaps AS \"special_gaps!: i64\" FROM ( SELECT s.id AS id, s.title AS title, (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND tvs.season_number >= 1 AND mi.library_id = s.library_id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) AS unmatched_local, (SELECT COUNT(*) FROM show_provider_episode_gaps g WHERE g.show_id = s.id AND g.season_number >= 1 AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id WHERE tvs.show_id = s.id AND tvs.season_number = g.season_number AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL)) AS provider_only, ((SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND tvs.season_number < 1 AND mi.library_id = s.library_id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) + (SELECT COUNT(*) FROM show_provider_episode_gaps g WHERE g.show_id = s.id AND g.season_number < 1 AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id WHERE tvs.show_id = s.id AND tvs.season_number = g.season_number AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL))) AS special_gaps FROM tv_shows s WHERE s.provider_id IS NOT NULL AND TRIM(s.provider_id) <> '' ) gaps WHERE unmatched_local > 0 OR provider_only > 0 OR special_gaps > 0 ORDER BY title LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "total!: i64",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "id!: ShowId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "unmatched_local!: i64",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "provider_only!: i64",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "special_gaps!: i64",
+        "ordinal": 5,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null,
+      true,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0c157127c6164170aaf1e028865c34cc877bace9fe83061d801ef9bcd5dbd303"
+}

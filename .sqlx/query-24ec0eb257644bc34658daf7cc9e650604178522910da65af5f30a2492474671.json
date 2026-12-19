@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: SeasonId\", show_id AS \"show_id!: ShowId\", season_number AS \"season_number!: i64\", provider_id AS \"provider_id?: String\", poster_url AS \"poster_url?: String\", backdrop_url AS \"backdrop_url?: String\", overview AS \"overview?: String\", name AS \"name?: String\", year AS \"year?: i64\", air_date AS \"air_date?: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM tv_seasons WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: SeasonId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "show_id!: ShowId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "show_id"
+          }
+        }
+      },
+      {
+        "name": "season_number!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "name": "provider_id?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "name": "poster_url?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "poster_url"
+          }
+        }
+      },
+      {
+        "name": "backdrop_url?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "backdrop_url"
+          }
+        }
+      },
+      {
+        "name": "overview?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "name": "name?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "year?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "name": "air_date?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "air_date"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "24ec0eb257644bc34658daf7cc9e650604178522910da65af5f30a2492474671"
+}

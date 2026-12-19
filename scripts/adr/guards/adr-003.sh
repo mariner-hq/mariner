@@ -20,14 +20,10 @@ queries="$(find .sqlx -maxdepth 1 -name 'query-*.json' | wc -l | tr -d ' ')"
 grep -q 'SQLX_OFFLINE' .cargo/config.toml 2>/dev/null \
   || fail ".cargo/config.toml must set SQLX_OFFLINE=true (ADR-003)"
 
-# The macro-checked slice must stay macro-checked: the static find/list/count
-# queries in these modules may not regress to runtime `query_as`/`query`.
-for file in \
-  crates/db/src/models/library/repo.rs \
-  crates/db/src/models/media_item/repo/crud.rs \
-  crates/db/src/models/user/repo.rs; do
-  rust_grep 'sqlx::query(_as|_scalar)?!\(' "$file" | grep -q . \
-    || fail "$file no longer uses a compile-time checked sqlx query macro"
-done
+# Production model SQL is uniformly macro-checked (ADR-003). Runtime
+# `sqlx::query*` calls are banned in non-test model files; dynamic SQL there
+# goes through `QueryBuilder`, which the macro compiler cannot express.
+runtime_queries="$(rust_grep 'sqlx::query(_as|_scalar)?\(|sqlx::query(_as|_scalar)?::<' crates/db/src/models)"
+[ -z "$runtime_queries" ] || fail "raw runtime sqlx::query* calls in production models; use sqlx::query*! macros or QueryBuilder:$'\n'$runtime_queries"
 
 ok "SQLite via sqlx, migrations present, no ORM, ${queries} macro-checked queries cached"

@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: String\", entity_type AS \"entity_type!: String\", entity_id AS \"entity_id!: String\", provider AS \"provider!: String\", metric AS \"metric!: String\", value AS \"value!: f64\", scale_min AS \"scale_min!: f64\", scale_max AS \"scale_max!: f64\", sample_size AS \"sample_size?: i64\", normalized AS \"normalized!: f64\", updated_at AS \"updated_at!: i64\" FROM provider_scores WHERE entity_type = ?1 AND entity_id = ?2 ORDER BY metric, provider",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "entity_type!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "entity_type"
+          }
+        }
+      },
+      {
+        "name": "entity_id!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "metric!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "metric"
+          }
+        }
+      },
+      {
+        "name": "value!: f64",
+        "ordinal": 5,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "name": "scale_min!: f64",
+        "ordinal": 6,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "scale_min"
+          }
+        }
+      },
+      {
+        "name": "scale_max!: f64",
+        "ordinal": 7,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "scale_max"
+          }
+        }
+      },
+      {
+        "name": "sample_size?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "sample_size"
+          }
+        }
+      },
+      {
+        "name": "normalized!: f64",
+        "ordinal": 9,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "normalized"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "provider_scores",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1023175a71cfb7ef8070b88a7e956b838076b93305ad1a8490c719f9c4b7d833"
+}

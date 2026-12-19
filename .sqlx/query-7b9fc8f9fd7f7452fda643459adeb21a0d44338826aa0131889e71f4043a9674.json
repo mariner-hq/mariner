@@ -1,0 +1,225 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT u.id AS \"id!: UserId\", s.id AS \"session_id!: SessionId\", u.username AS \"username!: String\", u.display_name AS \"display_name?: String\", u.is_admin AS \"is_admin!: bool\", u.created_at AS \"created_at!: i64\", u.updated_at AS \"updated_at!: i64\", p.id AS \"profile_id!: ProfileId\", p.display_name AS \"profile_display_name!: String\", p.kind AS \"profile_kind!: String\", p.avatar_key AS \"profile_avatar_key?: String\", p.theme_id AS \"profile_theme_id?: String\", p.max_content_rating AS \"max_content_rating?: String\", p.created_at AS \"profile_created_at!: i64\", p.updated_at AS \"profile_updated_at!: i64\", CASE WHEN s.pin_override_expires_at IS NOT NULL AND s.pin_override_expires_at > unixepoch() THEN 1 ELSE 0 END AS \"pin_override_active!: bool\", s.device_id AS \"device_id?: DeviceId\", s.last_seen_at AS \"last_seen_at!: i64\" FROM sessions s JOIN users u ON s.user_id = u.id JOIN profiles p ON p.user_id = u.id WHERE s.token = ?1 AND s.expires_at > unixepoch()",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: UserId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "session_id!: SessionId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "username!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "name": "display_name?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "is_admin!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "profile_id!: ProfileId",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "profile_display_name!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "profile_kind!: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "profile_avatar_key?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "avatar_key"
+          }
+        }
+      },
+      {
+        "name": "profile_theme_id?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "theme_id"
+          }
+        }
+      },
+      {
+        "name": "max_content_rating?: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "max_content_rating"
+          }
+        }
+      },
+      {
+        "name": "profile_created_at!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "profile_updated_at!: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "profiles",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "pin_override_active!: bool",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "device_id?: DeviceId",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "device_id"
+          }
+        }
+      },
+      {
+        "name": "last_seen_at!: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_seen_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "7b9fc8f9fd7f7452fda643459adeb21a0d44338826aa0131889e71f4043a9674"
+}

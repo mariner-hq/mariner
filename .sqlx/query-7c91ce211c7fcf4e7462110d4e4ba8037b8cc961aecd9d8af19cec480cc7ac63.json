@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: MetadataOverrideId\", media_item_id AS \"media_item_id!: ItemId\", field_name AS \"field_name!: String\", override_value AS \"override_value!: String\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM metadata_overrides WHERE media_item_id = ?1 AND field_name = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MetadataOverrideId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_overrides",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_overrides",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "field_name!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_overrides",
+            "name": "field_name"
+          }
+        }
+      },
+      {
+        "name": "override_value!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_overrides",
+            "name": "override_value"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_overrides",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_overrides",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7c91ce211c7fcf4e7462110d4e4ba8037b8cc961aecd9d8af19cec480cc7ac63"
+}

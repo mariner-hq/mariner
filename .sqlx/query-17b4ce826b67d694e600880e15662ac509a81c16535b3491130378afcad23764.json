@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT show_id AS \"show_id!: ShowId\", season_id AS \"season_id!: SeasonId\", status AS \"status!: AnalysisStatus\", episode_set_hash AS \"episode_set_hash!: String\", episode_count AS \"episode_count!: i64\", algorithm_version AS \"algorithm_version!: i64\", intro_found AS \"intro_found?: bool\", credits_found AS \"credits_found?: bool\", last_error AS \"last_error?: String\", attempt_count AS \"attempt_count!: i64\", analyzed_at AS \"analyzed_at?: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM marker_analysis WHERE season_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "show_id!: ShowId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "show_id"
+          }
+        }
+      },
+      {
+        "name": "season_id!: SeasonId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "status!: AnalysisStatus",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "episode_set_hash!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "episode_set_hash"
+          }
+        }
+      },
+      {
+        "name": "episode_count!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "episode_count"
+          }
+        }
+      },
+      {
+        "name": "algorithm_version!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "algorithm_version"
+          }
+        }
+      },
+      {
+        "name": "intro_found?: bool",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "intro_found"
+          }
+        }
+      },
+      {
+        "name": "credits_found?: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "credits_found"
+          }
+        }
+      },
+      {
+        "name": "last_error?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "last_error"
+          }
+        }
+      },
+      {
+        "name": "attempt_count!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "attempt_count"
+          }
+        }
+      },
+      {
+        "name": "analyzed_at?: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "analyzed_at"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "17b4ce826b67d694e600880e15662ac509a81c16535b3491130378afcad23764"
+}

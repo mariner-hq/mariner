@@ -25,10 +25,15 @@ pub async fn find_all_for_profile(
     pool: &SqlitePool,
     profile_id: ProfileId,
 ) -> Result<Vec<ProfilePreference>, ModelError> {
-    sqlx::query_as::<_, ProfilePreferenceRow>(
-        "SELECT profile_id, key, value, updated_at FROM profile_preferences WHERE profile_id = ?1",
+    sqlx::query_as!(
+        ProfilePreferenceRow,
+        "SELECT profile_id AS \"profile_id!: ProfileId\", \
+                key AS \"key!: String\", \
+                value AS \"value!: String\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM profile_preferences WHERE profile_id = ?1",
+        profile_id
     )
-    .bind(profile_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -41,12 +46,16 @@ pub async fn find_by_key(
     profile_id: ProfileId,
     key: &str,
 ) -> Result<Option<ProfilePreference>, ModelError> {
-    sqlx::query_as::<_, ProfilePreferenceRow>(
-        "SELECT profile_id, key, value, updated_at \
+    sqlx::query_as!(
+        ProfilePreferenceRow,
+        "SELECT profile_id AS \"profile_id!: ProfileId\", \
+                key AS \"key!: String\", \
+                value AS \"value!: String\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM profile_preferences WHERE profile_id = ?1 AND key = ?2",
+        profile_id,
+        key
     )
-    .bind(profile_id)
-    .bind(key)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)

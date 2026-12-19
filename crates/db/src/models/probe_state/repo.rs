@@ -1,4 +1,4 @@
-use super::model::MediaProbeState;
+use super::model::{MediaProbeState, ProbeState};
 use crate::ItemId;
 use crate::models::error::ModelError;
 use crate::write_actor::{WriteActorHandle, WriteCommand};
@@ -10,12 +10,21 @@ pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Option<MediaProbeState>, ModelError> {
-    sqlx::query_as::<_, MediaProbeState>(
-        "SELECT media_item_id, state, last_error, attempt_count, source_mtime, \
-                source_size, probe_version, checked_at, created_at, updated_at \
+    sqlx::query_as!(
+        MediaProbeState,
+        "SELECT media_item_id AS \"media_item_id!: ItemId\", \
+                state AS \"state!: ProbeState\", \
+                last_error AS \"last_error?: String\", \
+                attempt_count AS \"attempt_count!: i64\", \
+                source_mtime AS \"source_mtime!: i64\", \
+                source_size AS \"source_size!: i64\", \
+                probe_version AS \"probe_version!: i64\", \
+                checked_at AS \"checked_at!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM media_probe_state WHERE media_item_id = ?1",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)

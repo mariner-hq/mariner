@@ -21,14 +21,20 @@ pub async fn find_for_entity(
     entity_type: &str,
     entity_id: &str,
 ) -> Result<Vec<AlternateTitle>, ModelError> {
-    sqlx::query_as::<_, AlternateTitle>(
-        "SELECT entity_type, entity_id, source, language, title, normalized_title \
+    sqlx::query_as!(
+        AlternateTitle,
+        "SELECT entity_type AS \"entity_type!: String\", \
+                entity_id AS \"entity_id!: String\", \
+                source AS \"source!: String\", \
+                language AS \"language!: String\", \
+                title AS \"title!: String\", \
+                normalized_title AS \"normalized_title!: String\" \
          FROM alternate_titles \
          WHERE entity_type = ?1 AND entity_id = ?2 AND source NOT LIKE '%:transliteration' \
          ORDER BY language, title",
+        entity_type,
+        entity_id
     )
-    .bind(entity_type)
-    .bind(entity_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -40,14 +46,13 @@ pub async fn find_normalized_for_entity(
     entity_type: &str,
     entity_id: &str,
 ) -> Result<Vec<String>, ModelError> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT normalized_title FROM alternate_titles \
+    sqlx::query_scalar!(
+        "SELECT normalized_title AS \"normalized_title!: String\" FROM alternate_titles \
          WHERE entity_type = ?1 AND entity_id = ?2 AND title <> ''",
+        entity_type,
+        entity_id
     )
-    .bind(entity_type)
-    .bind(entity_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(rows.into_iter().map(|(t,)| t).collect())
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

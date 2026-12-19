@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: String\", entity_type AS \"entity_type!: String\", entity_id AS \"entity_id!: String\", provider AS \"provider!: String\", provider_key AS \"provider_key!: String\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM provider_ids WHERE entity_type = ?1 AND entity_id = ?2 ORDER BY provider, provider_key",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "entity_type!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "entity_type"
+          }
+        }
+      },
+      {
+        "name": "entity_id!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "provider_key!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "provider_key"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b47b3ef18ea9c94553eb54275f1e48a1349b67d41f7dfb43d40dbab7252818af"
+}

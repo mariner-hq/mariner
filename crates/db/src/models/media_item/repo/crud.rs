@@ -90,15 +90,17 @@ pub async fn find_restriction_ratings(
     pool: &SqlitePool,
     id: ItemId,
 ) -> Result<Option<RestrictionRatings>, ModelError> {
-    sqlx::query_as::<_, RestrictionRatings>(
-        "SELECT mm.content_rating AS item_rating, ts_show.content_rating AS show_rating \
+    sqlx::query_as!(
+        RestrictionRatings,
+        "SELECT mm.content_rating AS \"item_rating?: String\", \
+                ts_show.content_rating AS \"show_rating?: String\" \
          FROM media_items mi \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
          LEFT JOIN tv_shows ts_show ON ts_show.id = ts.show_id \
          WHERE mi.id = ?1",
+        id
     )
-    .bind(id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -149,24 +151,26 @@ pub async fn find_restriction_ratings_bulk(
 
 /// The library a media item belongs to; `MediaItemNotFound` if it does not exist.
 pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
-    sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
-        .bind(id.clone())
-        .fetch_optional(pool)
-        .await
-        .map_err(ModelError::from)?
-        .map(|(library_id,)| library_id)
-        .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+    sqlx::query_scalar!(
+        "SELECT library_id AS \"library_id!: LibraryId\" FROM media_items WHERE id = ?1",
+        id.clone()
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(ModelError::from)?
+    .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
 /// The season a media item belongs to (`None` for movies/music).
 pub async fn find_season_id(pool: &SqlitePool, id: ItemId) -> Result<Option<SeasonId>, ModelError> {
-    sqlx::query_as::<_, (Option<SeasonId>,)>("SELECT season_id FROM media_items WHERE id = ?1")
-        .bind(id.clone())
-        .fetch_optional(pool)
-        .await
-        .map_err(ModelError::from)?
-        .map(|(season_id,)| season_id)
-        .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+    sqlx::query_scalar!(
+        "SELECT season_id AS \"season_id?: SeasonId\" FROM media_items WHERE id = ?1",
+        id.clone()
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(ModelError::from)?
+    .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
 /// Find a media item by its path and library id (used after insert to retrieve the row).
@@ -177,13 +181,24 @@ pub async fn find_by_path_and_library(
     path: &str,
     library_id: LibraryId,
 ) -> Result<MediaItem, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE path = ?1 AND library_id = ?2",
+    sqlx::query_as!(
+        MediaItem,
+        "SELECT id AS \"id!: ItemId\", \
+                library_id AS \"library_id!: LibraryId\", \
+                path AS \"path!: String\", \
+                size AS \"size!: i64\", \
+                mtime AS \"mtime!: i64\", \
+                missing_since AS \"missing_since?: i64\", \
+                season_id AS \"season_id?: SeasonId\", \
+                episode_number AS \"episode_number?: i64\", \
+                album_id AS \"album_id?: AlbumId\", \
+                track_number AS \"track_number?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_items WHERE path = ?1 AND library_id = ?2",
+        path,
+        library_id.clone()
     )
-    .bind(path)
-    .bind(library_id.clone())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -196,55 +211,23 @@ pub async fn find_scan_preload_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
 ) -> Result<Vec<ScanPreload>, ModelError> {
-    sqlx::query_as::<
-        _,
-        (
-            ItemId,
-            String,
-            i64,
-            i64,
-            Option<i64>,
-            Option<SeasonId>,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-        ),
-    >(
-        "SELECT id, path, size, mtime, missing_since, season_id, episode_number, \
-                device_id, inode \
+    sqlx::query_as!(
+        ScanPreload,
+        "SELECT id AS \"id!: ItemId\", \
+                path AS \"path!: String\", \
+                size AS \"size!: i64\", \
+                mtime AS \"mtime!: i64\", \
+                missing_since AS \"missing_since?: i64\", \
+                season_id AS \"season_id?: SeasonId\", \
+                episode_number AS \"episode_number?: i64\", \
+                device_id AS \"device_id?: i64\", \
+                inode AS \"inode?: i64\" \
          FROM media_items WHERE library_id = ?1",
+        library_id
     )
-    .bind(library_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
-    .map(|rows| {
-        rows.into_iter()
-            .map(
-                |(
-                    id,
-                    path,
-                    size,
-                    mtime,
-                    missing_since,
-                    season_id,
-                    episode_number,
-                    device_id,
-                    inode,
-                )| ScanPreload {
-                    id,
-                    path,
-                    size,
-                    mtime,
-                    missing_since,
-                    season_id,
-                    episode_number,
-                    device_id,
-                    inode,
-                },
-            )
-            .collect()
-    })
 }
 
 /// Find all media items in a library, ordered by path.
@@ -257,12 +240,23 @@ pub async fn find_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE library_id = ?1 ORDER BY path",
+    sqlx::query_as!(
+        MediaItem,
+        "SELECT id AS \"id!: ItemId\", \
+                library_id AS \"library_id!: LibraryId\", \
+                path AS \"path!: String\", \
+                size AS \"size!: i64\", \
+                mtime AS \"mtime!: i64\", \
+                missing_since AS \"missing_since?: i64\", \
+                season_id AS \"season_id?: SeasonId\", \
+                episode_number AS \"episode_number?: i64\", \
+                album_id AS \"album_id?: AlbumId\", \
+                track_number AS \"track_number?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_items WHERE library_id = ?1 ORDER BY path",
+        library_id
     )
-    .bind(library_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -320,33 +314,36 @@ pub async fn counts_by_library_ids(
 /// Count items present on disk (`missing_since IS NULL`) — a global admin count
 /// with no content-rating filter.
 pub async fn count_present(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NULL")
-            .fetch_one(pool)
-            .await
-            .map_err(ModelError::from)?;
-    Ok(row.0)
-}
-
-/// Count media items currently missing from disk (`missing_since IS NOT NULL`).
-pub async fn count_missing(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NOT NULL")
-            .fetch_one(pool)
-            .await
-            .map_err(ModelError::from)?;
-    Ok(row.0)
-}
-
-/// Sum of `size` across present items (bytes); an empty table sums to 0, not NULL.
-pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COALESCE(SUM(size), 0) FROM media_items WHERE missing_since IS NULL",
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM media_items WHERE missing_since IS NULL"
     )
     .fetch_one(pool)
     .await
     .map_err(ModelError::from)?;
-    Ok(row.0)
+    Ok(count)
+}
+
+/// Count media items currently missing from disk (`missing_since IS NOT NULL`).
+pub async fn count_missing(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM media_items WHERE missing_since IS NOT NULL"
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(ModelError::from)?;
+    Ok(count)
+}
+
+/// Sum of `size` across present items (bytes); an empty table sums to 0, not NULL.
+pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let total = sqlx::query_scalar!(
+        "SELECT COALESCE(SUM(size), 0) AS \"total!: i64\" \
+         FROM media_items WHERE missing_since IS NULL"
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(ModelError::from)?;
+    Ok(total)
 }
 
 /// Per-library present-item count, present bytes, and missing count (the admin
@@ -354,20 +351,31 @@ pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
 pub async fn size_by_library(
     pool: &SqlitePool,
 ) -> Result<std::collections::HashMap<LibraryId, (i64, i64, i64)>, ModelError> {
-    let rows: Vec<(LibraryId, i64, i64, i64)> = sqlx::query_as(
-        "SELECT library_id,\n\
-                SUM(CASE WHEN missing_since IS NULL THEN 1 ELSE 0 END) AS present_count,\n\
-                COALESCE(SUM(CASE WHEN missing_since IS NULL THEN size ELSE 0 END), 0) AS present_bytes,\n\
-                SUM(CASE WHEN missing_since IS NOT NULL THEN 1 ELSE 0 END) AS missing_count\n\
-         FROM media_items GROUP BY library_id",
+    struct LibrarySizeRow {
+        library_id: LibraryId,
+        present_count: i64,
+        present_bytes: i64,
+        missing_count: i64,
+    }
+
+    let rows = sqlx::query_as!(
+        LibrarySizeRow,
+        "SELECT library_id AS \"library_id!: LibraryId\",\n\
+                SUM(CASE WHEN missing_since IS NULL THEN 1 ELSE 0 END) AS \"present_count!: i64\",\n\
+                COALESCE(SUM(CASE WHEN missing_since IS NULL THEN size ELSE 0 END), 0) AS \"present_bytes!: i64\",\n\
+                SUM(CASE WHEN missing_since IS NOT NULL THEN 1 ELSE 0 END) AS \"missing_count!: i64\"\n\
+         FROM media_items GROUP BY library_id"
     )
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)?;
     Ok(rows
         .into_iter()
-        .map(|(id, present_count, present_bytes, missing_count)| {
-            (id, (present_count, present_bytes, missing_count))
+        .map(|row| {
+            (
+                row.library_id,
+                (row.present_count, row.present_bytes, row.missing_count),
+            )
         })
         .collect())
 }
@@ -376,17 +384,26 @@ pub async fn find_with_library_by_id(
     pool: &SqlitePool,
     id: ItemId,
 ) -> Result<MediaItemWithLibrary, ModelError> {
-    sqlx::query_as::<_, MediaItemWithLibrary>(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                    mi.season_id, mi.episode_number, \
-                    mi.album_id, mi.track_number, \
-                    mi.created_at, mi.updated_at, \
-                    l.name AS library_name, l.type AS library_type \
-             FROM media_items mi \
-             JOIN libraries l ON l.id = mi.library_id \
-             WHERE mi.id = ?1",
+    sqlx::query_as!(
+        MediaItemWithLibrary,
+        "SELECT mi.id AS \"id!: ItemId\", \
+                mi.library_id AS \"library_id!: LibraryId\", \
+                mi.path AS \"path!: String\", \
+                mi.size AS \"size!: i64\", \
+                mi.mtime AS \"mtime!: i64\", \
+                mi.season_id AS \"season_id?: SeasonId\", \
+                mi.episode_number AS \"episode_number?: i64\", \
+                mi.album_id AS \"album_id?: AlbumId\", \
+                mi.track_number AS \"track_number?: i64\", \
+                mi.created_at AS \"created_at!: i64\", \
+                mi.updated_at AS \"updated_at!: i64\", \
+                l.name AS \"library_name!: String\", \
+                l.type AS \"library_type!: String\" \
+         FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mi.id = ?1",
+        id.clone()
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
