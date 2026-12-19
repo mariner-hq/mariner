@@ -418,6 +418,52 @@ fn restore_temp_path(db_path: &Path) -> PathBuf {
     PathBuf::from(temp)
 }
 
+/// Move the live database's WAL/SHM sidecars aside before the atomic rename,
+/// returning the moved pairs so a failed rename can put them back.
+fn stage_sidecars_aside(db_path: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
+    let mut moved = Vec::new();
+    for suffix in ["-wal", "-shm"] {
+        let live_sidecar = snapshot_sidecar(db_path, suffix);
+        let aside_sidecar = snapshot_sidecar(db_path, &format!("{suffix}.restore-old"));
+        let _ = std::fs::remove_file(&aside_sidecar);
+        match std::fs::rename(&live_sidecar, &aside_sidecar) {
+            Ok(()) => moved.push((live_sidecar, aside_sidecar)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                for (live, aside) in moved.into_iter().rev() {
+                    let _ = std::fs::rename(aside, live);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(moved)
+}
+
+fn restore_staged_sidecars(staged: Vec<(PathBuf, PathBuf)>) {
+    for (live, aside) in staged.into_iter().rev() {
+        if let Err(e) = std::fs::rename(&aside, &live) {
+            tracing::error!(
+                "failed to restore pre-restore SQLite sidecar {}: {e}",
+                live.display()
+            );
+        }
+    }
+}
+
+fn remove_staged_sidecars(staged: Vec<(PathBuf, PathBuf)>) {
+    for (_live, aside) in staged {
+        if let Err(e) = std::fs::remove_file(&aside)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                "could not remove old SQLite sidecar {}: {e}",
+                aside.display()
+            );
+        }
+    }
+}
+
 /// Apply a pending restore at boot and return the restored backup's id. Any
 /// failure keeps the existing DB; only the marker is removed on a bad path.
 pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<String> {
@@ -476,16 +522,25 @@ fn apply_pending_restore_with(
         return None;
     }
     let temp_path = restore_temp_path(db_path);
-    let staged = (|| -> std::io::Result<()> {
+    let staged = (|| -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
         copy_to_temp(&backup_path, &temp_path)?;
         std::fs::File::open(&temp_path)?.sync_all()?;
-        std::fs::rename(&temp_path, db_path)?;
-        Ok(())
+        stage_sidecars_aside(db_path)
     })();
-    match staged {
+    let staged_sidecars = match staged {
+        Ok(sidecars) => sidecars,
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp_path);
+            tracing::error!(
+                "restore failed ({e}); booting with the existing database (marker kept — delete {} to cancel)",
+                marker.display()
+            );
+            return None;
+        }
+    };
+    match std::fs::rename(&temp_path, db_path) {
         Ok(()) => {
-            let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
-            let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+            remove_staged_sidecars(staged_sidecars);
             let _ = std::fs::remove_file(&marker);
             tracing::warn!(
                 "database restored from backup {} — restarting services against the restored DB",
@@ -494,6 +549,7 @@ fn apply_pending_restore_with(
             backup_id
         }
         Err(e) => {
+            restore_staged_sidecars(staged_sidecars);
             let _ = std::fs::remove_file(&temp_path);
             tracing::error!(
                 "restore failed ({e}); booting with the existing database (marker kept — delete {} to cancel)",
@@ -1132,9 +1188,13 @@ mod tests {
         svc.restore(backup.id).await.expect("restore accepted");
         db.shutdown().await;
 
-        // The copy step reports success without producing the staged file, so
-        // the rename fails before the live DB is replaced.
-        let failed = apply_pending_restore_with(&live_path, &backups_dir, |_src, _dst| Ok(()));
+        // The copy step stages a directory at the temp path. File::open and
+        // sync_all succeed on it, then std::fs::rename(temp, live) really
+        // fails with ENOTDIR before the live DB is replaced.
+        let failed = apply_pending_restore_with(&live_path, &backups_dir, |_src, dst| {
+            std::fs::create_dir(dst)?;
+            Ok(())
+        });
         assert!(failed.is_none());
         assert!(
             backups_dir.join("restore.pending").is_file(),
@@ -1152,6 +1212,28 @@ mod tests {
             "failed rename leaves the original live DB intact"
         );
         pool.close().await;
+    }
+
+    #[test]
+    fn staging_sidecars_aside_round_trips_on_failure() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("live.db");
+        let wal = snapshot_sidecar(&db_path, "-wal");
+        let shm = snapshot_sidecar(&db_path, "-shm");
+        std::fs::write(&wal, b"old-wal").expect("plant wal");
+        std::fs::write(&shm, b"old-shm").expect("plant shm");
+
+        let staged = stage_sidecars_aside(&db_path).expect("stage sidecars");
+        assert!(!wal.exists(), "WAL moved aside");
+        assert!(!shm.exists(), "SHM moved aside");
+        assert_eq!(staged.len(), 2);
+        restore_staged_sidecars(staged);
+        assert_eq!(std::fs::read(&wal).expect("wal restored"), b"old-wal");
+        assert_eq!(std::fs::read(&shm).expect("shm restored"), b"old-shm");
+        assert!(
+            !snapshot_sidecar(&db_path, "-wal.restore-old").exists(),
+            "aside WAL name is gone after restore"
+        );
     }
 
     /// Seed a DB, back it up, wipe it and its sidecars, restore, then assert

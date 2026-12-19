@@ -233,7 +233,9 @@ def migrations_from_worktree():
     files = sorted(MIGRATIONS_DIR.glob("*.sql"))
     if not files:
         raise SystemExit("ERROR: migrations/ has no .sql files")
-    return [(path.name, path.read_text(encoding="utf-8")) for path in files]
+    # Read raw bytes and decode without newline translation so the SQLx
+    # checksum matches `sqlx::migrate!` on every checkout (including CRLF).
+    return [(path.name, path.read_bytes().decode("utf-8")) for path in files]
 
 
 def migration_digest(migrations) -> str:

@@ -101,11 +101,11 @@ fi
 
 detect_scopes "$BASE"
 
-if [ "$SCOPE" = "rust" ]; then HAS_RUST=1; HAS_WEB=0; HAS_WEB_LITE=0; HAS_BRIDGE=0; HAS_MIGRATIONS=1; fi
+if [ "$SCOPE" = "rust" ]; then HAS_RUST=1; HAS_WEB=0; HAS_WEB_LITE=0; HAS_BRIDGE=0; fi
 if [ "$SCOPE" = "web" ]; then HAS_RUST=0; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=0; HAS_MIGRATIONS=0; fi
 FULL=0
 if [ "$SCOPE" = "all" ] || [ "$ALL" = "1" ]; then
-  HAS_RUST=1; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=1; HAS_MIGRATIONS=1; FULL=1
+  HAS_RUST=1; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=1; FULL=1
 fi
 
 gates=()

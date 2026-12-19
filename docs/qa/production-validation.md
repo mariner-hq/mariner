@@ -1,14 +1,19 @@
 # Production library validation
 
-This is the runbook and checked-in record for validating a release against the
-real production library. The production server currently runs **0.1.0**; the
-v0.4.0 validation is an **in-place upgrade of the existing database and
+This is the runbook and checked-in engineering record for validating a release
+against an **external consumer deployment** — an operator-provided production
+host and library, not a project-owned deployment, fixture, or shipped dataset.
+The environment details and baseline numbers below are operator-provided notes
+for that external deployment; the upstream project does not assume or ship a
+production library. The operator's deployment currently runs **0.1.0**; the
+v0.4.0 validation is an **in-place upgrade of that existing database and
 library**, not a fresh database.
 
 The deploy itself is owned by the consumer repository and is performed by the
-maintainer. **No production action may be taken without explicit permission
-for that specific run.** The actual post-v0.4.0 execution is tracked in
-**the Cycle 3 follow-up ticket** (blocked on the v0.4.0 release/deploy; tracked in the project tracker).
+operator. **No production action may be taken without explicit permission for
+that specific run.** The actual post-v0.4.0 execution is tracked in **the Cycle
+3 follow-up ticket** (blocked on the v0.4.0 release/deploy; tracked in the
+project tracker).
 
 ## Pre-upgrade safety (required)
 
@@ -58,9 +63,10 @@ API responses, issue link) and the tested image digest/commit/hardware.
 
 ## Coverage numbers vs baseline
 
-Re-measure the same definitions as the 2026-12-14 baseline comment on the production validation ticket.
+Re-measure the same definitions as the operator-provided 2026-12-14 baseline
+note on the production validation ticket.
 
-| Metric | 0.1.0 baseline (2026-12-14) | v0.4.0 (record after deploy) |
+| Metric | Operator 0.1.0 baseline (2026-12-14) | v0.4.0 (record after deploy) |
 |---|---|---|
 | Library items / size | 6,978 items / 4.2 TB (Movies 1,066; Arabic Movies 97; TV Shows 4,988; Arabic TV Shows 827; 3 users) | to record |
 | Probe | 6,974 / 6,978 (99.9%) | to record |
