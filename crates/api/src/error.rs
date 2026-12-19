@@ -673,6 +673,11 @@ impl IntoResponse for ApiError {
                 }
                 ModelError::RegistrationClosed => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::InsufficientPermissions => (StatusCode::FORBIDDEN, "forbidden"),
+                // The single-writer actor is unavailable or timed out: retryable
+                // server state, not an internal invariant failure.
+                ModelError::WriteUnavailable(_) => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
+                }
                 // Includes a saturated pool (`PoolTimedOut`), a transient 5xx clients
                 // may retry: repositories stringify `sqlx::Error`, so 500 is the
                 // documented contract.
@@ -794,6 +799,23 @@ mod tests {
     use axum::routing::get;
     use http_body_util::BodyExt;
     use tower::util::ServiceExt;
+
+    #[test]
+    fn write_actor_unavailable_is_service_unavailable() {
+        for write_error in [
+            mariner_core::WriteError::NotRunning,
+            mariner_core::WriteError::TimedOut,
+        ] {
+            let model_error: ModelError = write_error.into();
+            let response = ApiError::Model(model_error).into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let stopped = ApiError::Model(ModelError::WriteUnavailable("write actor stopped".into()));
+        assert_eq!(
+            stopped.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
 
     #[test]
     fn hls_reader_limit_is_service_unavailable() {

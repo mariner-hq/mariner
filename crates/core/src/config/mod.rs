@@ -336,6 +336,19 @@ impl Config {
         match def.key {
             "server.name" => serde_json::json!(self.server.name),
             "server.default_language" => serde_json::json!(self.server.default_language),
+            "database.max_connections" => serde_json::json!(self.database.max_connections),
+            "database.events_max_connections" => {
+                serde_json::json!(self.database.events_max_connections)
+            }
+            "database.idle_timeout_seconds" => {
+                serde_json::json!(self.database.idle_timeout_seconds)
+            }
+            "database.acquire_timeout_seconds" => {
+                serde_json::json!(self.database.acquire_timeout_seconds)
+            }
+            "database.command_timeout_seconds" => {
+                serde_json::json!(self.database.command_timeout_seconds)
+            }
             "auth.session_expiry_hours" => serde_json::json!(self.auth.session_expiry_hours),
             "log_level" => serde_json::json!(self.log_level.as_str()),
             "logging.format" => serde_json::json!(self.logging.format.as_str()),
@@ -478,6 +491,33 @@ impl Config {
                     .as_str()
                     .map(str::to_owned)
                     .unwrap_or_else(sections::default_server_language);
+            }
+            "database.max_connections" => {
+                self.database.max_connections = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_max_connections() as u64)
+                    as u32;
+            }
+            "database.events_max_connections" => {
+                self.database.events_max_connections = value
+                    .as_u64()
+                    .unwrap_or(sections::default_events_max_connections() as u64)
+                    as u32;
+            }
+            "database.idle_timeout_seconds" => {
+                self.database.idle_timeout_seconds = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_idle_timeout_seconds());
+            }
+            "database.acquire_timeout_seconds" => {
+                self.database.acquire_timeout_seconds = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_acquire_timeout_seconds());
+            }
+            "database.command_timeout_seconds" => {
+                self.database.command_timeout_seconds = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_command_timeout_seconds());
             }
             "auth.session_expiry_hours" => {
                 self.auth.session_expiry_hours = value.as_u64().unwrap_or(1);
@@ -892,6 +932,11 @@ impl Config {
         if let Ok(val) = std::env::var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS") {
             self.database.acquire_timeout_seconds =
                 parse_env_u64("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", &val)?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__COMMAND_TIMEOUT_SECONDS") {
+            self.database.command_timeout_seconds =
+                parse_env_u64("MARINER_DATABASE__COMMAND_TIMEOUT_SECONDS", &val)?;
         }
 
         if let Ok(val) = std::env::var("MARINER_LOG_LEVEL") {

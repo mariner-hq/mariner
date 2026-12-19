@@ -26,7 +26,7 @@ use crate::write_actor::{SqlValue, TableName, WritePriority};
 use crate::{
     ActivityFeedId, AlbumId, ArtistId, CompanyId, GenreId, ImageId, ItemId, LibraryId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
-    PersonId, SeasonId, ShowId, UserId, WebhookConfigId,
+    PersonId, SeasonId, ShareTokenId, ShowId, UserId, WebhookConfigId,
 };
 
 mod actor_write;

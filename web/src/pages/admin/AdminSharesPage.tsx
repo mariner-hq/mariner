@@ -46,7 +46,7 @@ export function AdminSharesPage() {
     setRevoking(true);
     setMutationError(false);
     try {
-      await revokeShareToken.mutateAsync(revokeTarget.token);
+      await revokeShareToken.mutateAsync(revokeTarget.id);
       setRevokeTarget(null);
     } catch {
       setMutationError(true);
@@ -60,7 +60,7 @@ export function AdminSharesPage() {
     setDeleting(true);
     setMutationError(false);
     try {
-      await deleteShareToken.mutateAsync(deleteTarget.token);
+      await deleteShareToken.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
     } catch {
       setMutationError(true);
@@ -112,7 +112,7 @@ export function AdminSharesPage() {
               const status = tokenStatus(token);
               const target = targetLabel(token, libraries);
               return (
-                <TableRow key={token.token}>
+                <TableRow key={token.id}>
                   <TableCell>
                     <span className="block font-medium">{target}</span>
                     <span className="block text-xs text-on-surface-variant">

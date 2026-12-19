@@ -165,6 +165,12 @@ idle_timeout_seconds = 90
 # Environment variable: MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS
 acquire_timeout_seconds = 5
 
+# Maximum time one write-actor command may run before the writer is treated as
+# unhealthy and stopped. Applies after a restart.
+# Default: 30
+# Environment variable: MARINER_DATABASE__COMMAND_TIMEOUT_SECONDS
+command_timeout_seconds = 30
+
 # ── [logging] ────────────────────────────────────────────────────────────────
 # Log output format: "text" (human-readable, ANSI colours for terminals) or
 # "json" (one structured object per line, recommended for Docker and log

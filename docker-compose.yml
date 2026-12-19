@@ -19,6 +19,10 @@ services:
     # Reap orphaned children and forward SIGTERM to the server.
     init: true
     restart: unless-stopped
+    # The ordered graceful shutdown drains HTTP, queue/media, activity feed and
+    # the writer before checkpointing both WALs; keep this above the normal
+    # teardown budget (60s covers the shipped bounds).
+    stop_grace_period: 60s
 
     ports:
       - "7797:7797"

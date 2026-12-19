@@ -4,6 +4,7 @@
 
 use std::convert::Infallible;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crate::error::ApiError;
@@ -391,6 +392,7 @@ pub async fn leave_party(
     tag = "party"
 )]
 pub async fn party_events(
+    State(app): State<crate::AppState>,
     State(party): State<PartyService>,
     State(playback): State<PlaybackService>,
     auth: AuthUser,
@@ -409,7 +411,12 @@ pub async fn party_events(
         return Err(ApiError::NotFound("party not found".into()));
     };
     Ok(Sse::new(PartyEventStream::new(
-        rx, party, playback, party_id, user_id,
+        rx,
+        party,
+        playback,
+        party_id,
+        user_id,
+        app.shutdown.clone(),
     ))
     .keep_alive(KeepAlive::default()))
 }
@@ -425,7 +432,7 @@ enum StreamState {
 /// client disconnect, or the room itself ending.
 pub struct PartyEventStream {
     inner: Pin<Box<dyn Stream<Item = Result<SseEvent, Infallible>> + Send>>,
-    cleanup: Option<PartyCleanup>,
+    cleanup: Arc<std::sync::Mutex<Option<PartyCleanup>>>,
 }
 
 struct PartyCleanup {
@@ -433,8 +440,6 @@ struct PartyCleanup {
     playback: PlaybackService,
     party_id: PartyId,
     user_id: UserId,
-    /// Disarmed once the cleanup task has been spawned (Drop runs once).
-    spawned: bool,
 }
 
 impl PartyEventStream {
@@ -444,6 +449,7 @@ impl PartyEventStream {
         playback: PlaybackService,
         party_id: PartyId,
         user_id: UserId,
+        shutdown: tokio_util::sync::CancellationToken,
     ) -> Self {
         // The broadcast sender outlives a seat, so every eviction is checked
         // per event: without it a revoked member keeps receiving the room's
@@ -451,60 +457,90 @@ impl PartyEventStream {
         let registry = party.registry();
         let stream_party_id = party_id.clone();
         let stream_user_id = user_id.clone();
-        let stream = futures::stream::unfold(StreamState::Receiving(rx), move |state| {
-            let registry = registry.clone();
-            let party_id = stream_party_id.clone();
-            let user_id = stream_user_id.clone();
-            async move {
-                let StreamState::Receiving(mut rx) = state else {
-                    return None;
-                };
-                match rx.recv().await {
-                    Ok(envelope) => {
-                        // An eviction ends the stream at the next room event.
-                        // `party.ended` is the exception: it is broadcast as
-                        // the room is removed, so re-checking it would swallow
-                        // it and leave clients with the eviction overlay.
-                        if envelope.name != "party.ended"
-                            && !registry.contains_participant(&party_id, &user_id).await
-                        {
+        let cleanup = Arc::new(std::sync::Mutex::new(Some(PartyCleanup {
+            party,
+            playback,
+            party_id,
+            user_id,
+        })));
+        let cleanup_stream = Arc::clone(&cleanup);
+        let cancelled = Box::pin(shutdown.cancelled_owned());
+        let stream = futures::stream::unfold(
+            (StreamState::Receiving(rx), cancelled),
+            move |(state, mut cancelled)| {
+                let registry = registry.clone();
+                let party_id = stream_party_id.clone();
+                let user_id = stream_user_id.clone();
+                let cleanup = Arc::clone(&cleanup_stream);
+                async move {
+                    let StreamState::Receiving(mut rx) = state else {
+                        return None;
+                    };
+                    let received = tokio::select! {
+                        biased;
+                        _ = cancelled.as_mut() => {
+                            // Shutdown: await the seat cleanup here so the HTTP drain
+                            // completes only after the write-side cleanup is done.
+                            let pending = cleanup
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .take();
+                            if let Some(c) = pending {
+                                c.party
+                                    .note_disconnect(&c.party_id, &c.user_id, &c.playback)
+                                    .await;
+                            }
                             return None;
                         }
-                        let event = SseEvent::default()
-                            .data(envelope.payload)
-                            .event(envelope.name);
-                        Some((Ok::<_, Infallible>(event), StreamState::Receiving(rx)))
+                        received = rx.recv() => received,
+                    };
+                    match received {
+                        Ok(envelope) => {
+                            // An eviction ends the stream at the next room event.
+                            // `party.ended` is the exception: it is broadcast as
+                            // the room is removed, so re-checking it would swallow
+                            // it and leave clients with the eviction overlay.
+                            if envelope.name != "party.ended"
+                                && !registry.contains_participant(&party_id, &user_id).await
+                            {
+                                return None;
+                            }
+                            let event = SseEvent::default()
+                                .data(envelope.payload)
+                                .event(envelope.name);
+                            Some((
+                                Ok::<_, Infallible>(event),
+                                (StreamState::Receiving(rx), cancelled),
+                            ))
+                        }
+                        Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                            let event = SseEvent::default()
+                                .event("error")
+                                .data(format!("lagged behind by {skipped} events; reconnect"));
+                            Some((Ok::<_, Infallible>(event), (StreamState::Ended, cancelled)))
+                        }
+                        Err(broadcast::error::RecvError::Closed) => None,
                     }
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        let event = SseEvent::default()
-                            .event("error")
-                            .data(format!("lagged behind by {skipped} events; reconnect"));
-                        Some((Ok::<_, Infallible>(event), StreamState::Ended))
-                    }
-                    Err(broadcast::error::RecvError::Closed) => None,
                 }
-            }
-        });
+            },
+        );
         Self {
             inner: Box::pin(stream),
-            cleanup: Some(PartyCleanup {
-                party,
-                playback,
-                party_id,
-                user_id,
-                spawned: false,
-            }),
+            cleanup,
         }
     }
 }
 
 impl Drop for PartyEventStream {
     fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take()
-            && !cleanup.spawned
-        {
-            // Drop cannot await, so the disconnect grace is fire-and-forget
-            // (a no-op when the seat or room is already gone).
+        let pending = self
+            .cleanup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(cleanup) = pending {
+            // Drop cannot await (client disconnect / room end), so the cleanup
+            // is fire-and-forget; shutdown cancellation takes it inline above.
             tokio::spawn(async move {
                 cleanup
                     .party

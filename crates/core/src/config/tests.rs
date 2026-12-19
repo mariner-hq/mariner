@@ -22,6 +22,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_DATABASE__EVENTS_MAX_CONNECTIONS",
     "MARINER_DATABASE__IDLE_TIMEOUT_SECONDS",
     "MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS",
+    "MARINER_DATABASE__COMMAND_TIMEOUT_SECONDS",
     "MARINER_LOG_LEVEL",
     "MARINER_LOGGING__FORMAT",
     "MARINER_LOGGING__FILE",
@@ -1214,6 +1215,7 @@ max_connections = 6
 events_max_connections = 3
 idle_timeout_seconds = 120
 acquire_timeout_seconds = 8
+command_timeout_seconds = 45
 
 [logging]
 format = "json"
@@ -1460,6 +1462,10 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.database.acquire_timeout_seconds, 8,
             "database.acquire_timeout_seconds should come from the [database] section"
+        );
+        assert_eq!(
+            config.database.command_timeout_seconds, 45,
+            "database.command_timeout_seconds should come from the [database] section"
         );
 
         assert_eq!(
@@ -2349,6 +2355,7 @@ fn database_pool_defaults_are_small() {
         assert_eq!(config.database.events_max_connections, 2);
         assert_eq!(config.database.idle_timeout_seconds, 90);
         assert_eq!(config.database.acquire_timeout_seconds, 5);
+        assert_eq!(config.database.command_timeout_seconds, 30);
     });
 }
 
@@ -2359,11 +2366,13 @@ fn database_pool_settings_come_from_env() {
         set_env_var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", "1");
         set_env_var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", "30");
         set_env_var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", "3");
+        set_env_var("MARINER_DATABASE__COMMAND_TIMEOUT_SECONDS", "45");
         let config = Config::load(None).expect("valid config");
         assert_eq!(config.database.max_connections, 2);
         assert_eq!(config.database.events_max_connections, 1);
         assert_eq!(config.database.idle_timeout_seconds, 30);
         assert_eq!(config.database.acquire_timeout_seconds, 3);
+        assert_eq!(config.database.command_timeout_seconds, 45);
     });
 }
 

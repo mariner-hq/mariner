@@ -29,7 +29,7 @@ type ShareTokenResponse = components["schemas"]["ShareTokenResponse"];
 
 const TOKENS: ShareTokenResponse[] = [
   {
-    token: "tok-1",
+    id: "id-1",
     scope_type: "library",
     created_by: "u-1",
     created_at: 1,
@@ -39,7 +39,7 @@ const TOKENS: ShareTokenResponse[] = [
     revoked_at: null,
   },
   {
-    token: "tok-2",
+    id: "id-2",
     scope_type: "item",
     created_by: "u-1",
     created_at: 0,
@@ -119,9 +119,9 @@ describe("useRevokeShareToken", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const { result } = renderHook(() => useRevokeShareToken(), { wrapper: createWrapper(queryClient) });
-    await expect(result.current.mutateAsync("tok-1")).rejects.toMatchObject({ code: "not_found" });
+    await expect(result.current.mutateAsync("id-1")).rejects.toMatchObject({ code: "not_found" });
 
-    expect(revokeMock).toHaveBeenCalledWith("tok-1");
+    expect(revokeMock).toHaveBeenCalledWith("id-1");
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: shareTokenKeys.all });
   });
 
@@ -131,9 +131,9 @@ describe("useRevokeShareToken", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const { result } = renderHook(() => useRevokeShareToken(), { wrapper: createWrapper(queryClient) });
-    await result.current.mutateAsync("tok-1");
+    await result.current.mutateAsync("id-1");
 
-    expect(revokeMock).toHaveBeenCalledWith("tok-1");
+    expect(revokeMock).toHaveBeenCalledWith("id-1");
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: shareTokenKeys.all });
   });
 });

@@ -137,16 +137,16 @@ async fn start_device_session(
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok());
-    let device = state
+    let resolved = state
         .device_service
         .resolve(user_id.clone(), presented.as_deref(), user_agent)
         .await?;
     let token = state
         .auth_service
-        .create_session_for_device(user_id, device.id.clone())
+        .create_session_for_device(user_id, resolved.device.id.clone())
         .await?;
     let session_cookie = set_cookie_header(&token, state.auth_service.session_expiry_seconds())?;
-    let device_cookie = device_cookie_header(&device.token)?;
+    let device_cookie = device_cookie_header(&resolved.token)?;
     Ok((token, [session_cookie, device_cookie]))
 }
 
@@ -489,12 +489,12 @@ async fn oidc_callback(
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok());
-    let device = state
+    let resolved = state
         .device_service
         .resolve(result.user.id.clone(), presented.as_deref(), user_agent)
         .await?;
     let token = auth
-        .create_session_for_device(result.user.id.clone(), device.id.clone())
+        .create_session_for_device(result.user.id.clone(), resolved.device.id.clone())
         .await?;
 
     tracing::info!(
@@ -505,7 +505,7 @@ async fn oidc_callback(
     );
 
     let cookie = set_cookie_header(&token, auth.session_expiry_seconds())?;
-    let device_cookie = device_cookie_header(&device.token)?;
+    let device_cookie = device_cookie_header(&resolved.token)?;
 
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FOUND)

@@ -28,10 +28,10 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(Collection {
         id,
@@ -49,7 +49,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collectio
     .bind(id.clone())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::CollectionNotFound(id.to_string()))
 }
 
@@ -64,7 +64,7 @@ pub async fn find_by_owner_id(
     .bind(owner_user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Rename a collection; `CollectionNotFound` when the id does not exist.
@@ -87,11 +87,11 @@ pub async fn update_name(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::CollectionNotFound(id.to_string()));
@@ -111,10 +111,10 @@ pub async fn delete(write_actor: &WriteActorHandle, id: CollectionId) -> Result<
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -128,7 +128,7 @@ pub async fn count_by_owner_id(
         .bind(owner_user_id)
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -162,10 +162,10 @@ pub async fn add_item(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(CollectionItem {
         id,
@@ -241,11 +241,11 @@ pub async fn remove_membership(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(rows > 0)
 }
 
@@ -262,7 +262,7 @@ pub async fn find_items_by_collection_id(
     .bind(collection_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Whether the item is already a member. The service calls this so a duplicate
@@ -281,7 +281,7 @@ pub async fn is_item_in_collection(
     .bind(media_item_id)
     .fetch_one(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -298,7 +298,7 @@ pub async fn is_show_in_collection(
     .bind(show_id)
     .fetch_one(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -336,6 +336,6 @@ pub async fn find_collection_ids_containing(
     .bind(show_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }

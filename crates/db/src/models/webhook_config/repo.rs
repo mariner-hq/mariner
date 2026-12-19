@@ -31,10 +31,10 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(WebhookConfig {
         id: config.id.clone(),
@@ -57,7 +57,7 @@ pub async fn find_by_id(
     .bind(&id)
     .fetch_optional(executor)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or(ModelError::WebhookConfigNotFound(id.to_string()))
 }
 
@@ -70,7 +70,7 @@ pub async fn find_all(
     )
     .fetch_all(executor)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// The JSON filter runs in Rust after fetching enabled rows: the table is
@@ -85,7 +85,7 @@ pub async fn find_enabled_for_event(
     )
     .fetch_all(executor)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     Ok(enabled
         .into_iter()
@@ -106,11 +106,11 @@ pub async fn delete_by_id(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(rows > 0)
 }
 
@@ -122,6 +122,6 @@ pub async fn has_enabled(
         sqlx::query_as("SELECT EXISTS(SELECT 1 FROM webhook_configs WHERE enabled = 1)")
             .fetch_one(executor)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
     Ok(row.0)
 }

@@ -214,6 +214,7 @@ mod tests {
         mariner_core::models::share_token::insert(
             &db.handle,
             &NewShareToken {
+                id: mariner_core::ShareTokenId::new(),
                 token: mariner_core::DownloadId::new().to_string(),
                 scope: ShareScope::Item,
                 library_id: None,

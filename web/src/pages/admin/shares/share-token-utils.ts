@@ -36,9 +36,9 @@ export function scopeLabel(scopeType: string): string {
 export function targetLabel(token: ShareTokenResponse, libraries: LibraryResponse[]): string {
   if (token.scope_type === "server") return strings.admin.shares.serverScope;
   if (token.scope_type === "library") {
-    return libraries.find((library) => library.id === token.library_id)?.name ?? token.library_id ?? token.token;
+    return libraries.find((library) => library.id === token.library_id)?.name ?? token.library_id ?? token.id;
   }
-  return token.item_id ?? token.token;
+  return token.item_id ?? token.id;
 }
 
 export const SCOPE_OPTIONS = [

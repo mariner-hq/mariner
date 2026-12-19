@@ -68,6 +68,10 @@ export function CreateShareTokenDialog({
           ? { scope_type: scopeType, expires_in_seconds: seconds }
           : { scope_type: scopeType, scope_id: scopeId, expires_in_seconds: seconds },
       );
+      if (!token.token) {
+        setError(true);
+        return;
+      }
       setCreated(token);
       setCopied(false);
     } catch {
@@ -76,7 +80,7 @@ export function CreateShareTokenDialog({
   }
 
   async function copyCreated() {
-    if (!created) return;
+    if (!created?.token) return;
     try {
       await navigator.clipboard.writeText(shareLink(created.token));
       setCopied(true);
@@ -96,7 +100,7 @@ export function CreateShareTokenDialog({
       }}
       title={strings.admin.shares.create}
     >
-      {created ? (
+      {created?.token ? (
         <div className="space-y-4">
           <p className="flex items-center gap-2 text-sm text-accent-sea-glass">
             <Check className="h-4 w-4" aria-hidden="true" />

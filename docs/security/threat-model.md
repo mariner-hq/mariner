@@ -64,6 +64,8 @@ untrusted input).
 
 - **AuthN/AuthZ:** server-side session validation for cookie and `Authorization: Bearer`
   credentials (Bearer wins when both are present and never falls back to the cookie);
+  session, device and guest-share tokens are stored only as SHA-256 hashes at rest
+  (raw share tokens are returned once at creation; admin lists expose only an opaque id);
   grants + parental ceiling on every content
   route; missing/foreign/over-ceiling collapse to 404 (ADR-061/071/074/085). Guest scopes and
   revocation. Admin gate on admin mutations.

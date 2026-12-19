@@ -1762,6 +1762,17 @@ export const deStrings: LocaleBundle = {
     languageSearch: "Sprachen suchen…",
     settings: {
       serverCard: "Server",
+      databaseCard: "Datenbank",
+      databaseMaxConnections: "Verbindungen im Haupt-Lesepool",
+      databaseMaxConnectionsHint: "Maximale gleichzeitige Lese-Verbindungen für die Haupt-SQLite-Datenbank. Gilt nach einem Neustart.",
+      databaseEventsMaxConnections: "Verbindungen im Events-Pool",
+      databaseEventsMaxConnectionsHint: "Maximale Verbindungen für die separate Aktivitätsdatenbank. Gilt nach einem Neustart.",
+      databaseIdleTimeout: "Leerlauf-Timeout der Verbindungen (Sekunden)",
+      databaseIdleTimeoutHint: "Schließt Pool-Verbindungen nach so vielen Leerlaufsekunden. Gilt nach einem Neustart.",
+      databaseAcquireTimeout: "Timeout beim Verbindungsabruf (Sekunden)",
+      databaseAcquireTimeoutHint: "Bricht den Abruf einer Lese-Verbindung nach dieser Zeit ab. Gilt nach einem Neustart.",
+      databaseCommandTimeout: "Timeout für Schreibbefehle (Sekunden)",
+      databaseCommandTimeoutHint: "Maximale Laufzeit eines Schreibbefehls, bevor der Writer als nicht bereit markiert und gestoppt wird. Gilt nach einem Neustart.",
       defaultLanguage: "Standard-Oberflächensprache",
       defaultLanguageHint:
         "Wird verwendet, wenn Profil- und Gerätesprache eines Betrachters nicht unterstützt werden. Gilt ab dem nächsten Seitenladen.",

@@ -1,7 +1,7 @@
 //! Guest share token data model.
 
 use crate::models::error::ModelError;
-use crate::{ItemId, LibraryId, UserId};
+use crate::{ItemId, LibraryId, ShareTokenId, UserId};
 use std::str::FromStr;
 
 /// Bridge `ShareScope` to/from SQLite TEXT via its string representation.
@@ -62,11 +62,12 @@ impl FromStr for ShareScope {
 /// A guest share token row.
 ///
 /// Exactly one of `library_id` / `item_id` is set, matching `scope`; the schema
-/// CHECK on `share_tokens` enforces that invariant.
+/// CHECK on `share_tokens` enforces that invariant. The raw bearer token is
+/// returned once at creation and only its hash is persisted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareToken {
-    /// UUID v4 token (string) — the table's PRIMARY KEY.
-    pub token: String,
+    /// Opaque management id — the revoke/purge key exposed to admins.
+    pub id: ShareTokenId,
     pub scope: ShareScope,
     pub library_id: Option<LibraryId>,
     pub item_id: Option<ItemId>,
@@ -80,6 +81,8 @@ pub struct ShareToken {
 
 #[derive(Debug, Clone)]
 pub struct NewShareToken {
+    pub id: ShareTokenId,
+    /// Raw bearer token, hashed by the repository before storage.
     pub token: String,
     pub scope: ShareScope,
     pub library_id: Option<LibraryId>,

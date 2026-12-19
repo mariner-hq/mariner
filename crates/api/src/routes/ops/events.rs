@@ -10,6 +10,8 @@ use axum::extract::State;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use mariner_core::events::EventEnvelope;
 use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
 use tokio::sync::broadcast::error::RecvError;
 
 pub fn router() -> Router<crate::AppState> {
@@ -61,17 +63,25 @@ pub async fn events(
             ))
         })?;
 
+    let cancelled = Box::pin(state.shutdown.clone().cancelled_owned());
     let stream = futures::stream::unfold(
         SubscriberStream {
             rx: Some(state.event_broadcast.subscribe()),
             viewer_id,
             is_admin,
+            cancelled,
             _permit: permit,
         },
         |mut subscriber| async move {
             loop {
                 let received = match subscriber.rx.as_mut() {
-                    Some(rx) => rx.recv().await,
+                    Some(rx) => {
+                        tokio::select! {
+                            biased;
+                            _ = subscriber.cancelled.as_mut() => return None,
+                            received = rx.recv() => received,
+                        }
+                    }
                     // The stream already ended (lag error emitted); stop here.
                     None => return None,
                 };
@@ -113,6 +123,7 @@ struct SubscriberStream {
     rx: Option<tokio::sync::broadcast::Receiver<EventEnvelope>>,
     viewer_id: mariner_core::UserId,
     is_admin: bool,
+    cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
     /// Not read — held purely for its `Drop` (releases the global and
     /// per-account subscriber slots).
     _permit: crate::SsePermit,

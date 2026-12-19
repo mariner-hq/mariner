@@ -40,14 +40,14 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
         .map_err(|e| {
             if e.is_unique_violation() {
                 ModelError::DuplicateProfile(new.user_id.to_string())
             } else {
-                ModelError::DatabaseError(e.to_string())
+                ModelError::from(e)
             }
         })?;
 
@@ -73,7 +73,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, Mod
     .bind(id.clone())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .map(Profile::from)
     .ok_or_else(|| ModelError::ProfileNotFound(id.to_string()))
 }
@@ -86,7 +86,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|rows| rows.into_iter().map(Profile::from).collect())
 }
 
@@ -99,7 +99,7 @@ pub async fn find_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<Profi
     .bind(user_id.clone())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .map(Profile::from)
     .ok_or_else(|| ModelError::ProfileNotFound(user_id.to_string()))
 }
@@ -120,7 +120,7 @@ pub async fn find_by_id_for_user(
     .bind(user_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .map(Profile::from)
     .ok_or_else(|| ModelError::ProfileNotFound(id.to_string()))
 }
@@ -147,11 +147,11 @@ pub async fn update(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::ProfileNotFound(id.to_string()));
@@ -181,11 +181,11 @@ pub async fn update_theme(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::ProfileNotFound(id.to_string()));
@@ -211,10 +211,10 @@ pub async fn clear_theme(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Full replace of the admin-controlled fields.
@@ -248,11 +248,11 @@ pub async fn update_admin(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::ProfileNotFound(id.to_string()));

@@ -30,10 +30,10 @@ pub async fn store_probe_result(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     find_optional_by_media_item_id(pool, media_item_id.clone())
         .await?
@@ -57,7 +57,7 @@ pub async fn find_optional_by_media_item_id(
     .bind(media_item_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// The summary rows for many items in one query, keyed by item — the marker
@@ -93,7 +93,7 @@ pub async fn find_for_items_batch(
             .build_query_as::<MediaTechnicalInfo>()
             .fetch_all(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
         for row in rows {
             by_item.insert(row.media_item_id.clone(), row);
         }
@@ -114,5 +114,5 @@ pub async fn find_audio_tracks_by_media_item_id(
     .bind(media_item_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }

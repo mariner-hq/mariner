@@ -153,6 +153,10 @@ id_type!(SmartPlaylistId, "A smart playlist's unique identifier.");
 id_type!(MediaMetadataId, "A media metadata row's unique identifier.");
 id_type!(SessionId, "A session's opaque revocation identifier.");
 id_type!(
+    ShareTokenId,
+    "A guest share token's opaque management identifier."
+);
+id_type!(
     MetadataOverrideId,
     "A metadata override row's unique identifier."
 );

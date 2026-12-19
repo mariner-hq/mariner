@@ -2,6 +2,7 @@
 
 use super::model::{Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 use crate::models::error::ModelError;
+use crate::token::TokenHash;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use crate::{DeviceId, UserId};
 use sqlx::SqlitePool;
@@ -24,10 +25,11 @@ const INSERT_COLUMNS: [&str; 13] = [
 ];
 
 fn insert_values(new: &NewDevice) -> Vec<SqlValue> {
+    let token_hash = TokenHash::from_raw(&new.token);
     vec![
         SqlValue::text(new.id.to_string()),
         SqlValue::text(new.user_id.to_string()),
-        SqlValue::text(&new.token),
+        SqlValue::text(token_hash.as_str()),
         SqlValue::text(&new.kind),
         new.label.clone().map_or(SqlValue::null(), SqlValue::text),
         SqlValue::null(),
@@ -52,12 +54,11 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<D
             insert_values(new),
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     Ok(Device {
         id: new.id.clone(),
         user_id: new.user_id.clone(),
-        token: new.token.clone(),
         kind: new.kind.clone(),
         label: new.label.clone(),
         name: None,
@@ -74,14 +75,14 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<D
 
 pub async fn find_by_id(pool: &SqlitePool, id: &DeviceId) -> Result<Option<Device>, ModelError> {
     sqlx::query_as::<_, Device>(
-        "SELECT id, user_id, token, kind, label, name, platform, browser, model, \
+        "SELECT id, user_id, kind, label, name, platform, browser, model, \
                 first_seen_at, last_seen_at, merged_into_id, created_at, updated_at \
          FROM devices WHERE id = ?1",
     )
     .bind(id.to_string())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Scoped to the account: a token from another account mints a fresh device
@@ -91,16 +92,17 @@ pub async fn find_by_token_for_user(
     user_id: &UserId,
     token: &str,
 ) -> Result<Option<Device>, ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     sqlx::query_as::<_, Device>(
-        "SELECT id, user_id, token, kind, label, name, platform, browser, model, \
+        "SELECT id, user_id, kind, label, name, platform, browser, model, \
                 first_seen_at, last_seen_at, merged_into_id, created_at, updated_at \
          FROM devices WHERE user_id = ?1 AND token = ?2",
     )
     .bind(user_id.to_string())
-    .bind(token)
+    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 pub async fn list_for_user(
@@ -122,7 +124,7 @@ pub async fn list_for_user(
     .bind(user_id.to_string())
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DeviceWithUser>, ModelError> {
@@ -140,7 +142,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DeviceWithUser>, ModelErr
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 pub async fn touch(
@@ -158,7 +160,7 @@ pub async fn touch(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -181,7 +183,7 @@ pub async fn rename(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -206,10 +208,10 @@ pub async fn merge(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -224,7 +226,7 @@ pub async fn delete(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(),
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -239,8 +241,8 @@ pub async fn revoke(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<u64
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }

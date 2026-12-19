@@ -22,7 +22,7 @@ async fn find_by_user_and_item(
     .bind(media_item_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Add a pair to the watchlist. Idempotent: a duplicate returns the existing row
@@ -51,7 +51,7 @@ pub async fn add(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     match rx.await {
         Ok(Ok(_)) => Ok(UserFavorite {
@@ -71,10 +71,12 @@ pub async fn add(
                         ))
                     })
             } else {
-                Err(ModelError::DatabaseError(e.to_string()))
+                Err(ModelError::from(e))
             }
         }
-        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+        Err(_) => Err(ModelError::WriteUnavailable(
+            "write actor stopped".to_string(),
+        )),
     }
 }
 
@@ -96,10 +98,10 @@ pub async fn remove(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -119,7 +121,7 @@ pub async fn list_for_user(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 // Used by this crate's tests only.
@@ -155,7 +157,7 @@ pub async fn count_by_user_id(
         .build_query_as()
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -195,7 +197,7 @@ pub async fn list_for_user_paginated(
         .build_query_as::<UserFavorite>()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
 }
 
 /// The subset of `item_ids` the user has favorited — one bounded IN query
@@ -223,7 +225,7 @@ pub async fn find_favorited_item_ids(
         .build_query_as()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     Ok(rows.into_iter().map(|r| r.0).collect())
 }

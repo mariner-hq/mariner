@@ -2990,7 +2990,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/share-tokens/{token}": {
+    "/api/v1/share-tokens/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3011,7 +3011,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/share-tokens/{token}/purge": {
+    "/api/v1/share-tokens/{id}/purge": {
         parameters: {
             query?: never;
             header?: never;
@@ -3024,7 +3024,7 @@ export interface paths {
         /**
          * Hard-delete a share token — removes the row entirely, so the admin's
          *     oversight view forgets the link ever existed. Admin only.
-         * @description Revocation (the plain `DELETE /share-tokens/{token}`) keeps the row with
+         * @description Revocation (the plain `DELETE /share-tokens/{id}`) keeps the row with
          *     `revoked_at` set; purge is for when the link should be forgotten, not just
          *     killed. 401 when the token never existed.
          */
@@ -6170,11 +6170,10 @@ export interface components {
         /**
          * @description A guest share token as exposed to admins.
          *
-         *     The full token value is included so the admin can build the share link.
-         *     `expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`
-         *     while the token is active. Revocation is independent of expiry — a
-         *     revoked token is dead immediately, even if `expires_at` is still in the
-         *     future.
+         *     The raw token value is returned **only once**, in the create response, so
+         *     the admin can build the share link. List responses never contain it; they
+         *     expose the opaque `id` for revoke/purge. `expires_at` is `null` for
+         *     never-expiring tokens; `revoked_at` is `null` while the token is active.
          */
         ShareTokenResponse: {
             /** Format: int64 */
@@ -6186,6 +6185,8 @@ export interface components {
              * @description Token expiry (Unix seconds); null = never expires.
              */
             expires_at?: number | null;
+            /** @description Opaque management id — the key for revoke/purge. */
+            id: string;
             /** @description The shared item id (`scope_type == "item"`); null otherwise. */
             item_id?: string | null;
             /** @description The shared library id (`scope_type == "library"`); null otherwise. */
@@ -6197,8 +6198,8 @@ export interface components {
             revoked_at?: number | null;
             /** @description `"library"`, `"item"`, or `"server"` — what the token grants access to. */
             scope_type: string;
-            /** @description The token value — embed it in the share link sent to the guest. */
-            token: string;
+            /** @description The raw token value — present only in the create response. */
+            token?: string | null;
         };
         /**
          * @description A show with its seasons attached — the show-detail response. `cast`/`crew`
@@ -15109,8 +15110,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The share token to revoke */
-                token: string;
+                /** @description The opaque share token id to revoke */
+                id: string;
             };
             cookie?: never;
         };
@@ -15151,8 +15152,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The share token to delete */
-                token: string;
+                /** @description The opaque share token id to delete */
+                id: string;
             };
             cookie?: never;
         };

@@ -1757,6 +1757,17 @@ export const frStrings: LocaleBundle = {
     languageSearch: "Rechercher une langue…",
     settings: {
       serverCard: "Serveur",
+      databaseCard: "Base de données",
+      databaseMaxConnections: "Connexions du pool de lecture principal",
+      databaseMaxConnectionsHint: "Nombre maximal de connexions de lecture simultanées pour la base principale. Appliqué après redémarrage.",
+      databaseEventsMaxConnections: "Connexions du pool d’événements",
+      databaseEventsMaxConnectionsHint: "Nombre maximal de connexions pour la base d’activité séparée. Appliqué après redémarrage.",
+      databaseIdleTimeout: "Délai d’inactivité des connexions (secondes)",
+      databaseIdleTimeoutHint: "Ferme les connexions inactives du pool après ce délai. Appliqué après redémarrage.",
+      databaseAcquireTimeout: "Délai d’obtention d’une connexion (secondes)",
+      databaseAcquireTimeoutHint: "Échoue l’obtention d’une connexion de lecture après ce délai. Appliqué après redémarrage.",
+      databaseCommandTimeout: "Délai des commandes d’écriture (secondes)",
+      databaseCommandTimeoutHint: "Durée maximale d’une commande d’écriture avant de marquer et d’arrêter le writer. Appliqué après redémarrage.",
       defaultLanguage: "Langue d'interface par défaut",
       defaultLanguageHint:
         "Utilisée lorsque la langue du profil et de l'appareil d'un spectateur n'est pas prise en charge. Prend effet au prochain chargement de la page.",

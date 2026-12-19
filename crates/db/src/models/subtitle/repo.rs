@@ -56,13 +56,15 @@ pub async fn insert_or_ignore(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     match rx.await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) if e.is_unique_violation() => Ok(()),
-        Ok(Err(e)) => Err(ModelError::DatabaseError(e.to_string())),
-        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+        Ok(Err(e)) => Err(ModelError::from(e)),
+        Err(_) => Err(ModelError::WriteUnavailable(
+            "write actor stopped".to_string(),
+        )),
     }
 }
 
@@ -85,11 +87,11 @@ pub async fn delete(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(rows > 0)
 }
 
@@ -110,7 +112,7 @@ pub async fn find_by_media_item_id(
     .bind(media_item_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Embedded tracks only, by track index — backs the technical-info view.
@@ -128,7 +130,7 @@ pub async fn find_embedded_by_media_item_id(
     .bind(media_item_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Batch variant of [`find_by_media_item_id`], keyed by item, so the background
@@ -155,7 +157,7 @@ pub async fn find_by_media_item_ids(
         .build_query_as::<Subtitle>()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let mut by_item: std::collections::HashMap<ItemId, Vec<Subtitle>> =
         std::collections::HashMap::new();
     for row in rows {
@@ -179,7 +181,7 @@ pub async fn count_downloaded_by_item(
     .bind(media_item_id)
     .fetch_one(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
     Ok(row)
 }
 
@@ -200,7 +202,7 @@ pub async fn find_by_id_and_item(
     .bind(media_item_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Cache the extracted file path so later serve requests skip extraction.
@@ -222,10 +224,10 @@ pub async fn mark_extracted(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(())
 }
@@ -249,10 +251,10 @@ pub async fn mark_converted(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(())
 }
@@ -278,5 +280,5 @@ pub async fn find_items_with_unconverted_embedded(
     .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }

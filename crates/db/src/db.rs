@@ -386,10 +386,66 @@ mod tests {
         handle.shutdown();
         let _ = actor_task.await;
 
+        // Legacy plaintext token rows must be invalidated by the hashing
+        // migration rather than surviving upgrade.
+        sqlx::query(
+            "insert into users (id, username, password_hash, created_at, updated_at) \
+             values ('legacy-user', 'legacy', 'hash', 1, 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed legacy user");
+        sqlx::query(
+            "insert into devices (id, user_id, token, first_seen_at, last_seen_at, created_at, updated_at) \
+             values ('legacy-device', 'legacy-user', 'raw-device-token', 1, 1, 1, 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed legacy device");
+        sqlx::query(
+            "insert into sessions (id, token, user_id, created_at, expires_at, last_seen_at) \
+             values ('legacy-session', 'raw-session-token', 'legacy-user', 1, 9999999999, 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed legacy session");
+        sqlx::query(
+            "insert into share_tokens (token, scope_type, created_by, created_at) \
+             values ('raw-share-token', 'server', 'legacy-user', 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed legacy share token");
+
         MIGRATOR
             .run(&pool)
             .await
             .expect("upgrade to current migrations");
+
+        let legacy_sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .expect("count legacy sessions");
+        let legacy_devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices")
+            .fetch_one(&pool)
+            .await
+            .expect("count legacy devices");
+        let legacy_shares: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM share_tokens")
+            .fetch_one(&pool)
+            .await
+            .expect("count legacy share tokens");
+        assert_eq!(
+            legacy_sessions, 0,
+            "legacy plaintext sessions must be cleared"
+        );
+        assert_eq!(
+            legacy_devices, 0,
+            "legacy plaintext devices must be cleared"
+        );
+        assert_eq!(
+            legacy_shares, 0,
+            "legacy plaintext share rows must be cleared"
+        );
 
         let applied_latest: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE version = ?")

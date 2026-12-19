@@ -748,8 +748,8 @@ export const client = {
   },
   share_tokens: {
     deleteById: {
-      delete: (token: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.DELETE("/api/v1/share-tokens/{token}", { params: { path: { token } }, ...init }),
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.DELETE("/api/v1/share-tokens/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -758,8 +758,8 @@ export const client = {
         api.POST("/api/v1/share-tokens", { body, ...init }),
     },
     purge: {
-      delete: (token: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.DELETE("/api/v1/share-tokens/{token}/purge", { params: { path: { token } }, ...init }),
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.DELETE("/api/v1/share-tokens/{id}/purge", { params: { path: { id } }, ...init }),
     },
   },
   shows: {

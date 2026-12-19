@@ -4,7 +4,7 @@
 
 use crate::services::ServiceError;
 use crate::util;
-use crate::{ItemId, LibraryId, UserId};
+use crate::{ItemId, LibraryId, ShareTokenId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::library;
 use mariner_db::models::media_item;
@@ -12,10 +12,24 @@ use mariner_db::models::share_token::{self, NewShareToken, ShareScope, ShareToke
 use mariner_db::models::{Library, MediaItem};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
+use std::ops::Deref;
 
 /// Floor for explicit expiry: a token can never be created already-expired, and
 /// sub-minute links are too fragile to share.
 const MIN_EXPIRY_SECONDS: i64 = 60;
+
+/// A newly created share token plus the one-time raw token for the admin link.
+#[derive(Debug, Clone)]
+pub struct CreatedShareToken {
+    pub share: ShareToken,
+    pub token: String,
+}
+impl Deref for CreatedShareToken {
+    type Target = ShareToken;
+    fn deref(&self) -> &Self::Target {
+        &self.share
+    }
+}
 
 #[derive(Clone)]
 pub struct ShareService {
@@ -48,7 +62,7 @@ impl ShareService {
         created_by: UserId,
         library_id: LibraryId,
         expires_in_seconds: Option<i64>,
-    ) -> Result<ShareToken, ServiceError> {
+    ) -> Result<CreatedShareToken, ServiceError> {
         library::find_by_id(&self.pool, library_id.clone()).await?;
         self.create(
             created_by,
@@ -66,7 +80,7 @@ impl ShareService {
         created_by: UserId,
         item_id: ItemId,
         expires_in_seconds: Option<i64>,
-    ) -> Result<ShareToken, ServiceError> {
+    ) -> Result<CreatedShareToken, ServiceError> {
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
         self.create(
             created_by,
@@ -83,7 +97,7 @@ impl ShareService {
         &self,
         created_by: UserId,
         expires_in_seconds: Option<i64>,
-    ) -> Result<ShareToken, ServiceError> {
+    ) -> Result<CreatedShareToken, ServiceError> {
         self.create(
             created_by,
             ShareScope::Server,
@@ -101,7 +115,7 @@ impl ShareService {
         library_id: Option<LibraryId>,
         item_id: Option<ItemId>,
         expires_in_seconds: Option<i64>,
-    ) -> Result<ShareToken, ServiceError> {
+    ) -> Result<CreatedShareToken, ServiceError> {
         let now = util::now_secs()?;
 
         let expires_at = match expires_in_seconds {
@@ -117,10 +131,11 @@ impl ShareService {
         };
 
         let token = uuid::Uuid::new_v4().to_string();
-        Ok(share_token::insert(
+        let row = share_token::insert(
             self.wa()?,
             &NewShareToken {
-                token,
+                id: ShareTokenId::new(),
+                token: token.clone(),
                 scope,
                 library_id,
                 item_id,
@@ -129,7 +144,8 @@ impl ShareService {
                 expires_at,
             },
         )
-        .await?)
+        .await?;
+        Ok(CreatedShareToken { share: row, token })
     }
 
     /// Includes revoked and expired tokens — the admin's oversight view.
@@ -141,13 +157,13 @@ impl ShareService {
     }
 
     /// Independent of natural expiry, and idempotent for already-revoked tokens.
-    pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(share_token::revoke(&self.pool, self.wa()?, token).await?)
+    pub async fn revoke(&self, id: &ShareTokenId) -> Result<(), ServiceError> {
+        Ok(share_token::revoke(&self.pool, self.wa()?, id).await?)
     }
 
     /// Removes the row entirely, so the admin's oversight view forgets the link.
-    pub async fn delete_token(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(share_token::delete(&self.pool, self.wa()?, token).await?)
+    pub async fn delete_token(&self, id: &ShareTokenId) -> Result<(), ServiceError> {
+        Ok(share_token::delete(&self.pool, self.wa()?, id).await?)
     }
 
     /// Rejects missing, revoked, and expired tokens; revocation and expiry stay
@@ -312,7 +328,7 @@ mod tests {
         assert_eq!(token.expires_at, None, "no expiry by default");
 
         let (validated, library) = svc.resolve_library(&token.token).await.expect("resolve");
-        assert_eq!(validated.token, token.token);
+        assert_eq!(validated.id, token.id);
         assert_eq!(library.id, lib_a);
     }
 
@@ -497,10 +513,12 @@ mod tests {
         // Insert at the repo level to bypass the service's expiry floor — validity
         // is decided at validate time.
         let now = test_support::now_secs();
-        let expired = share_token::insert(
+        let raw = uuid::Uuid::new_v4().to_string();
+        share_token::insert(
             &db.handle,
             &NewShareToken {
-                token: uuid::Uuid::new_v4().to_string(),
+                id: ShareTokenId::new(),
+                token: raw.clone(),
                 scope: ShareScope::Library,
                 library_id: Some(lib_a),
                 item_id: None,
@@ -513,7 +531,7 @@ mod tests {
         .expect("insert expired token");
 
         let err = svc
-            .validate(&expired.token)
+            .validate(&raw)
             .await
             .expect_err("expired token must be rejected");
         assert!(
@@ -538,7 +556,7 @@ mod tests {
             .expect("create token");
         assert_eq!(token.expires_at, None);
 
-        svc.revoke(&token.token).await.expect("revoke");
+        svc.revoke(&token.id).await.expect("revoke");
 
         let err = svc
             .validate(&token.token)
@@ -581,13 +599,13 @@ mod tests {
             .create_library_token(admin, lib_a, None)
             .await
             .expect("create token");
-        svc.revoke(&token.token).await.expect("first revoke");
-        svc.revoke(&token.token)
+        svc.revoke(&token.id).await.expect("first revoke");
+        svc.revoke(&token.id)
             .await
             .expect("second revoke is idempotent");
 
         let err = svc
-            .revoke("no-such-token")
+            .revoke(&ShareTokenId::new())
             .await
             .expect_err("unknown token");
         assert!(matches!(
@@ -651,20 +669,20 @@ mod tests {
             .create_library_token(admin.clone(), lib_a.clone(), None)
             .await
             .expect("revocable token");
-        svc.revoke(&revoked.token).await.expect("revoke");
+        svc.revoke(&revoked.id).await.expect("revoke");
 
         let tokens = svc.list_by_creator(admin).await.expect("list");
         assert_eq!(tokens.len(), 2);
         assert!(
             tokens
                 .iter()
-                .any(|t| t.token == active.token && t.revoked_at.is_none()),
+                .any(|t| t.id == active.id && t.revoked_at.is_none()),
             "active token should be listed as active"
         );
         assert!(
             tokens
                 .iter()
-                .any(|t| t.token == revoked.token && t.revoked_at.is_some()),
+                .any(|t| t.id == revoked.id && t.revoked_at.is_some()),
             "revoked token should still be listed, flagged revoked"
         );
     }
@@ -695,7 +713,7 @@ mod tests {
         let target = LibraryId::new();
         let other = LibraryId::new();
         let base = |scope: ShareScope, library_id: Option<LibraryId>| ShareToken {
-            token: "t".to_owned(),
+            id: ShareTokenId::new(),
             scope,
             library_id,
             item_id: Some(ItemId::new()),

@@ -540,16 +540,20 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         let (low_tx, low_rx) = mpsc::channel(super::LOW_PRIORITY_CAPACITY);
 
         let shutdown = tokio_util::sync::CancellationToken::new();
+        let health = WriteHealth::initial();
         let h = WriteActorHandle {
             high_prio: high_tx,
             low_prio: low_tx,
             shutdown: shutdown.clone(),
+            health: health.clone(),
         };
 
         let a = WriteActor {
             high_prio: high_rx,
             low_prio: low_rx,
             shutdown,
+            health,
+            command_timeout: super::DEFAULT_COMMAND_TIMEOUT,
             conn,
         };
 
@@ -674,12 +678,14 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
 #[tokio::test]
 async fn shutdown_stops_the_actor_and_rejects_new_sends() {
     let (actor, handle) = new_test_actor().await;
+    let health = handle.health();
     let task = actor.spawn();
     handle.shutdown();
     tokio::time::timeout(std::time::Duration::from_secs(2), task)
         .await
         .expect("actor exits after shutdown")
         .expect("actor task joins");
+    assert!(!health.is_healthy(), "stopped actor must report unhealthy");
 
     let (tx, _rx) = oneshot::channel();
     let result = handle
@@ -688,6 +694,40 @@ async fn shutdown_stops_the_actor_and_rejects_new_sends() {
     assert!(
         matches!(result, Err(WriteError::NotRunning)),
         "a stopped actor must reject new writes: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn slow_command_times_out_and_stops_the_actor() {
+    let (mut actor, handle) = new_test_actor().await;
+    actor.command_timeout = std::time::Duration::from_millis(25);
+    let health = handle.health();
+    let task = actor.spawn();
+
+    let (tx, rx) = oneshot::channel();
+    handle
+        .send_high(WriteCommand::TestSlow {
+            duration_ms: 500,
+            reply: tx,
+        })
+        .await
+        .expect("send slow command");
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(1), rx)
+        .await
+        .expect("reply must be bounded by command timeout")
+        .expect("reply channel open");
+    assert!(
+        matches!(result, Err(WriteError::TimedOut)),
+        "slow command must yield TimedOut, got {result:?}"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(1), task)
+        .await
+        .expect("actor must stop after timeout")
+        .expect("actor task must not panic");
+    assert!(
+        !health.is_healthy(),
+        "timed-out actor must report unhealthy"
     );
 }
 

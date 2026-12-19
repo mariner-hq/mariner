@@ -129,6 +129,11 @@ pub enum ModelError {
     #[error("database error: {0}")]
     DatabaseError(String),
 
+    /// The single-writer actor is stopped or timed out; map to a retryable
+    /// service-unavailable response instead of an internal 500.
+    #[error("{0}")]
+    WriteUnavailable(String),
+
     /// A model value that violates a domain invariant (via its constructor or
     /// builder).
     #[error("invalid model: {0}")]
@@ -167,6 +172,12 @@ pub enum ModelError {
     /// containing library, or a library-scoped token reading another library's item.
     #[error("share token does not cover this scope")]
     ShareTokenScopeMismatch,
+}
+
+impl From<sqlx::Error> for ModelError {
+    fn from(err: sqlx::Error) -> Self {
+        ModelError::DatabaseError(err.to_string())
+    }
 }
 
 impl From<mariner_types::TypeError> for ModelError {

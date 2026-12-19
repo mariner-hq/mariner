@@ -30,6 +30,17 @@ async fn insert_and_find_round_trip_scoped_to_user() {
         .expect("insert");
     assert_eq!(device.label.as_deref(), Some("Chrome on macOS"));
 
+    let stored: String = sqlx::query_scalar("SELECT token FROM devices WHERE id = ?1")
+        .bind(device.id.to_string())
+        .fetch_one(&db.pool)
+        .await
+        .expect("stored device token");
+    assert_ne!(stored, "token-a", "raw device token must not be stored");
+    assert_eq!(
+        stored,
+        crate::token::TokenHash::from_raw("token-a").as_str()
+    );
+
     // Scoped by user: bob cannot resolve alice's token.
     assert!(
         find_by_token_for_user(&db.pool, &alice.id, "token-a")
@@ -67,7 +78,7 @@ async fn revoke_kills_sessions_and_removes_the_device() {
     assert_eq!(revoked, 1);
     // No zero-session entry survives.
     assert!(
-        session::find_by_id(&db.pool, session.id)
+        session::find_by_id(&db.pool, session.id.clone())
             .await
             .expect("find")
             .is_none()
@@ -117,7 +128,7 @@ async fn revoke_removes_the_whole_merged_group() {
             .is_empty()
     );
     assert!(
-        session::find_by_id(&db.pool, session.id)
+        session::find_by_id(&db.pool, session.id.clone())
             .await
             .expect("find")
             .is_none()
@@ -151,7 +162,7 @@ async fn merge_moves_sessions_and_hides_the_source() {
     assert_eq!(devices[0].session_count, 1);
 
     // The moved session now points at the target device row.
-    let linked = session::find_by_id(&db.pool, session.id)
+    let linked = session::find_by_id(&db.pool, session.id.clone())
         .await
         .expect("find session")
         .expect("exists");
@@ -192,7 +203,7 @@ async fn deleting_a_device_nulls_its_session_links() {
 
     delete(&db.handle, &device.id).await.expect("delete");
 
-    let row = session::find_by_id(&db.pool, session.id)
+    let row = session::find_by_id(&db.pool, session.id.clone())
         .await
         .expect("find")
         .expect("exists");

@@ -43,11 +43,11 @@ async fn list_sessions(
     require_admin(&auth)?;
 
     let sessions = service.list_sessions().await?;
-    let current_token = auth.session_token;
+    let current_session_id = auth.session_id;
     Ok(Json(
         sessions
             .iter()
-            .map(|s| SessionResponse::from_session(s, &current_token))
+            .map(|s| SessionResponse::from_session(s, &current_session_id))
             .collect(),
     ))
 }

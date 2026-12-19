@@ -14,6 +14,7 @@ mariner-types = { path = "../types", features = ["sqlx"] }
 futures-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true, features = ["migrate", "macros", "json"] }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }

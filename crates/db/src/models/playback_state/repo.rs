@@ -57,10 +57,10 @@ pub async fn upsert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     find_by_user_and_item(pool, params.user_id.clone(), params.media_item_id.clone())
         .await?
@@ -89,7 +89,7 @@ pub async fn find_by_user_and_item(
     .bind(media_item_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Continue-watching: in-progress rows at or above the ignore floor, most
@@ -127,7 +127,7 @@ pub async fn find_continue_watching(
         .build_query_as::<PlaybackState>()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
 }
 
 /// Up next: one recommendation per show the viewer has finished an episode of —
@@ -203,7 +203,7 @@ pub async fn find_up_next(
         .build_query_as::<UpNextEpisode>()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
 }
 
 /// Aggregate watch stats for one user: totals plus six zero-padded months.
@@ -220,7 +220,7 @@ pub async fn stats_for_user(
     .bind(user_id.clone())
     .fetch_one(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     let now = crate::util::now_secs().unwrap_or(0);
     let month_keys = recent_month_keys(now);
@@ -239,7 +239,7 @@ pub async fn stats_for_user(
     .bind(cutoff)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     // Zero-pad the last six calendar months.
     let mut monthly: Vec<MonthlyWatchStat> = Vec::with_capacity(6);
@@ -278,7 +278,7 @@ pub async fn admin_stats_for_user(
     .bind(user_id.clone())
     .fetch_one(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     let library_breakdown: Vec<LibraryWatchStat> = sqlx::query_as(
         "SELECT mi.library_id AS library_id, l.name AS library_name, \
@@ -296,7 +296,7 @@ pub async fn admin_stats_for_user(
     .bind(user_id.clone())
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     let top_titles: Vec<TopWatchedTitle> = sqlx::query_as(
         "SELECT ps.media_item_id AS media_item_id, mm.title AS title, \
@@ -314,7 +314,7 @@ pub async fn admin_stats_for_user(
     .bind(user_id.clone())
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     Ok(AdminUserWatchStats {
         totals,

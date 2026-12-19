@@ -9,6 +9,7 @@ pub mod db;
 pub mod maintenance;
 pub mod models;
 pub mod profile;
+pub mod token;
 pub mod util;
 pub mod write_actor;
 
@@ -19,6 +20,7 @@ pub use db::{
     DbError, MIGRATOR, PoolConfig, init_event_pool, init_event_pool_with, init_pool, init_pool_with,
 };
 pub use profile::parse_stored_kind;
+pub use token::TokenHash;
 pub use util::{normalize_genre_name, now_secs};
 
 pub use mariner_types::{
@@ -28,6 +30,6 @@ pub use mariner_types::{
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
     MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PartyId, PersonId, PlaybackStateId,
     ProfileId, ProgressUnit, ProviderIdRowId, ProviderScoreRowId, ScheduledTaskId, SeasonId,
-    SessionId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId,
-    UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
+    SessionId, ShareTokenId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId,
+    TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };

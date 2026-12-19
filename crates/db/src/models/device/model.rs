@@ -2,13 +2,13 @@
 
 use crate::{DeviceId, UserId};
 
-/// A client device — one browser installation (or, later, a native app). Its
-/// server-issued opaque `token` groups every session from that installation.
+/// A client device — one browser installation (or, later, a native app). Raw
+/// device tokens are never stored; the row carries only their deterministic hash
+/// in `devices.token`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Device {
     pub id: DeviceId,
     pub user_id: UserId,
-    pub token: String,
     pub kind: String,
     pub label: Option<String>,
     pub name: Option<String>,

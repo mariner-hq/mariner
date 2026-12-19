@@ -35,6 +35,7 @@ async fn setup(handle: &WriteActorHandle) -> (crate::UserId, LibraryId, ItemId) 
 
 fn new_token(created_by: crate::UserId) -> NewShareToken {
     NewShareToken {
+        id: crate::ShareTokenId::new(),
         token: uuid::Uuid::new_v4().to_string(),
         scope: ShareScope::Library,
         library_id: None,
@@ -56,7 +57,17 @@ async fn insert_and_find_round_trips() {
     new.library_id = Some(lib_id.clone());
 
     let inserted = insert(&db.handle, &new).await.expect("insert token");
-    assert_eq!(inserted.token, new.token);
+    assert_eq!(inserted.id, new.id);
+    let stored: String = sqlx::query_scalar("SELECT token FROM share_tokens WHERE id = ?1")
+        .bind(inserted.id.to_string())
+        .fetch_one(pool)
+        .await
+        .expect("stored share token");
+    assert_ne!(stored, new.token, "raw share token must not be stored");
+    assert_eq!(
+        stored,
+        crate::token::TokenHash::from_raw(&new.token).as_str()
+    );
     assert_eq!(inserted.scope, ShareScope::Library);
     assert_eq!(inserted.library_id, Some(lib_id));
     assert_eq!(inserted.item_id, None);
@@ -100,8 +111,7 @@ async fn server_token_round_trips_with_neither_scope_id() {
     assert_eq!(inserted.scope, ShareScope::Server);
     assert_eq!(inserted.library_id, None);
     assert_eq!(inserted.item_id, None);
-
-    let found = find_by_token(&db.pool, &inserted.token)
+    let found = find_by_token(&db.pool, &new.token)
         .await
         .expect("lookup should not error")
         .expect("server token present");
@@ -150,8 +160,8 @@ async fn list_by_creator_returns_only_own_tokens_newest_first() {
 
     let list = list_by_creator(pool, user_id).await.expect("list");
     assert_eq!(list.len(), 2, "only the admin's own tokens");
-    assert_eq!(list[0].token, newer.token, "newest first");
-    assert_eq!(list[1].token, older.token);
+    assert_eq!(list[0].id, newer.id, "newest first");
+    assert_eq!(list[1].id, older.id);
 }
 
 #[tokio::test]
@@ -164,7 +174,7 @@ async fn revoke_sets_revoked_at_and_is_idempotent() {
     new.library_id = Some(lib_id);
     insert(&db.handle, &new).await.expect("insert token");
 
-    revoke(pool, &db.handle, &new.token)
+    revoke(pool, &db.handle, &new.id)
         .await
         .expect("first revoke");
 
@@ -178,7 +188,7 @@ async fn revoke_sets_revoked_at_and_is_idempotent() {
     );
 
     // Second revoke of the same token is idempotent.
-    revoke(pool, &db.handle, &new.token)
+    revoke(pool, &db.handle, &new.id)
         .await
         .expect("second revoke succeeds");
 }
@@ -186,7 +196,8 @@ async fn revoke_sets_revoked_at_and_is_idempotent() {
 #[tokio::test]
 async fn revoke_missing_token_returns_not_found() {
     let db = test_support::test_db().await;
-    let err = revoke(&db.pool, &db.handle, "no-such-token")
+    let missing = crate::ShareTokenId::new();
+    let err = revoke(&db.pool, &db.handle, &missing)
         .await
         .expect_err("revoking a missing token must fail");
     assert!(

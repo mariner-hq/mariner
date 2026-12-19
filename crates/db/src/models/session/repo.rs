@@ -2,6 +2,7 @@
 
 use super::model::{NewSession, Session, SessionWithUser};
 use crate::models::error::ModelError;
+use crate::token::TokenHash;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use crate::{DeviceId, ProfileId, SessionId, UserId};
 use sqlx::SqlitePool;
@@ -13,6 +14,7 @@ pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewSession,
 ) -> Result<Session, ModelError> {
+    let token_hash = TokenHash::from_raw(&new.token);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericInsert {
@@ -27,7 +29,7 @@ pub async fn insert(
             ],
             values: vec![
                 SqlValue::text(new.id.to_string()),
-                SqlValue::text(&new.token),
+                SqlValue::text(token_hash.as_str()),
                 SqlValue::text(new.user_id.to_string()),
                 SqlValue::integer(new.created_at),
                 SqlValue::integer(new.created_at),
@@ -36,14 +38,13 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(Session {
         id: new.id.clone(),
-        token: new.token.clone(),
         user_id: new.user_id.clone(),
         device_id: None,
         last_seen_at: new.created_at,
@@ -56,25 +57,26 @@ pub async fn insert(
 /// The session for a token, excluding expired ones — callers treat unknown and
 /// expired alike.
 pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Session>, ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     sqlx::query_as::<_, SessionRow>(
-        "SELECT id, token, user_id, device_id, last_seen_at, created_at, expires_at, \
+        "SELECT id, user_id, device_id, last_seen_at, created_at, expires_at, \
                 pin_override_expires_at \
          FROM sessions WHERE token = ?1 AND expires_at > unixepoch()",
     )
-    .bind(token)
+    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|opt| opt.map(|r| r.into()))
 }
 
 /// Every session with its user's name, newest first.
 ///
-/// Expired rows are included so the admin list can badge them; the raw token is
-/// selected for the `is_current` comparison but never serialized.
+/// Expired rows are included so the admin list can badge them; callers compare
+/// the opaque session id for `is_current`.
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelError> {
     sqlx::query_as::<_, SessionWithUser>(
-        "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
+        "SELECT s.id, s.user_id, u.username, u.display_name, \
                 s.device_id, d.label AS device_label, d.name AS device_name, \
                 d.platform AS device_platform, d.browser AS device_browser, \
                 s.last_seen_at, s.created_at, s.expires_at \
@@ -84,7 +86,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelEr
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// One user's sessions, newest first; expired rows included so the owner's
@@ -94,7 +96,7 @@ pub async fn list_for_user(
     user_id: UserId,
 ) -> Result<Vec<SessionWithUser>, ModelError> {
     sqlx::query_as::<_, SessionWithUser>(
-        "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
+        "SELECT s.id, s.user_id, u.username, u.display_name, \
                 s.device_id, d.label AS device_label, d.name AS device_name, \
                 d.platform AS device_platform, d.browser AS device_browser, \
                 s.last_seen_at, s.created_at, s.expires_at \
@@ -106,20 +108,20 @@ pub async fn list_for_user(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// The session with this opaque id — the admin revoke path.
 pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(
-        "SELECT id, token, user_id, device_id, last_seen_at, created_at, expires_at, \
+        "SELECT id, user_id, device_id, last_seen_at, created_at, expires_at, \
                 pin_override_expires_at \
          FROM sessions WHERE id = ?1",
     )
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|opt| opt.map(Into::into))
 }
 
@@ -154,6 +156,7 @@ pub async fn find_valid_with_user(
     pool: &SqlitePool,
     token: &str,
 ) -> Result<Option<ValidatedSessionRow>, ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     sqlx::query_as::<_, ValidatedSessionRow>(
         "SELECT u.id, s.id AS session_id, u.username, u.display_name, u.is_admin, \
                 u.created_at, u.updated_at, \
@@ -170,10 +173,10 @@ pub async fn find_valid_with_user(
          JOIN profiles p ON p.user_id = u.id \
          WHERE s.token = ?1 AND s.expires_at > unixepoch()",
     )
-    .bind(token)
+    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Delete a session by id. Idempotent.
@@ -187,10 +190,10 @@ pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Resu
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -199,7 +202,7 @@ pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
         sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE expires_at > unixepoch()")
             .fetch_one(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -211,18 +214,19 @@ pub async fn activate_pin_override(
     write_actor: &WriteActorHandle,
     token: &str,
 ) -> Result<i64, ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::ActivatePinOverride {
-            token: token.to_owned(),
+            token: token_hash.as_str().to_owned(),
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::InvalidCredentials);
@@ -239,19 +243,20 @@ pub async fn activate_pin_override(
 
 /// Delete a session by token. Idempotent.
 pub async fn delete(write_actor: &WriteActorHandle, token: &str) -> Result<(), ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericDelete {
             table: TableName::Sessions,
             filter_columns: vec!["token"],
-            filter_values: vec![SqlValue::text(token)],
+            filter_values: vec![SqlValue::text(token_hash.as_str())],
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -261,10 +266,10 @@ pub async fn delete_expired(write_actor: &WriteActorHandle) -> Result<u64, Model
     write_actor
         .send_low(WriteCommand::DeleteExpiredSessions { reply: tx })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Revoke every session except the one bearing `keep_token`, so the caller's own
@@ -273,17 +278,18 @@ pub async fn delete_all_except(
     write_actor: &WriteActorHandle,
     keep_token: &str,
 ) -> Result<u64, ModelError> {
+    let keep_hash = TokenHash::from_raw(keep_token);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::DeleteAllSessionsExcept {
-            keep_token: keep_token.to_owned(),
+            keep_token: keep_hash.as_str().to_owned(),
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Revoke one user's sessions except the one bearing `keep_token`, so a
@@ -293,18 +299,19 @@ pub async fn delete_for_user_except(
     user_id: UserId,
     keep_token: &str,
 ) -> Result<u64, ModelError> {
+    let keep_hash = TokenHash::from_raw(keep_token);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::DeleteUserSessionsExcept {
             user_id,
-            keep_token: keep_token.to_owned(),
+            keep_token: keep_hash.as_str().to_owned(),
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Delete all sessions for a user; returns rows removed.
@@ -321,10 +328,10 @@ pub async fn delete_by_user(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Link a session to its device — set once, right after insert.
@@ -343,7 +350,7 @@ pub async fn set_device(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -364,14 +371,13 @@ pub async fn touch(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
 #[derive(Debug, sqlx::FromRow)]
 struct SessionRow {
     id: SessionId,
-    token: String,
     user_id: UserId,
     device_id: Option<DeviceId>,
     last_seen_at: i64,
@@ -384,7 +390,6 @@ impl From<SessionRow> for Session {
     fn from(r: SessionRow) -> Self {
         Session {
             id: r.id,
-            token: r.token,
             user_id: r.user_id,
             device_id: r.device_id,
             last_seen_at: r.last_seen_at,

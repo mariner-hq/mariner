@@ -209,6 +209,11 @@ pub struct DatabaseConfig {
     /// instead of waiting indefinitely. Default: 5.
     #[serde(default = "default_database_acquire_timeout_seconds")]
     pub acquire_timeout_seconds: u64,
+
+    /// Maximum time one write-actor command may run before the actor is
+    /// treated as unhealthy and stopped. Default: 30.
+    #[serde(default = "default_database_command_timeout_seconds")]
+    pub command_timeout_seconds: u64,
 }
 
 impl Default for DatabaseConfig {
@@ -221,24 +226,29 @@ impl Default for DatabaseConfig {
             events_max_connections: default_events_max_connections(),
             idle_timeout_seconds: default_database_idle_timeout_seconds(),
             acquire_timeout_seconds: default_database_acquire_timeout_seconds(),
+            command_timeout_seconds: default_database_command_timeout_seconds(),
         }
     }
 }
 
-const fn default_database_max_connections() -> u32 {
+pub(super) const fn default_database_max_connections() -> u32 {
     4
 }
 
-const fn default_events_max_connections() -> u32 {
+pub(super) const fn default_events_max_connections() -> u32 {
     2
 }
 
-const fn default_database_idle_timeout_seconds() -> u64 {
+pub(super) const fn default_database_idle_timeout_seconds() -> u64 {
     90
 }
 
-const fn default_database_acquire_timeout_seconds() -> u64 {
+pub(super) const fn default_database_acquire_timeout_seconds() -> u64 {
     5
+}
+
+pub(super) const fn default_database_command_timeout_seconds() -> u64 {
+    30
 }
 
 fn default_database_path() -> PathBuf {
