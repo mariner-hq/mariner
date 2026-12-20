@@ -13,6 +13,25 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.4.1]: 2026-12-20
+
+Patch release: chunked show enrichment keeps the write actor responsive and prevents long show writes from stopping it at the command timeout.
+
+### Changed
+
+- Show enrichment now writes the show and seasons first, then episodes in bounded 20-episode chunks, then reconciles provider gap rows in one final transaction. A failed, aborted or timed-out chunk leaves the previous gap rows intact.
+- The write actor no longer batches high- and low-priority commands in the same transaction, and show-enrichment phases run as exclusive low-priority batches so interactive writes run between them.
+- Write-actor logs now distinguish command timeouts from connection failures.
+
+### Fixed
+
+- Fixed long TV-show enrichment, such as shows with hundreds of episodes, stopping the write actor after the 30-second command timeout and leaving writes returning 503 until restart.
+- Fixed interactive HTTP writes waiting behind bulk background transactions.
+
+### Notes
+
+- No new migrations. Existing 0.4.0 databases upgrade forward without data loss.
+
 ## [0.4.0]: 2026-12-19
 
 Release: Hearth redesign, multilingual UI, HDR tone mapping, supervised HLS and media lifecycles, metadata language and title identity, and hardened authentication, database, and release tooling.

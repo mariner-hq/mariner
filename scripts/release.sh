@@ -138,7 +138,7 @@ build_target() {
 }
 
 # Artifact labels drop the Rust vendor component ("unknown") so release files
-# are named mariner-v0.4.0-x86_64-linux-gnu.tar.gz instead of ...-unknown-....
+# are named mariner-v0.4.1-x86_64-linux-gnu.tar.gz instead of ...-unknown-....
 artifact_label() {
     printf '%s\n' "$1" | sed 's/-unknown-/-/g'
 }
