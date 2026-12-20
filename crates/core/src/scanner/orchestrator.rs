@@ -644,7 +644,7 @@ impl ScanOrchestratorService {
                 let items_to_probe = probe.retain_retryable(candidates).await;
                 let count = items_to_probe.len();
                 if count > 0 && probe.has_workers() && !cancel.load(Ordering::Relaxed) {
-                    probe.note_run_started(&library_id);
+                    let run = probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
                     let mut accepted = 0usize;
@@ -667,8 +667,8 @@ impl ScanOrchestratorService {
                         }
                     }
                     // Close the enqueue phase even when zero jobs were accepted:
-                    // the run must finalize as done/cancelled, never stick at running.
-                    probe.seal_run(&library_id).await;
+                    // the run guard seals on drop too, so an unwind cannot leave it open.
+                    run.seal().await;
 
                     tracing::info!(
                         %library_id,
@@ -1541,7 +1541,7 @@ mod tests {
         )
         .await;
         let probe_svc = probe_svc.with_queue(queue);
-        probe_svc.note_run_started(&lib.id);
+        let _probe_run = probe_svc.note_run_started(&lib.id);
         let orch = orchestrator(&pool, handle.clone(), EventBus::new())
             .await
             .with_probe(probe_svc);
