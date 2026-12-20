@@ -335,41 +335,56 @@ impl ProbeService {
                 }
             };
             if remaining == 0 {
-                let cancelled = {
+                let (cancelled, still_ours) = {
                     let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-                    c.cancel_requested.load(Ordering::SeqCst)
+                    (
+                        c.cancel_requested.load(Ordering::SeqCst),
+                        !c.run_active.load(Ordering::SeqCst),
+                    )
                 };
-                if let Ok(stored) =
-                    models::library::find_by_id(&self.pool, library_id.clone()).await
-                    && stored.probe_status == models::PipelineStatus::Running
-                {
-                    let status = if cancelled || cancel.is_cancelled() {
-                        "cancelled"
-                    } else {
-                        "done"
-                    };
-                    let (tx, rx) = oneshot::channel();
-                    let _ = self
-                        .write_actor
-                        .send_low(WriteCommand::GenericUpdate {
-                            table: TableName::Libraries,
-                            set_columns: vec!["probe_status", "probe_done", "probe_failed"],
-                            set_values: vec![
-                                SqlValue::text(status),
-                                SqlValue::integer(stored.probe_total),
-                                SqlValue::integer(stored.probe_failed),
-                            ],
-                            filter_columns: vec!["id", "probe_status", "probe_total"],
-                            filter_values: vec![
-                                SqlValue::text(library_id.as_str()),
-                                SqlValue::text("running"),
-                                SqlValue::integer(stored.probe_total),
-                            ],
-                            reply: tx,
-                        })
-                        .await;
-                    if let Ok(Err(error)) = rx.await {
-                        tracing::error!(%library_id, %error, "recovered probe terminal write failed");
+                if !still_ours {
+                    return Ok(JobOutcome {
+                        summary: Some("skipped: superseded by a newer scan".to_owned()),
+                    });
+                }
+                match models::library::find_by_id(&self.pool, library_id.clone()).await {
+                    Ok(stored) if stored.probe_status == models::PipelineStatus::Running => {
+                        let status = if cancelled || cancel.is_cancelled() {
+                            "cancelled"
+                        } else {
+                            "done"
+                        };
+                        let (tx, rx) = oneshot::channel();
+                        let _ = self
+                            .write_actor
+                            .send_low(WriteCommand::GenericUpdate {
+                                table: TableName::Libraries,
+                                set_columns: vec!["probe_status", "probe_done", "probe_failed"],
+                                set_values: vec![
+                                    SqlValue::text(status),
+                                    SqlValue::integer(stored.probe_total),
+                                    SqlValue::integer(stored.probe_failed),
+                                ],
+                                filter_columns: vec!["id", "probe_status", "probe_total"],
+                                filter_values: vec![
+                                    SqlValue::text(library_id.as_str()),
+                                    SqlValue::text("running"),
+                                    SqlValue::integer(stored.probe_total),
+                                ],
+                                reply: tx,
+                            })
+                            .await;
+                        if let Ok(Err(error)) = rx.await {
+                            tracing::error!(%library_id, %error, "recovered probe terminal write failed");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            %library_id,
+                            %error,
+                            "recovered probe library lookup failed"
+                        );
                     }
                 }
                 return Ok(JobOutcome {
