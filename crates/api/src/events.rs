@@ -202,9 +202,9 @@ fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
     }
 }
 
-/// Log probe batch progress: debug ticks, info on the final tick.
+/// Log probe batch progress: debug ticks, info on the terminal tick only.
 fn log_probe_progress(e: &ProbeBatchProgress) {
-    if e.done >= e.total {
+    if e.run_complete {
         tracing::info!(
             event = ProbeBatchProgress::EVENT_NAME,
             library_id = %e.library_id,
@@ -541,6 +541,7 @@ mod tests {
                 probed: 2,
                 already_fresh: 0,
                 failed: 1,
+                run_complete: true,
             })
             .await;
 
@@ -551,6 +552,30 @@ mod tests {
         );
         assert!(out.contains("probed=2"), "missing probed: {out}");
         assert!(out.contains("failed=1"), "missing failed: {out}");
+    }
+
+    /// A probe tick with `done == total` that is not the terminal event must
+    /// stay at debug; only the `run_complete` tick marks the run finished.
+    #[tokio::test(flavor = "current_thread")]
+    async fn probe_progress_done_equals_total_but_run_incomplete_stays_debug() {
+        let cap = Capture::install(tracing::Level::INFO);
+        bus_with_logging_subscriber()
+            .publish(&ProbeBatchProgress {
+                library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
+                done: 3,
+                total: 3,
+                probed: 2,
+                already_fresh: 0,
+                failed: 1,
+                run_complete: false,
+            })
+            .await;
+
+        let out = cap.output();
+        assert!(
+            !out.contains("probe batch finished"),
+            "done==total without run_complete must not log finished: {out}"
+        );
     }
 
     /// A future, unknown event type — the subscriber must fall back to the

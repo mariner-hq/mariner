@@ -451,6 +451,12 @@ pub struct ProbeBatchProgress {
     /// Tasks that were skipped (data already fresh — probe-if-missing).
     pub already_fresh: u64,
     pub failed: u64,
+    /// `true` only on the event published once the tracked run finalizes and
+    /// the library `probe_status` write has landed. Standalone `probe_batch`
+    /// ticks always carry `false`. The UI keys its completion gate off this
+    /// rather than `done >= total`, because `total` is the accepted batch
+    /// total and can equal `done` before finalization.
+    pub run_complete: bool,
 }
 
 impl ProbeBatchProgress {

@@ -610,6 +610,9 @@ describe("SetupWizardPage", () => {
     emitScan("scan.started", { library_id: "lib-1" });
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 142 });
     expect(screen.getByText(strings.setup.phaseFinding(142))).toBeInTheDocument();
+    // The live region stays mounted during walk, with announcements paused so
+    // per-tick counts are not read aloud.
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
 
     // Pool events arrive during walk — they update counters, not the phase line.
     emitScan("probe.batch_progress", { library_id: "lib-1", done: 40, total: 120 });
@@ -621,9 +624,47 @@ describe("SetupWizardPage", () => {
       scan: { files_inserted: 120, issues: [{ path: "/a.mkv", message: "unreadable" }] },
     });
 
+    // Background pools are still active: finishing, never complete.
+    expect(screen.getByText(strings.setup.phaseFinishing)).toBeInTheDocument();
+    expect(screen.queryByText(strings.setup.scanComplete)).not.toBeInTheDocument();
+    expect(screen.queryByText(/✓ Complete/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.setup.continue })).not.toBeInTheDocument();
+    expect(screen.getByText(strings.scan.bgMetadata(20, 120, 1))).toBeInTheDocument();
+    expect(screen.getByText(strings.scan.bgProbe(40, 120))).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.issuesSummary(1))).toBeInTheDocument();
+
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 120,
+      total: 120,
+      failed: 1,
+      run_complete: true,
+    });
+    // Enrichment finished, probe still active: still finishing.
+    expect(screen.queryByRole("button", { name: strings.setup.continue })).not.toBeInTheDocument();
+
+    emitScan("probe.batch_progress", {
+      library_id: "lib-1",
+      done: 120,
+      total: 120,
+      failed: 0,
+      run_complete: true,
+    });
+
     expect(screen.getAllByText(/Scan complete/).length).toBeGreaterThan(0);
     expect(screen.getByText(`${strings.setup.phaseComplete} · 120 items found`)).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.issuesSummary(1))).toBeInTheDocument();
+    expect(screen.getByText(strings.scan.bgMetadataComplete(120, 120, 1))).toBeInTheDocument();
+    expect(screen.getByText(strings.scan.bgProbeComplete(120, 120))).toBeInTheDocument();
+
+    // A duplicate terminal tick stays complete once (single heading).
+    emitScan("probe.batch_progress", {
+      library_id: "lib-1",
+      done: 120,
+      total: 120,
+      failed: 0,
+      run_complete: true,
+    });
+    expect(screen.getAllByRole("heading", { name: strings.setup.scanComplete })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
@@ -710,7 +751,7 @@ describe("SetupWizardPage", () => {
     expect(screen.queryByText(/Seek previews/)).not.toBeInTheDocument();
   });
 
-  it("shows the reading phase when probe completes and completes on scan.completed", async () => {
+  it("stays finishing after scan.completed until the probe terminal tick arrives", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
     mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
     mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
@@ -720,7 +761,12 @@ describe("SetupWizardPage", () => {
 
     emitScan("scan.started", { library_id: "lib-1" });
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 120 });
-    emitScan("probe.batch_progress", { library_id: "lib-1", done: 120, total: 120 });
+    emitScan("probe.batch_progress", {
+      library_id: "lib-1",
+      done: 120,
+      total: 120,
+      run_complete: false,
+    });
 
     // Probe at 100% during walk — phase is still "walk".
     expect(screen.getByText(strings.setup.phaseFinding(120))).toBeInTheDocument();
@@ -730,8 +776,92 @@ describe("SetupWizardPage", () => {
       duration_secs: 30,
       scan: { files_inserted: 120, issues: [] },
     });
+    expect(screen.getByText(strings.setup.phaseFinishing)).toBeInTheDocument();
+    expect(screen.queryByText(strings.setup.scanComplete)).not.toBeInTheDocument();
+    expect(screen.queryByText(/✓ Complete/)).not.toBeInTheDocument();
+    expect(screen.getByText(strings.scan.bgProbe(120, 120))).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.setup.continue })).not.toBeInTheDocument();
+
+    emitScan("probe.batch_progress", {
+      library_id: "lib-1",
+      done: 120,
+      total: 120,
+      run_complete: true,
+    });
     expect(screen.getAllByText(/Scan complete/).length).toBeGreaterThan(0);
+    expect(screen.getByText(strings.scan.bgProbeComplete(120, 120))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument();
+  });
+
+  it("never renders Complete or checkmarks for a cancelled scan", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
+    mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
+    mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToScan();
+
+    emitScan("scan.started", { library_id: "lib-1" });
+    emitScan("scan.cancelled", { library_id: "lib-1" });
+
+    expect(screen.getByRole("heading", { name: strings.setup.scanCancelled })).toBeInTheDocument();
+    expect(screen.queryByText(strings.setup.scanComplete)).not.toBeInTheDocument();
+    expect(screen.queryByText(/✓ Complete/)).not.toBeInTheDocument();
+  });
+
+  it("stays in progress from the persisted running status until the terminal tick refetches done", async () => {
+    const RUNNING = makeLibrary({
+      id: "lib-1",
+      name: "movies",
+      scan_status: "idle",
+      last_scan_at: 100,
+      enrichment_status: "running",
+      enrichment_done: 0,
+      enrichment_total: 10,
+      enrichment_failed: 0,
+      probe_status: "idle",
+    });
+    const DONE = makeLibrary({
+      ...RUNNING,
+      enrichment_status: "done",
+      enrichment_done: 10,
+      enrichment_total: 10,
+    });
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
+    let created = false;
+    let completed = false;
+    const listGet = mocks("libraries.list.get");
+    listGet.mockReset();
+    listGet.mockImplementation(async () => apiOk(!created ? [] : completed ? [DONE] : [RUNNING]));
+    mocks("libraries.list.post").mockImplementationOnce(async () => {
+      created = true;
+      return apiOk(LIBRARY);
+    });
+    mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToFolders();
+    await screen.findByText(DETECTED[0].path);
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    await screen.findByText(strings.setup.scanning);
+
+    // Persisted running status is enough to keep the step in finishing even
+    // without live SSE counters.
+    await waitFor(() => expect(screen.getByText(strings.setup.phaseFinishing)).toBeInTheDocument());
+    expect(screen.queryByText(strings.setup.scanComplete)).not.toBeInTheDocument();
+
+    completed = true;
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 10,
+      total: 10,
+      failed: 0,
+      run_complete: true,
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument(),
+    );
+    expect(screen.getByText(strings.scan.bgMetadataComplete(10, 10, 0))).toBeInTheDocument();
   });
 
   it("aggregates two libraries into one bar and waits for both to finish", async () => {

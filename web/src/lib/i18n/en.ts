@@ -2126,8 +2126,11 @@ export const enStrings = {
     // Walk is the only blocking phase; background pools report independently.
     phasePreparing: "Preparing your library…",
     phaseFinding: (found: number) => `Finding files… · ${found} found`,
+    phaseFinishing: "Finishing background work…",
     phaseComplete: "Scan complete",
+    phaseCancelled: "The scan was cancelled",
     scanComplete: "Scan complete",
+    scanCancelled: "Scan cancelled",
     cancelScan: "Cancel scan",
     cancellingScan: "Cancelling…",
     issuesSummary: (count: number) => `${count} files couldn't be read`,
@@ -2136,23 +2139,31 @@ export const enStrings = {
   },
   /** Live scan progress labels: used by the setup wizard and admin pages. */
   scan: {
-    bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
+    /** Active enrichment line: never renders completion while the run is live. */
+    bgMetadata: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) {
-        let s = `Metadata · ${done} processed`;
-        if (failed && failed > 0) s += ` · ${failed} failed`;
-        s += ` · ✓ Complete${tail}`;
-        return s;
-      }
       let s = `Metadata · ${done} processed`;
       if (failed && failed > 0) s += ` · ${failed} failed`;
       s += ` · Fetching posters…${tail}`;
       return s;
     },
-    bgProbe: (done: number, total: number, elapsed?: string) => {
+    /** Completed enrichment line: render only once the run is authoritatively done. */
+    bgMetadataComplete: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) return `Codec info · ${done} processed · ✓ Complete${tail}`;
+      let s = `Metadata · ${done} processed`;
+      if (failed && failed > 0) s += ` · ${failed} failed`;
+      s += ` · ✓ Complete${tail}`;
+      return s;
+    },
+    /** Active probe line: never renders completion while the run is live. */
+    bgProbe: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       return `Codec info · ${done} processed · Reading files…${tail}`;
+    },
+    /** Completed probe line: render only once the run is authoritatively done. */
+    bgProbeComplete: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `Codec info · ${done} processed · ✓ Complete${tail}`;
     },
     /** Live line for show-first (TV) runs: item counters stay 0, so
      *  `episodes_written` is the real signal; `showsFailed` appends the failures. */

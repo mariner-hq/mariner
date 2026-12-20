@@ -3,6 +3,7 @@ import { useCancelScan, useScansProgress, useStartScan } from "@/hooks/use-scan"
 import {
   INITIAL_SCAN_STATE,
   aggregateScanProgress,
+  resolveScanProgress,
   type AggregateScanProgress,
   type ScanProgressState,
 } from "@/hooks/scan-state";
@@ -38,7 +39,11 @@ export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult
 
   const statesForScan: ScanProgressState[] = scanIds.map((id) => {
     if (scanStartErrors[id] !== undefined) return { ...INITIAL_SCAN_STATE, phase: "complete" };
-    return byId[id] ?? INITIAL_SCAN_STATE;
+    const ticker = byId[id] ?? INITIAL_SCAN_STATE;
+    const library = libraries.find((candidate) => candidate.id === id);
+    // Combine live/persisted ticker state with the persisted library snapshot
+    // so completion survives refreshes and missed terminal events.
+    return library ? resolveScanProgress(ticker, library) : ticker;
   });
   const scanState = aggregateScanProgress(statesForScan);
   const startFailureMessages = scanIds
