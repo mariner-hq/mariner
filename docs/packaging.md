@@ -93,7 +93,7 @@ Every publish produces the metadata needed to verify what was shipped.
 |---|---|
 | `mariner-<ver>.cdx.json` | The shipped binary's full dependency closure |
 | `mariner-<ver>-workspace.tar.gz` | One SBOM per workspace member |
-| `SHA256SUMS.txt` | Checksums of both files |
+| `SHA256SUMS.txt` | Checksums of both files (uploaded to a tag release as `mariner-<ver>-sbom-SHA256SUMS.txt`) |
 | `version.txt` | The version the files were generated for |
 
 `SOURCE_DATE_EPOCH` defaults to the HEAD commit time, so regenerating the
@@ -101,7 +101,10 @@ primary SBOM from the same commit is byte-identical. The workspace tarball
 records file mtimes, so only its contents are stable.
 
 On `vX.Y.Z` tags, the SBOM files and their signature bundles are attached to
-the GitHub release. `main` builds keep them as workflow artifacts for 90 days.
+the GitHub release. The SBOM checksum file is renamed to
+`mariner-<ver>-sbom-SHA256SUMS.txt` so it does not collide with the
+single-binary `SHA256SUMS.txt`. `main` builds keep them as workflow artifacts
+for 90 days.
 
 ### Container scan
 

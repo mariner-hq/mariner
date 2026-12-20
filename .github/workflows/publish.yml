@@ -492,7 +492,13 @@ jobs:
 
       - name: Verify SBOM checksums
         working-directory: dist/sbom
-        run: sha256sum -c SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          VERSION="$(cat version.txt)"
+          # Keep the SBOM checksum file distinct from the single-binary
+          # aggregate SHA256SUMS.txt; both are release assets.
+          mv SHA256SUMS.txt "mariner-${VERSION}-sbom-SHA256SUMS.txt"
 
       - name: Sign SBOM files (keyless blob signatures)
         working-directory: dist/sbom
@@ -505,6 +511,9 @@ jobs:
           cosign sign-blob --yes \
             --bundle "mariner-${VERSION}-workspace.tar.gz.bundle" \
             "mariner-${VERSION}-workspace.tar.gz"
+          cosign sign-blob --yes \
+            --bundle "mariner-${VERSION}-sbom-SHA256SUMS.txt.bundle" \
+            "mariner-${VERSION}-sbom-SHA256SUMS.txt"
 
       - name: Verify and sign binary artifacts (keyless blob signatures)
         working-directory: dist/binaries
