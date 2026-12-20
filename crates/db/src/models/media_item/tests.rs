@@ -2614,3 +2614,124 @@ async fn find_enrichable_by_show_id_returns_only_incomplete_present_episodes_of_
         "only the show's present missing/fallback/needs-review episodes"
     );
 }
+
+#[tokio::test]
+async fn probe_candidate_count_and_page_match_retry_budget() {
+    use crate::models::probe_state::record_probe_failure;
+
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let now = test_support::now_secs();
+    let t = test_support::now_secs();
+    let items: Vec<NewMediaItem> = (0..5)
+        .map(|i| {
+            NewMediaItem::builder()
+                .library_id(lib.id.clone())
+                .path(format!("/movies/page_{i:02}.mkv"))
+                .size(100 + i)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("item")
+        })
+        .collect();
+    let inserted = insert_batch(&db.handle, &items).await.expect("insert");
+
+    // One terminal failure (spent budget), one in backoff, one failed on an
+    // older file version (so replaceable) and two never probed.
+    for _ in 0..3 {
+        record_probe_failure(
+            &db.pool,
+            &db.handle,
+            inserted[0].id.clone(),
+            t,
+            100,
+            mariner_types::PROBE_VERSION,
+            "corrupt",
+        )
+        .await
+        .expect("terminal");
+    }
+    record_probe_failure(
+        &db.pool,
+        &db.handle,
+        inserted[1].id.clone(),
+        t,
+        101,
+        mariner_types::PROBE_VERSION,
+        "corrupt",
+    )
+    .await
+    .expect("backoff");
+    record_probe_failure(
+        &db.pool,
+        &db.handle,
+        inserted[2].id.clone(),
+        t,
+        102,
+        mariner_types::PROBE_VERSION,
+        "corrupt",
+    )
+    .await
+    .expect("stale failure");
+    update_size_mtime(
+        &db.pool,
+        &db.handle,
+        &UpdateSizeMtime {
+            id: inserted[2].id.clone(),
+            size: 999,
+            mtime: t + 1,
+        },
+    )
+    .await
+    .expect("replace file");
+
+    let filter = ProbeCandidateFilter {
+        library_id: lib.id.clone(),
+        probe_version: mariner_types::PROBE_VERSION,
+        now,
+        max_attempts: 3,
+        backoff_base_seconds: 3_600,
+        backoff_cap_seconds: 86_400,
+    };
+    let count = count_probe_needing_by_library_id(&db.pool, &filter)
+        .await
+        .expect("count");
+    assert_eq!(count, 3, "terminal and backoff failures are excluded");
+
+    let mut seen = Vec::new();
+    let mut after: Option<(String, String)> = None;
+    loop {
+        let page = find_probe_needing_page_by_library_id(
+            &db.pool,
+            &filter,
+            after
+                .as_ref()
+                .map(|(path, id)| (path.as_str(), id.as_str())),
+            1,
+        )
+        .await
+        .expect("page");
+        if page.is_empty() {
+            break;
+        }
+        for item in &page {
+            seen.push(item.id.clone());
+        }
+        let last = page.last().expect("non-empty page");
+        after = Some((last.path.clone(), last.id.to_string()));
+    }
+    assert_eq!(seen.len(), count as usize, "pages sum to the count");
+    let unique: std::collections::HashSet<_> = seen.iter().collect();
+    assert_eq!(unique.len(), seen.len(), "keyset pages never duplicate");
+    assert!(!seen.contains(&inserted[0].id), "terminal item excluded");
+    assert!(!seen.contains(&inserted[1].id), "backoff item excluded");
+    assert!(seen.contains(&inserted[2].id), "changed file re-armed");
+    assert!(seen.contains(&inserted[3].id));
+    assert!(seen.contains(&inserted[4].id));
+}

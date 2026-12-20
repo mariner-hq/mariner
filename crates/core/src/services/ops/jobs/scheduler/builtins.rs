@@ -57,7 +57,14 @@ pub fn builtin_jobs(deps: JobDeps, queue_max_concurrent: usize) -> Vec<Arc<dyn J
         jobs.push(marker_analysis_job(markers));
     }
     if let Some(probe) = deps.probe {
-        jobs.push(probe_job_with_global_limit(probe, queue_max_concurrent));
+        jobs.push(probe_job_with_global_limit(
+            probe.clone(),
+            queue_max_concurrent,
+        ));
+        jobs.push(probe_scan_job_with_global_limit(
+            probe,
+            queue_max_concurrent,
+        ));
     }
     if let Some(enrichment) = deps.enrichment {
         jobs.push(enrich_job(enrichment.clone()));
@@ -358,7 +365,8 @@ pub fn probe_job(probe: ProbeService) -> Arc<dyn JobExecutor> {
 /// Probe width that always leaves one global queue slot free for interactive
 /// work (notably `download_transcode`); otherwise probe's per-kind width can
 /// equal the global cap and an admitted download waits behind the whole backlog.
-fn probe_concurrency(probe_max_concurrent: usize, queue_max_concurrent: usize) -> usize {
+/// Shared by the probe service construction and both probe job policies.
+pub fn probe_concurrency(probe_max_concurrent: usize, queue_max_concurrent: usize) -> usize {
     probe_max_concurrent.min(queue_max_concurrent.saturating_sub(1).max(1))
 }
 
@@ -382,6 +390,35 @@ pub fn probe_job_with_global_limit(
             async move { probe.run_job(ctx).await }
         })
         .executor()
+}
+
+/// Bulk scan probe pass: one job per scan run pages the durable pending set.
+/// The shared probe semaphore bounds ffprobe processes across concurrent scans,
+/// so the kind's concurrency only bounds how many scan runs hold queue slots.
+pub fn probe_scan_job(probe: ProbeService) -> Arc<dyn JobExecutor> {
+    probe_scan_job_with_global_limit(probe, usize::MAX)
+}
+
+pub fn probe_scan_job_with_global_limit(
+    probe: ProbeService,
+    queue_max_concurrent: usize,
+) -> Arc<dyn JobExecutor> {
+    let concurrency = probe_concurrency(probe.max_concurrent(), queue_max_concurrent);
+    Job::new(
+        crate::services::probe::SCAN_JOB_KIND,
+        "Technical probe scan",
+    )
+    .subject()
+    .queue(
+        QueuePolicy::new()
+            .with_concurrency(concurrency)
+            .with_priority(PROBE_PRIORITY),
+    )
+    .on(move |ctx| {
+        let probe = probe.clone();
+        async move { probe.run_scan_job(ctx).await }
+    })
+    .executor()
 }
 
 pub(super) fn warm_subtitles_job(subtitles: SubtitleService) -> Arc<dyn JobExecutor> {
@@ -471,11 +508,13 @@ mod tests {
 
         let trickplay = trickplay_job(trickplay);
         let markers = marker_analysis_job(markers);
+        let probe_scan = probe_scan_job_with_global_limit(probe.clone(), 8);
         let probe = probe_job_with_global_limit(probe, 8);
 
         assert_eq!(trickplay.kind(), crate::services::TRICKPLAY_JOB_KIND);
         assert_eq!(markers.kind(), crate::services::MARKER_ANALYSIS_JOB_KIND);
         assert_eq!(probe.kind(), crate::services::PROBE_JOB_KIND);
+        assert_eq!(probe_scan.kind(), crate::services::PROBE_SCAN_JOB_KIND);
 
         let trickplay_policy = trickplay.queue_policy().expect("queueable");
         assert_eq!(trickplay_policy.concurrency, 3);
@@ -495,6 +534,13 @@ mod tests {
         assert_eq!(probe_policy.priority, PROBE_PRIORITY);
         assert!(!probe_policy.politeness);
         assert!(probe_policy.priority > trickplay_policy.priority);
+
+        let scan_policy = probe_scan.queue_policy().expect("queueable");
+        assert_eq!(scan_policy.concurrency, 7);
+        assert_eq!(scan_policy.priority, PROBE_PRIORITY);
+        assert_eq!(scan_policy.timeout_seconds, None);
+        assert_eq!(scan_policy.recover, RecoverPolicy::Requeue);
+        assert!(!scan_policy.politeness);
 
         // The reserve follows the global cap, including tiny configurations;
         // a narrow probe setting is never widened.

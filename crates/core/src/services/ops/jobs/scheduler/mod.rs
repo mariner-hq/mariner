@@ -14,6 +14,7 @@ mod engine;
 mod tests;
 
 pub use builtins::{
-    JobDeps, ScanLibraryExecutor, builtin_jobs, marker_analysis_job, probe_job, trickplay_job,
+    JobDeps, ScanLibraryExecutor, builtin_jobs, marker_analysis_job, probe_concurrency, probe_job,
+    probe_scan_job, trickplay_job,
 };
 pub use engine::{SchedulerService, next_run_after};

@@ -6,6 +6,7 @@
 
 use super::model::{
     Job, JobFilter, JobListRow, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats,
+    ScanProbeJobRef,
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
@@ -593,23 +594,25 @@ pub async fn find_running(pool: &SqlitePool) -> Result<Vec<Job>, ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Queued `probe` jobs created by one scan run (origin=scan, matching library
-/// and generation), for scan cancellation to transition to `cancelled`.
-pub async fn find_queued_scan_probe_jobs(
+/// Active scan-fed probe jobs (item `probe` or bulk `probe_scan`) created by
+/// one scan run (origin=scan, matching library and generation), for scan
+/// cancellation to transition queued rows and signal the running job's token.
+pub async fn find_active_scan_probe_jobs(
     pool: &SqlitePool,
     origin: &str,
     library_id: &str,
-    generation: u64,
-) -> Result<Vec<JobId>, ModelError> {
-    sqlx::query_scalar!(
-        "SELECT id AS \"id!: JobId\" FROM jobs \
-          WHERE kind = 'probe' AND status = 'queued' \
+    generation: Option<u64>,
+) -> Result<Vec<ScanProbeJobRef>, ModelError> {
+    sqlx::query_as!(
+        ScanProbeJobRef,
+        "SELECT id AS \"id!: JobId\", status AS \"status!: JobStatus\" FROM jobs \
+          WHERE kind IN ('probe', 'probe_scan') AND status IN ('queued', 'running') \
             AND json_extract(config, '$.origin') = ?1 \
             AND json_extract(config, '$.library_id') = ?2 \
-            AND CAST(json_extract(config, '$.generation') AS INTEGER) = ?3",
+            AND (?3 IS NULL OR CAST(json_extract(config, '$.generation') AS INTEGER) = ?3)",
         origin,
         library_id,
-        generation as i64
+        generation.map(|value| value as i64)
     )
     .fetch_all(pool)
     .await
