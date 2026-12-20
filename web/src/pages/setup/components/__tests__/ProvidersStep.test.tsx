@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ProvidersStep, type ProvidersStepProps } from "../ProvidersStep";
 import { strings } from "@/lib/strings";
 import type { ProviderKeySnapshotInfo } from "../../use-wizard-providers";
@@ -126,6 +126,8 @@ describe("ProvidersStep", () => {
     expect(tvdbInput).toHaveAttribute("placeholder", strings.settings.secretSetPlaceholder);
     expect(screen.getByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
     expect(screen.getByText(strings.setup.providers.sourceFile)).toBeInTheDocument();
+    expect(tmdbInput.getAttribute("aria-describedby")).toContain("setup-tmdb-key-source");
+    expect(tvdbInput.getAttribute("aria-describedby")).toContain("setup-tvdb-key-source");
     expect(screen.getByText(strings.providers.storedRejected)).toBeInTheDocument();
     expect(screen.getByText(strings.providers.storedUnverified)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.settings.secretClear })).toBeNull();
@@ -210,7 +212,7 @@ describe("ProvidersStep", () => {
     const input = screen.getByLabelText(strings.setup.providers.tmdbKeyLabel);
     expect(input).toBeDisabled();
     expect(input).toHaveAttribute("placeholder", strings.common.loading);
-    expect(screen.queryByText(strings.settings.secretUnsetPlaceholder)).toBeNull();
+    expect(input).not.toHaveAttribute("placeholder", strings.settings.secretUnsetPlaceholder);
     expect(screen.queryByText(strings.setup.providers.sourceEnv)).toBeNull();
     expect(
       screen.getByRole("button", {
@@ -245,5 +247,40 @@ describe("ProvidersStep", () => {
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
     expect(onRetrySettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Retry mounted and focused while a retry is pending", async () => {
+    let resolveRetry: (() => void) | undefined;
+    const retryPromise = new Promise<void>((resolve) => {
+      resolveRetry = resolve;
+    });
+    const onRetrySettings = vi.fn(() => retryPromise);
+    const { rerender } = render(
+      <ProvidersStep {...makeProps({ settingsError: true, onRetrySettings })} />,
+    );
+    const retryButton = screen.getByRole("button", { name: strings.error.retry });
+    retryButton.focus();
+    expect(retryButton).toHaveFocus();
+
+    fireEvent.click(retryButton);
+    rerender(
+      <ProvidersStep
+        {...makeProps({
+          settingsLoading: true,
+          settingsError: false,
+          onRetrySettings,
+        })}
+      />,
+    );
+
+    const pendingRetry = screen.getByRole("button", { name: strings.error.retry });
+    expect(pendingRetry).toBeInTheDocument();
+    expect(pendingRetry).toHaveAttribute("aria-busy", "true");
+    expect(pendingRetry).toHaveFocus();
+
+    await act(async () => {
+      resolveRetry?.();
+      await retryPromise;
+    });
   });
 });

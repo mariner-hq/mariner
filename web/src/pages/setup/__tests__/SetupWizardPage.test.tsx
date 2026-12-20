@@ -366,6 +366,56 @@ describe("SetupWizardPage", () => {
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeEnabled();
   });
 
+  it("keeps the loaded snapshot usable when a background refetch fails", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    let rejectRefetch: ((reason?: unknown) => void) | undefined;
+    const failedRefetch = new Promise<never>((_, reject) => {
+      rejectRefetch = reject;
+    });
+    mocks("settings.list.get")
+      .mockResolvedValueOnce(
+        apiOk({
+          editable: [
+            {
+              key: "providers.tmdb.key",
+              value: null,
+              source: "env",
+              restart_required: false,
+              kind: "secret",
+              is_set: true,
+              section: "providers",
+              credential_status: "valid",
+            },
+          ],
+          read_only: [],
+        }),
+      )
+      .mockReturnValueOnce(failedRefetch);
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    expect(screen.getByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
+
+    act(() => {
+      FakeEventSource.instances[0].emit("settings.updated", {});
+    });
+    await waitFor(() => expect(mocks("settings.list.get")).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      rejectRefetch?.({ code: "internal_server_error", message: "boom" });
+      try {
+        await failedRefetch;
+      } catch {
+        // Expected rejection from the simulated failed refetch.
+      }
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.setup.providers.tmdbKeyLabel)).toBeEnabled();
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("persists the TVmaze opt-in toggle from the providers step", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
     mocks("settings.update.put").mockResolvedValue(

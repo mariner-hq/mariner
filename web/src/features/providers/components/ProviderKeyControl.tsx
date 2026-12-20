@@ -22,6 +22,8 @@ export interface ProviderKeyControlProps {
   disabled?: boolean;
   /** Override the stored/unset placeholder, e.g. for a checking state. */
   placeholder?: string;
+  /** Optional id of an external source badge to include in aria-describedby. */
+  sourceId?: string;
   /** Recorded outcome of the stored key from the settings snapshot. */
   storedStatus?: "valid" | "unverified" | "rejected";
   className?: string;
@@ -91,6 +93,7 @@ export function ProviderKeyControl({
   allowClear,
   disabled = false,
   placeholder,
+  sourceId,
   storedStatus,
   className,
 }: ProviderKeyControlProps) {
@@ -106,6 +109,7 @@ export function ProviderKeyControl({
         ? { role: "status" as const, tone: "text-warning", text: strings.providers.storedUnverified }
         : null;
   const describedBy = [
+    sourceId !== undefined ? sourceId : null,
     hint !== undefined ? hintId : null,
     errorMessage !== undefined ? errorId : null,
     storedNotice !== null ? storedId : null,

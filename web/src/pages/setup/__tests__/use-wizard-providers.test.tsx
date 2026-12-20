@@ -132,9 +132,36 @@ describe("useWizardProviders", () => {
     await waitFor(() => expect(result.current.settingsError).toBe(true));
     expect(result.current.settingsLoading).toBe(false);
 
-    act(() => result.current.retrySettings());
+    await act(async () => {
+      await result.current.retrySettings();
+    });
     await waitFor(() => expect(result.current.settingsError).toBe(false));
     expect(result.current.providerKeys.tmdb.isSet).toBe(true);
+    expect(settingsListMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the loaded snapshot when a background refetch fails", async () => {
+    settingsListMock
+      .mockResolvedValueOnce(
+        apiOk({ ...SETTINGS, editable: [...SETTINGS.editable, TMDB_SETTING] }),
+      )
+      .mockRejectedValueOnce({ code: "internal_server_error", message: "boom" });
+    const { result } = renderHookWithProvider(() => useWizardProviders());
+    await waitFor(() => expect(result.current.providerKeys.tmdb.isSet).toBe(true));
+    expect(result.current.settingsLoading).toBe(false);
+    expect(result.current.settingsError).toBe(false);
+
+    await act(async () => {
+      await result.current.retrySettings();
+    });
+
+    expect(result.current.providerKeys.tmdb).toEqual({
+      isSet: true,
+      source: "env",
+      credentialStatus: "valid",
+    });
+    expect(result.current.settingsLoading).toBe(false);
+    expect(result.current.settingsError).toBe(false);
     expect(settingsListMock).toHaveBeenCalledTimes(2);
   });
 

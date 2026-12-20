@@ -111,12 +111,13 @@ describe("ProviderKeyControl", () => {
       allowClear: false,
       disabled: true,
       placeholder: strings.common.loading,
+      sourceId: "tmdb-key-source",
       hint: "Saving a new key overrides it.",
     });
     const input = screen.getByLabelText("TMDb token");
     expect(input).toBeDisabled();
     expect(input).toHaveAttribute("placeholder", strings.common.loading);
-    expect(input).toHaveAttribute("aria-describedby", "tmdb-key-hint");
+    expect(input).toHaveAttribute("aria-describedby", "tmdb-key-source tmdb-key-hint");
     expect(screen.getByText("Saving a new key overrides it.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.settings.secretClear })).toBeNull();
     expect(

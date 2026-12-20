@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Switch } from "@/components/ui/Switch";
@@ -23,7 +24,7 @@ export interface ProvidersStepProps {
   tvdbKeyInfo: ProviderKeySnapshotInfo;
   settingsLoading: boolean;
   settingsError: boolean;
-  onRetrySettings: () => void;
+  onRetrySettings: () => void | Promise<void>;
   tvmazeEnabled: boolean;
   tvmazeSaving: boolean;
   tvmazeError: string | null;
@@ -68,8 +69,10 @@ export function ProvidersStep({
   saving,
   onContinue,
 }: ProvidersStepProps) {
+  const [retrying, setRetrying] = useState(false);
   const copy = strings.setup.providers;
   const controlsDisabled = settingsLoading || settingsError;
+  const showSettingsError = settingsError || retrying;
   const placeholder = controlsDisabled
     ? settingsLoading
       ? strings.common.loading
@@ -90,6 +93,16 @@ export function ProvidersStep({
     return undefined;
   }
 
+  async function handleRetry() {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      await onRetrySettings();
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   const tmdbSource = controlsDisabled ? null : sourceLabel(tmdbKeyInfo);
   const tvdbSource = controlsDisabled ? null : sourceLabel(tvdbKeyInfo);
   return (
@@ -105,13 +118,19 @@ export function ProvidersStep({
             {copy.checkingKeys}
           </p>
         )}
-        {settingsError && !settingsLoading && (
+        {showSettingsError && (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-error/40 bg-error/10 px-3 py-2.5"
           >
             <p className="text-xs text-error">{copy.settingsLoadFailed}</p>
-            <Button type="button" variant="outline" size="sm" onClick={onRetrySettings}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleRetry()}
+              aria-busy={retrying ? true : undefined}
+            >
               {strings.error.retry}
             </Button>
           </div>
@@ -145,7 +164,11 @@ export function ProvidersStep({
                 >
                   {copy.tmdbKeyLabel}
                 </label>
-                {tmdbSource !== null && <Badge variant="muted">{tmdbSource}</Badge>}
+                {tmdbSource !== null && (
+                  <Badge id="setup-tmdb-key-source" variant="muted">
+                    {tmdbSource}
+                  </Badge>
+                )}
               </div>
               <ProviderKeyControl
                 id="setup-tmdb-key"
@@ -163,6 +186,7 @@ export function ProvidersStep({
                 allowClear={false}
                 disabled={controlsDisabled}
                 placeholder={placeholder}
+                sourceId={tmdbSource !== null ? "setup-tmdb-key-source" : undefined}
                 storedStatus={controlsDisabled ? undefined : tmdbKeyInfo.credentialStatus}
               />
             </div>
@@ -183,7 +207,11 @@ export function ProvidersStep({
                 >
                   {copy.tvdbKeyLabel}
                 </label>
-                {tvdbSource !== null && <Badge variant="muted">{tvdbSource}</Badge>}
+                {tvdbSource !== null && (
+                  <Badge id="setup-tvdb-key-source" variant="muted">
+                    {tvdbSource}
+                  </Badge>
+                )}
               </div>
               <ProviderKeyControl
                 id="setup-tvdb-key"
@@ -201,6 +229,7 @@ export function ProvidersStep({
                 allowClear={false}
                 disabled={controlsDisabled}
                 placeholder={placeholder}
+                sourceId={tvdbSource !== null ? "setup-tvdb-key-source" : undefined}
                 storedStatus={controlsDisabled ? undefined : tvdbKeyInfo.credentialStatus}
               />
             </div>

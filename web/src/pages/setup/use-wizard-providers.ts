@@ -61,7 +61,7 @@ export interface UseWizardProvidersResult {
   providerKeys: Record<KeyedProvider, ProviderKeySnapshotInfo>;
   settingsLoading: boolean;
   settingsError: boolean;
-  retrySettings: () => void;
+  retrySettings: () => Promise<void>;
   tvmazeEnabled: boolean;
   tvmazeSaving: boolean;
   tvmazeError: string | null;
@@ -88,12 +88,16 @@ export function useWizardProviders(): UseWizardProvidersResult {
     tmdb: providerKeySnapshot(settingsSnapshot, "tmdb"),
     tvdb: providerKeySnapshot(settingsSnapshot, "tvdb"),
   };
+  // Loading covers the initial snapshot and a retry after an error when no data
+  // has loaded yet. A background refetch keeps the existing snapshot usable.
   const settingsLoading =
     settingsQuery.isPending || (settingsQuery.isFetching && settingsSnapshot === undefined);
-  const settingsError = settingsQuery.isError;
+  // Only a failure before any snapshot loads blocks the step. A failed background
+  // refetch keeps the last snapshot in place.
+  const settingsError = settingsQuery.isError && settingsSnapshot === undefined;
 
-  function retrySettings() {
-    void settingsQuery.refetch();
+  async function retrySettings(): Promise<void> {
+    await settingsQuery.refetch();
   }
 
   const [tmdbKey, setTmdbKeyState] = useState("");
