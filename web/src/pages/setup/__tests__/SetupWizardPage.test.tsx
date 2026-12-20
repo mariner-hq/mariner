@@ -399,6 +399,9 @@ describe("SetupWizardPage", () => {
     emitScan("scan.started", { library_id: "lib-1" });
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 142 });
     expect(screen.getByText(strings.setup.phaseFinding(142))).toBeInTheDocument();
+    // The live region stays mounted during walk, with announcements paused so
+    // per-tick counts are not read aloud.
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
 
     // Pool events arrive during walk — they update counters, not the phase line.
     emitScan("probe.batch_progress", { library_id: "lib-1", done: 40, total: 120 });

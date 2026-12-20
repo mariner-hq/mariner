@@ -654,6 +654,17 @@ describe("resolveScanProgress (persisted snapshot + ticker)", () => {
     });
     expect(resolved.phase).toBe("walk");
   });
+
+  it("keeps a live walk tick over a lagging idle snapshot with a prior scan", () => {
+    const walking = scanReducer(INITIAL_SCAN_STATE, { event: "scan.started" });
+    const resolved = resolveScanProgress(walking, {
+      scan_status: "idle",
+      enrichment_status: "idle",
+      probe_status: "idle",
+      last_scan_at: 100,
+    });
+    expect(resolved.phase).toBe("walk");
+  });
 });
 
 describe("useStartScan", () => {

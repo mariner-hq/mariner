@@ -34,8 +34,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   // are additive.
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
   // Scan-button gating only; `ticker` is undefined on a fresh mount.
-  const processing = library.enrichment_status === "running" || library.probe_status === "running";
-  const busyForScan = scanning || processing || isLibraryBackgroundActive(ticker, library);
+  const busyForScan = scanning || isLibraryBackgroundActive(ticker, library);
   const LibraryIcon = library.type === "movie" ? Film : library.type === "tv" ? Tv : Folder;
 
   // Clear any stale start-scan error once the walk begins.

@@ -26,12 +26,10 @@ export function ScanRow({ library }: { library: LibraryResponse }) {
   const [report, setReport] = useState<components["schemas"]["TrickplayGenerateResponse"] | null>(null);
 
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
-  const processing =
-    library.enrichment_status === "running" || library.probe_status === "running";
-  // Same rule as the card: walk + API background phase + ticker-reported work.
+  // Same rule as the card: walk + persisted/ticker-reported background work.
   // The server 409 is the backstop for the sub-second cold-mount window
   // (`ticker` is undefined on a fresh mount).
-  const disabled = scanning || processing || isLibraryBackgroundActive(ticker, library);
+  const disabled = scanning || isLibraryBackgroundActive(ticker, library);
 
   return (
     <TableRow>

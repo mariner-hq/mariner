@@ -171,8 +171,10 @@ export function resolveScanProgress(
   } else if (
     library.scan_status === "idle" &&
     library.last_scan_at != null &&
-    (state.phase === "idle" || state.phase === "walk")
+    state.phase === "idle"
   ) {
+    // Only synthesize completion for an idle ticker; a live walk tick from a
+    // rescan must not be overwritten by a lagging idle snapshot.
     phase = "complete";
   }
 

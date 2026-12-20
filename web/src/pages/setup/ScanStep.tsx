@@ -27,7 +27,8 @@ export function ScanStep({
   const cancelled = state.cancelled === true;
   const terminal = phase === "complete";
   // Only an authoritative complete state renders completion labels/checkmarks;
-  // finishing (background pools active) and cancelled stay in progress.
+  // finishing (background pools active) stays in progress, while cancelled is
+  // terminal without being complete.
   const complete = terminal && !cancelled;
   const inProgress = !terminal;
 
@@ -42,7 +43,7 @@ export function ScanStep({
   const { enrichElapsed, probeElapsed } = phasesElapsed(state);
 
   const percent = complete ? 100 : 0;
-  const indeterminate = cancelled || (inProgress && (phase === "idle" || walking || finishing));
+  const indeterminate = inProgress && (phase === "idle" || walking || finishing);
 
   const itemsFound = state.itemsAdded ?? state.filesFound ?? 0;
 
@@ -72,10 +73,11 @@ export function ScanStep({
       </h1>
 
       <div className="flex items-baseline justify-between gap-2">
-        {/* Announce phase transitions without turning per-tick walk counts
-            into live announcements. */}
+        {/* Persistent live region: phase transitions announce, while per-tick
+            walk counts stay silent. */}
         <p
-          role={walking ? undefined : "status"}
+          role="status"
+          aria-live={walking ? "off" : "polite"}
           className="flex items-center gap-2 text-sm text-on-surface-variant"
         >
           {inProgress && <Loader2 className="h-4 w-4 animate-spin text-accent-sea-glass" aria-hidden="true" />}

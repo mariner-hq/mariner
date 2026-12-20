@@ -185,7 +185,7 @@ async fn probe_maybe_finalize(
     };
 
     let (tx, rx) = oneshot::channel();
-    let _ = write_actor
+    let written = match write_actor
         .send_low(WriteCommand::GenericUpdate {
             table: TableName::Libraries,
             set_columns: vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
@@ -203,12 +203,41 @@ async fn probe_maybe_finalize(
             ],
             reply: tx,
         })
-        .await;
-    if let Ok(Err(e)) = rx.await {
-        tracing::error!(library_id = %lid, error = %e, "probe completion status write failed");
-    }
+        .await
+    {
+        Ok(()) => match rx.await {
+            Ok(Ok(rows)) if rows > 0 => true,
+            Ok(Ok(_)) => {
+                tracing::warn!(
+                    library_id = %lid,
+                    "probe completion status write matched no library row"
+                );
+                false
+            }
+            Ok(Err(e)) => {
+                tracing::error!(library_id = %lid, error = %e, "probe completion status write failed");
+                false
+            }
+            Err(_) => {
+                tracing::error!(
+                    library_id = %lid,
+                    "probe completion status write reply dropped"
+                );
+                false
+            }
+        },
+        Err(_) => {
+            tracing::error!(
+                library_id = %lid,
+                "write actor not running — probe completion status write skipped"
+            );
+            false
+        }
+    };
 
-    publish_probe_terminal(&c, lid, events).await;
+    if written {
+        publish_probe_terminal(&c, lid, events).await;
+    }
 }
 
 /// Runs technical probes for media items in parallel.
@@ -415,7 +444,7 @@ impl ProbeService {
                 .is_ok()
             {
                 let (tx, rx) = oneshot::channel();
-                let _ = self
+                let written = match self
                     .write_actor
                     .send_low(WriteCommand::GenericUpdate {
                         table: TableName::Libraries,
@@ -428,15 +457,44 @@ impl ProbeService {
                         ],
                         reply: tx,
                     })
-                    .await;
-                if let Ok(Err(e)) = rx.await {
-                    tracing::error!(
-                        library_id = %library_id,
-                        error = %e,
-                        "empty cancelled probe status write failed"
-                    );
+                    .await
+                {
+                    Ok(()) => match rx.await {
+                        Ok(Ok(rows)) if rows > 0 => true,
+                        Ok(Ok(_)) => {
+                            tracing::warn!(
+                                library_id = %library_id,
+                                "empty cancelled probe status write matched no library row"
+                            );
+                            false
+                        }
+                        Ok(Err(e)) => {
+                            tracing::error!(
+                                library_id = %library_id,
+                                error = %e,
+                                "empty cancelled probe status write failed"
+                            );
+                            false
+                        }
+                        Err(_) => {
+                            tracing::error!(
+                                library_id = %library_id,
+                                "empty cancelled probe status write reply dropped"
+                            );
+                            false
+                        }
+                    },
+                    Err(_) => {
+                        tracing::error!(
+                            library_id = %library_id,
+                            "write actor not running — empty cancelled probe status write skipped"
+                        );
+                        false
+                    }
+                };
+                if written {
+                    publish_probe_terminal(&c, library_id, self.events.as_ref()).await;
                 }
-                publish_probe_terminal(&c, library_id, self.events.as_ref()).await;
             }
             return;
         }
@@ -732,7 +790,10 @@ impl ProbeService {
                     probed: report.probed as u64,
                     already_fresh: report.already_fresh as u64,
                     failed: report.failed as u64,
-                    run_complete: done == items.len(),
+                    // Standalone batches are not tracked runs: only the queue
+                    // finalize path publishes a terminal tick after persisting
+                    // probe_status.
+                    run_complete: false,
                 })
                 .await;
             }
@@ -1160,7 +1221,10 @@ mod tests {
         assert_eq!(progress.total, 1);
         assert_eq!(progress.probed, 1);
         assert_eq!(progress.failed, 0);
-        assert!(progress.run_complete, "last batch tick is terminal");
+        assert!(
+            !progress.run_complete,
+            "standalone probe_batch is not a persisted tracked run"
+        );
     }
 
     #[tokio::test]
@@ -1697,6 +1761,100 @@ mod tests {
                 .any(|tick| tick.done == tick.total && !tick.run_complete),
             "the per-item done==total tick must be non-terminal: {ticks:?}"
         );
+    }
+
+    /// If the persisted status write matches no row, no terminal marker is
+    /// published: the UI must not be told a run finished when the status is
+    /// still `running`.
+    #[tokio::test]
+    async fn queue_run_suppresses_terminal_event_when_status_write_misses() {
+        use crate::events::{EventBus, EventSubscriber, ProbeBatchProgress};
+
+        #[derive(Clone)]
+        struct TerminalCapture {
+            terminals: Arc<Mutex<Vec<ProbeBatchProgress>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
+                if progress.run_complete {
+                    self.terminals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(progress.clone());
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let terminals = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            terminals: terminals.clone(),
+        });
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        svc.note_run_started(&lib_id);
+        // Persisted total is 2 while only 1 job is accepted, so the guarded
+        // completion write matches zero rows.
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(2),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
+            .await,
+            1
+        );
+        wait_job_status(&queue, JOB_KIND, crate::JobStatus::Succeeded).await;
+
+        assert!(
+            terminals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty(),
+            "terminal tick must not publish when the persisted write matched no row"
+        );
+        let stored = library::find_by_id(&pool, lib_id)
+            .await
+            .expect("find library");
+        assert_eq!(stored.probe_status, PipelineStatus::Running);
+        assert_eq!(stored.probe_total, 2);
     }
 
     /// A tracked run lands on 'done' with its final probe counters.
