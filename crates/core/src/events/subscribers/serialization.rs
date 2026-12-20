@@ -203,6 +203,7 @@ mod tests {
                 probed: 2,
                 already_fresh: 0,
                 failed: 1,
+                run_complete: true,
             }),
             Box::new(StreamStarted {
                 user_id: UserId::new(),

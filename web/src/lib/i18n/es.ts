@@ -2266,8 +2266,11 @@ export const esStrings: LocaleBundle = {
     phasePreparing: "Preparando tu biblioteca…",
     phaseFinding: (found: number) =>
       `Buscando archivos… · ${found} ${found === 1 ? "encontrado" : "encontrados"}`,
+    phaseFinishing: "Finalizando el trabajo en segundo plano…",
     phaseComplete: "Escaneo completado",
+    phaseCancelled: "El escaneo se canceló",
     scanComplete: "Escaneo completado",
+    scanCancelled: "Escaneo cancelado",
     cancelScan: "Cancelar escaneo",
     cancellingScan: "Cancelando…",
     issuesSummary: (count: number) =>
@@ -2279,23 +2282,27 @@ export const esStrings: LocaleBundle = {
     scanStartFailed: (message: string) => `No se pudo iniciar el escaneo: ${message}`,
   },
   scan: {
-    bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
+    bgMetadata: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) {
-        let s = `Metadatos · ${done} procesados`;
-        if (failed && failed > 0) s += ` · ${failed} fallidos`;
-        s += ` · ✓ Completado${tail}`;
-        return s;
-      }
       let s = `Metadatos · ${done} procesados`;
       if (failed && failed > 0) s += ` · ${failed} fallidos`;
       s += ` · Obteniendo carteles…${tail}`;
       return s;
     },
-    bgProbe: (done: number, total: number, elapsed?: string) => {
+    bgMetadataComplete: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) return `Información de códecs · ${done} procesados · ✓ Completado${tail}`;
+      let s = `Metadatos · ${done} procesados`;
+      if (failed && failed > 0) s += ` · ${failed} fallidos`;
+      s += ` · ✓ Completado${tail}`;
+      return s;
+    },
+    bgProbe: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       return `Información de códecs · ${done} procesados · Leyendo archivos…${tail}`;
+    },
+    bgProbeComplete: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `Información de códecs · ${done} procesados · ✓ Completado${tail}`;
     },
     bgEpisodes: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";

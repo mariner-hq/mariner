@@ -32,16 +32,13 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
     if (payload.library_id !== libraryId) return;
     setState((prev) => scanReducer(prev ?? INITIAL_SCAN_STATE, payload));
 
-    // On a final pool event or `scan.completed`, flip the card from the API
-    // rather than the ticker: `run_complete` is precise, done>=total covers
-    // probes whose last tick predates that marker.
+    // On a terminal pool event or `scan.completed`/`scan.cancelled`, flip the
+    // card from the API rather than the ticker: only `run_complete` marks a
+    // pool finished, never done>=total.
     const finalPoolEvent =
       (payload.event === "enrichment.progress" ||
         payload.event === "probe.batch_progress") &&
-      (payload.run_complete === true ||
-        (typeof payload.done === "number" &&
-          typeof payload.total === "number" &&
-          payload.done >= payload.total));
+      payload.run_complete === true;
     if (
       finalPoolEvent ||
       payload.event === "scan.completed" ||
@@ -133,20 +130,21 @@ export function useScansProgress(
     setState(stateRef.current);
     pendingWrites.current.set(libraryId, next);
     scheduleFlush();
-    if (payload.event === "scan.completed" || payload.event === "scan.cancelled") {
+    // Terminal pool ticks land the run's final counters and persisted status:
+    // heal stale library rows (including show-first 0/0 runs).
+    const finalPoolEvent =
+      (payload.event === "enrichment.progress" ||
+        payload.event === "probe.batch_progress") &&
+      payload.run_complete === true;
+    if (
+      payload.event === "scan.completed" ||
+      payload.event === "scan.cancelled" ||
+      finalPoolEvent
+    ) {
       // One `all` invalidation also covers `libraryKeys.detail` (a prefix).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       // The grid for this library is a browse query of its own.
-      void queryClient.invalidateQueries({
-        queryKey: browseKeys.scope("library", libraryId),
-      });
-    }
-    // A terminal enrichment tick lands the run's final counters: heal stale
-    // library status so a show-first run flips to done despite 0/0 items.
-    if (payload.event === "enrichment.progress" && payload.run_complete === true) {
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       void queryClient.invalidateQueries({
         queryKey: browseKeys.scope("library", libraryId),
       });

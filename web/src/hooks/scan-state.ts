@@ -9,13 +9,18 @@ export type ScanPhase = "idle" | "walk" | "complete";
 
 export interface ScanProgressState {
   phase: ScanPhase;
+  /** Set when the scan was cancelled instead of completing. */
+  cancelled?: boolean;
   filesFound?: number;
   /** Probe counters — arrive after scan.completed. */
   probeDone?: number;
   probeTotal?: number;
   probeFailed?: number;
-  /** Terminal marker for the probe pool (set on final progress or cancellation). */
+  /** Terminal marker for the probe pool (set only on the terminal event or cancellation). */
   probeRunComplete?: boolean;
+  /** Persisted pool status resolved from the library snapshot; `undefined` on raw SSE ticker state. */
+  enrichRunning?: boolean;
+  probeRunning?: boolean;
   /** Enrichment counters — arrive after scan.completed. */
   enrichDone?: number;
   enrichTotal?: number;
@@ -106,24 +111,148 @@ export function isBackgroundProcessing(state: {
   enrichTotal?: number;
   enrichEpisodesWritten?: number;
   enrichRunComplete?: boolean;
+  enrichRunning?: boolean;
   probeDone?: number;
   probeTotal?: number;
   probeRunComplete?: boolean;
+  probeRunning?: boolean;
   phase?: unknown;
 }): boolean {
   const enrichActive =
-    (state.enrichTotal ?? 0) > 0 &&
-    (state.enrichDone ?? 0) < (state.enrichTotal ?? 0) &&
-    state.enrichRunComplete !== true;
-  // Show-first (TV) run: `enrichTotal` stays 0, so episodes-written is the only signal —
-  // active until the run's final event (enrichRunComplete).
-  const showFirstActive =
-    isShowFirstRun(state) && state.enrichRunComplete !== true;
+    state.enrichRunning === true ||
+    (state.enrichRunning !== false &&
+      ((state.enrichTotal ?? 0) > 0 || isShowFirstRun(state)) &&
+      state.enrichRunComplete !== true);
   const probeActive =
-    (state.probeTotal ?? 0) > 0 &&
-    (state.probeDone ?? 0) < (state.probeTotal ?? 0) &&
-    state.probeRunComplete !== true;
-  return enrichActive || showFirstActive || probeActive;
+    state.probeRunning === true ||
+    (state.probeRunning !== false &&
+      (state.probeTotal ?? 0) > 0 &&
+      state.probeRunComplete !== true);
+  return enrichActive || probeActive;
+}
+
+/** Persisted library fields needed to resolve completion authoritatively. */
+export interface LibraryScanSnapshot {
+  scan_status?: string;
+  enrichment_status?: string;
+  probe_status?: string;
+  enrichment_done?: number;
+  enrichment_total?: number;
+  enrichment_failed?: number;
+  enrichment_episodes_written?: number;
+  probe_done?: number;
+  probe_total?: number;
+  probe_failed?: number;
+  last_scan_at?: number | null;
+}
+
+function isTerminalPoolStatus(status: string | undefined): boolean {
+  return status === "done" || status === "cancelled";
+}
+
+/**
+ * Merge live/persisted ticker state with the persisted library snapshot. The
+ * snapshot is authoritative for pool completion: terminal statuses win over
+ * stale ticker activity, running statuses keep the aggregate in progress even
+ * when no live counters have arrived, and terminal counters replace interim
+ * ticker numbers. SSE remains a hint, not durable state.
+ */
+export function resolveScanProgress(
+  state: ScanProgressState,
+  library: LibraryScanSnapshot,
+): ScanProgressState {
+  let phase = state.phase;
+  const scanRunning = library.scan_status === "scanning";
+  const enrichStatus = library.enrichment_status;
+  const probeStatus = library.probe_status;
+
+  if (scanRunning) {
+    phase = "walk";
+  } else if (
+    library.scan_status === "idle" &&
+    library.last_scan_at != null &&
+    (state.phase === "idle" || state.phase === "walk")
+  ) {
+    phase = "complete";
+  }
+
+  let enrichDone = state.enrichDone;
+  let enrichTotal = state.enrichTotal;
+  let enrichFailed = state.enrichFailed;
+  let enrichEpisodesWritten = state.enrichEpisodesWritten;
+  let enrichRunComplete = state.enrichRunComplete;
+  let enrichRunning = state.enrichRunning;
+  if (isTerminalPoolStatus(enrichStatus)) {
+    enrichRunComplete = true;
+    enrichRunning = false;
+    enrichDone = library.enrichment_done ?? enrichDone;
+    enrichTotal = library.enrichment_total ?? enrichTotal;
+    enrichFailed = library.enrichment_failed ?? enrichFailed;
+    enrichEpisodesWritten = library.enrichment_episodes_written ?? enrichEpisodesWritten;
+  } else if (enrichStatus === "running") {
+    enrichRunComplete = false;
+    enrichRunning = true;
+    if (enrichTotal === undefined && enrichEpisodesWritten === undefined) {
+      enrichDone = library.enrichment_done ?? 0;
+      enrichTotal = library.enrichment_total ?? 0;
+      enrichFailed = library.enrichment_failed ?? 0;
+      enrichEpisodesWritten = library.enrichment_episodes_written ?? 0;
+    }
+  }
+
+  let probeDone = state.probeDone;
+  let probeTotal = state.probeTotal;
+  let probeFailed = state.probeFailed;
+  let probeRunComplete = state.probeRunComplete;
+  let probeRunning = state.probeRunning;
+  if (isTerminalPoolStatus(probeStatus)) {
+    probeRunComplete = true;
+    probeRunning = false;
+    probeDone = library.probe_done ?? probeDone;
+    probeTotal = library.probe_total ?? probeTotal;
+    probeFailed = library.probe_failed ?? probeFailed;
+  } else if (probeStatus === "running") {
+    probeRunComplete = false;
+    probeRunning = true;
+    if (probeTotal === undefined) {
+      probeDone = library.probe_done ?? 0;
+      probeTotal = library.probe_total ?? 0;
+      probeFailed = library.probe_failed ?? 0;
+    }
+  }
+
+  const anyPoolRunning = enrichStatus === "running" || probeStatus === "running";
+  const persistedCancelled =
+    !scanRunning &&
+    !anyPoolRunning &&
+    (enrichStatus === "cancelled" || probeStatus === "cancelled");
+  const cancelled = state.cancelled === true || persistedCancelled;
+  if (persistedCancelled) phase = "complete";
+
+  return {
+    ...state,
+    phase,
+    cancelled,
+    enrichDone,
+    enrichTotal,
+    enrichFailed,
+    enrichEpisodesWritten,
+    enrichRunComplete,
+    enrichRunning,
+    probeDone,
+    probeTotal,
+    probeFailed,
+    probeRunComplete,
+    probeRunning,
+  };
+}
+
+/** Busy gate for card/row: persisted terminal statuses win over stale ticker activity. */
+export function isLibraryBackgroundActive(
+  ticker: ScanProgressState | undefined,
+  library: LibraryScanSnapshot,
+): boolean {
+  return isBackgroundProcessing(resolveScanProgress(ticker ?? INITIAL_SCAN_STATE, library));
 }
 
 export function scanReducer(state: ScanProgressState, payload: SsePayload): ScanProgressState {
@@ -141,6 +270,7 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
       return {
         ...state,
         phase: "complete",
+        cancelled: false,
         durationSecs: num(payload.duration_secs),
         issues: scan?.issues?.length,
         itemsAdded: num(scan?.files_inserted),
@@ -152,6 +282,7 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
       return {
         ...state,
         phase: "complete",
+        cancelled: true,
         enrichRunComplete: true,
         probeRunComplete: true,
       };
@@ -164,9 +295,9 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         probeDone: done,
         probeTotal: total,
         probeFailed: num(payload.failed),
-        probeRunComplete:
-          state.probeRunComplete === true ||
-          (done !== undefined && total !== undefined && done >= total),
+        // Only the explicit terminal tick marks the run complete; done==total
+        // can occur while the accepted batch is still finishing.
+        probeRunComplete: state.probeRunComplete === true || payload.run_complete === true,
       };
     }
     case "enrichment.progress":
@@ -179,7 +310,9 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         enrichEpisodesWritten: num(payload.episodes_written),
         enrichShowsDone: num(payload.shows_done),
         enrichShowsFailed: num(payload.shows_failed),
-        enrichRunComplete: payload.run_complete === true,
+        // Item counters can reach done==total while show tasks still run, so
+        // only the explicit terminal tick finishes the pool.
+        enrichRunComplete: state.enrichRunComplete === true || payload.run_complete === true,
         enrichmentFailedPaths: parseStringArray(payload.failed_paths),
       };
     default:
@@ -227,6 +360,7 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
           : "idle";
   return {
     phase,
+    cancelled: allComplete && states.some((state) => state.cancelled === true),
     filesFound: sumValues(states, (state) => state.filesFound),
     probeDone: sumValues(states, (state) => state.probeDone),
     probeTotal: sumValues(states, (state) => state.probeTotal),

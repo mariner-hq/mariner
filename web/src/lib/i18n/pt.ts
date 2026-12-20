@@ -2083,8 +2083,11 @@ export const ptStrings: LocaleBundle = {
     addFailed: (message: string) => `Não foi possível adicionar esta pasta: ${message}`,
     phasePreparing: "Preparando sua biblioteca…",
     phaseFinding: (found: number) => `Encontrando arquivos… · ${found} encontrados`,
+    phaseFinishing: "Concluindo o trabalho em segundo plano…",
     phaseComplete: "Varredura concluída",
+    phaseCancelled: "A varredura foi cancelada",
     scanComplete: "Varredura concluída",
+    scanCancelled: "Varredura cancelada",
     cancelScan: "Cancelar varredura",
     cancellingScan: "Cancelando…",
     issuesSummary: (count: number) =>
@@ -2094,23 +2097,27 @@ export const ptStrings: LocaleBundle = {
     scanStartFailed: (message: string) => `Não foi possível iniciar a varredura: ${message}`,
   },
   scan: {
-    bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
+    bgMetadata: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) {
-        let s = `Metadados · ${done} processados`;
-        if (failed && failed > 0) s += ` · ${failed} falharam`;
-        s += ` · ✓ Concluído${tail}`;
-        return s;
-      }
       let s = `Metadados · ${done} processados`;
       if (failed && failed > 0) s += ` · ${failed} falharam`;
       s += ` · Buscando pôsteres…${tail}`;
       return s;
     },
-    bgProbe: (done: number, total: number, elapsed?: string) => {
+    bgMetadataComplete: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) return `Informações de codec · ${done} processados · ✓ Concluído${tail}`;
+      let s = `Metadados · ${done} processados`;
+      if (failed && failed > 0) s += ` · ${failed} falharam`;
+      s += ` · ✓ Concluído${tail}`;
+      return s;
+    },
+    bgProbe: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       return `Informações de codec · ${done} processados · Lendo arquivos…${tail}`;
+    },
+    bgProbeComplete: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `Informações de codec · ${done} processados · ✓ Concluído${tail}`;
     },
     bgEpisodes: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";

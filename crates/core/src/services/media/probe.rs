@@ -115,11 +115,35 @@ pub struct ProbeFailure {
     pub reason: String,
 }
 
+/// Publish the single terminal `probe.batch_progress` tick for a finalized run.
+/// Callers invoke this only after the persisted status write has completed, so
+/// a browser that reacts by refetching observes the new library status.
+async fn publish_probe_terminal(
+    counters: &Arc<ProbeCounters>,
+    lid: &LibraryId,
+    events: Option<&EventBus>,
+) {
+    let Some(bus) = events else {
+        return;
+    };
+    bus.publish(&ProbeBatchProgress {
+        library_id: lid.clone(),
+        done: counters.total_processed.load(Ordering::Relaxed),
+        total: counters.enqueued_total.load(Ordering::Relaxed),
+        probed: counters.probed.load(Ordering::Relaxed),
+        already_fresh: counters.already_fresh.load(Ordering::Relaxed),
+        failed: counters.failed.load(Ordering::Relaxed),
+        run_complete: true,
+    })
+    .await;
+}
+
 /// Account for one finished or cancelled job and finalize once none remain.
 async fn finish_probe_job(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
     lid: &LibraryId,
     write_actor: &WriteActorHandle,
+    events: Option<&EventBus>,
 ) {
     let c = probe_counters_for(counters, lid);
     let _ = c
@@ -127,7 +151,7 @@ async fn finish_probe_job(
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
             Some(v.saturating_sub(1))
         });
-    probe_maybe_finalize(counters, lid, write_actor).await;
+    probe_maybe_finalize(counters, lid, write_actor, events).await;
 }
 
 /// Completion write for a probe run — the probe analog of enrichment's
@@ -139,6 +163,7 @@ async fn probe_maybe_finalize(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
     lid: &LibraryId,
     write_actor: &WriteActorHandle,
+    events: Option<&EventBus>,
 ) {
     let c = probe_counters_for(counters, lid);
     if !c.run_active.load(Ordering::Relaxed) {
@@ -182,6 +207,8 @@ async fn probe_maybe_finalize(
     if let Ok(Err(e)) = rx.await {
         tracing::error!(library_id = %lid, error = %e, "probe completion status write failed");
     }
+
+    publish_probe_terminal(&c, lid, events).await;
 }
 
 /// Runs technical probes for media items in parallel.
@@ -409,6 +436,7 @@ impl ProbeService {
                         "empty cancelled probe status write failed"
                     );
                 }
+                publish_probe_terminal(&c, library_id, self.events.as_ref()).await;
             }
             return;
         }
@@ -449,7 +477,13 @@ impl ProbeService {
                 }
             }
         }
-        probe_maybe_finalize(&self.counters, library_id, &self.write_actor).await;
+        probe_maybe_finalize(
+            &self.counters,
+            library_id,
+            &self.write_actor,
+            self.events.as_ref(),
+        )
+        .await;
     }
 
     /// Filter scan candidates through the per-item retry budget, so a terminal
@@ -512,7 +546,13 @@ impl ProbeService {
             });
         }
         if ctx.is_cancelled() {
-            finish_probe_job(&self.counters, &lid, &self.write_actor).await;
+            finish_probe_job(
+                &self.counters,
+                &lid,
+                &self.write_actor,
+                self.events.as_ref(),
+            )
+            .await;
             return Ok(JobOutcome {
                 summary: Some("probe cancelled".to_owned()),
             });
@@ -536,7 +576,13 @@ impl ProbeService {
         .await;
         // A cancelled probe is not a failure: a later pass retries the item.
         if matches!(&outcome, ProbeOutcome::Cancelled) {
-            finish_probe_job(&self.counters, &lid, &self.write_actor).await;
+            finish_probe_job(
+                &self.counters,
+                &lid,
+                &self.write_actor,
+                self.events.as_ref(),
+            )
+            .await;
             return Ok(JobOutcome {
                 summary: Some("probe cancelled".to_owned()),
             });
@@ -575,10 +621,17 @@ impl ProbeService {
                 probed: c.probed.load(Ordering::Relaxed),
                 already_fresh: c.already_fresh.load(Ordering::Relaxed),
                 failed: c.failed.load(Ordering::Relaxed),
+                run_complete: false,
             })
             .await;
         }
-        finish_probe_job(&self.counters, &lid, &self.write_actor).await;
+        finish_probe_job(
+            &self.counters,
+            &lid,
+            &self.write_actor,
+            self.events.as_ref(),
+        )
+        .await;
 
         match outcome {
             ProbeOutcome::Probed => Ok(JobOutcome {
@@ -679,6 +732,7 @@ impl ProbeService {
                     probed: report.probed as u64,
                     already_fresh: report.already_fresh as u64,
                     failed: report.failed as u64,
+                    run_complete: done == items.len(),
                 })
                 .await;
             }
@@ -1106,6 +1160,7 @@ mod tests {
         assert_eq!(progress.total, 1);
         assert_eq!(progress.probed, 1);
         assert_eq!(progress.failed, 0);
+        assert!(progress.run_complete, "last batch tick is terminal");
     }
 
     #[tokio::test]
@@ -1516,6 +1571,132 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+    }
+
+    /// A tracked run publishes one terminal tick after the persisted status
+    /// write lands; the earlier done==total tick is not terminal.
+    #[tokio::test]
+    async fn queue_run_publishes_terminal_event_after_status_write() {
+        use crate::events::{EventBus, EventSubscriber, ProbeBatchProgress};
+
+        #[derive(Clone)]
+        struct TerminalCapture {
+            pool: SqlitePool,
+            ticks: Arc<Mutex<Vec<ProbeBatchProgress>>>,
+            terminals: Arc<Mutex<Vec<(ProbeBatchProgress, PipelineStatus)>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
+                self.ticks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(progress.clone());
+                if progress.run_complete {
+                    let stored = library::find_by_id(&self.pool, progress.library_id.clone())
+                        .await
+                        .expect("status at terminal event");
+                    self.terminals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((progress.clone(), stored.probe_status));
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let ticks = Arc::new(Mutex::new(Vec::new()));
+        let terminals = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            pool: pool.clone(),
+            ticks: ticks.clone(),
+            terminals: terminals.clone(),
+        });
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, _queue) = with_queue(&db, svc).await;
+
+        svc.note_run_started(&lib_id);
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(1),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
+            .await,
+            1
+        );
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if !terminals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "terminal probe event never published"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let terminal_snapshot = terminals.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(terminal_snapshot.len(), 1, "exactly one terminal tick");
+        let (terminal, status_at_event) = &terminal_snapshot[0];
+        assert_eq!(terminal.done, 1);
+        assert_eq!(terminal.total, 1);
+        assert!(terminal.run_complete);
+        assert_eq!(
+            *status_at_event,
+            PipelineStatus::Done,
+            "terminal event must follow the persisted status write"
+        );
+
+        let ticks = ticks.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            ticks
+                .iter()
+                .any(|tick| tick.done == tick.total && !tick.run_complete),
+            "the per-item done==total tick must be non-terminal: {ticks:?}"
+        );
     }
 
     /// A tracked run lands on 'done' with its final probe counters.
