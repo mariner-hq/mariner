@@ -601,7 +601,7 @@ pub async fn find_active_scan_probe_jobs(
     pool: &SqlitePool,
     origin: &str,
     library_id: &str,
-    generation: u64,
+    generation: Option<u64>,
 ) -> Result<Vec<ScanProbeJobRef>, ModelError> {
     sqlx::query_as!(
         ScanProbeJobRef,
@@ -609,10 +609,10 @@ pub async fn find_active_scan_probe_jobs(
           WHERE kind IN ('probe', 'probe_scan') AND status IN ('queued', 'running') \
             AND json_extract(config, '$.origin') = ?1 \
             AND json_extract(config, '$.library_id') = ?2 \
-            AND CAST(json_extract(config, '$.generation') AS INTEGER) = ?3",
+            AND (?3 IS NULL OR CAST(json_extract(config, '$.generation') AS INTEGER) = ?3)",
         origin,
         library_id,
-        generation as i64
+        generation.map(|value| value as i64)
     )
     .fetch_all(pool)
     .await

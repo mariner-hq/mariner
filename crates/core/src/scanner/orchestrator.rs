@@ -640,7 +640,10 @@ impl ScanOrchestratorService {
             if !cancel.load(Ordering::Relaxed)
                 && let Some(ref probe) = self.probe
             {
-                let count = probe.scan_candidate_count(&library_id).await?;
+                let snapshot_at = crate::util::now_secs()?;
+                let count = probe
+                    .scan_candidate_count_at(&library_id, snapshot_at)
+                    .await?;
                 if count > 0 && probe.has_workers() && !cancel.load(Ordering::Relaxed) {
                     probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
@@ -649,7 +652,9 @@ impl ScanOrchestratorService {
                         probe.cancel_run(&library_id).await;
                         probe.seal_run(&library_id).await;
                     } else {
-                        let accepted = probe.enqueue_scan_run(&library_id, count).await;
+                        let accepted = probe
+                            .enqueue_scan_run(&library_id, count, snapshot_at)
+                            .await;
                         if cancel.load(Ordering::Relaxed) {
                             probe.cancel_run(&library_id).await;
                         }

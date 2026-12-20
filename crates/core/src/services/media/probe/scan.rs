@@ -19,6 +19,9 @@ struct ProbeScanJobConfig {
     generation: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<String>,
+    /// Snapshot instant used by both the count and every page query, so retry
+    /// backoff expiry cannot grow the candidate set mid-run.
+    snapshot_at: i64,
     total: u64,
 }
 
@@ -38,31 +41,40 @@ impl ProbeService {
         }
     }
 
-    /// Count the scan's pending probe candidates after the retry budget. Uses the
-    /// same filtered predicate as the bulk job's page query so progress totals
-    /// match the rows actually visited.
+    /// Count the scan's pending probe candidates after the retry budget at the
+    /// supplied snapshot instant. Uses the same filtered predicate as the bulk
+    /// job's page query so progress totals match the rows actually visited.
+    pub async fn scan_candidate_count_at(
+        &self,
+        library_id: &LibraryId,
+        snapshot_at: i64,
+    ) -> Result<usize, models::ModelError> {
+        let count = models::media_item::count_probe_needing_by_library_id(
+            &self.pool,
+            &self.candidate_filter(library_id, snapshot_at),
+        )
+        .await?;
+        Ok(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
+    }
+
+    /// Count pending candidates at the current instant.
     pub async fn scan_candidate_count(
         &self,
         library_id: &LibraryId,
     ) -> Result<usize, models::ModelError> {
         let now = crate::util::now_secs().unwrap_or(i64::MAX);
-        let count = models::media_item::count_probe_needing_by_library_id(
-            &self.pool,
-            &self.candidate_filter(library_id, now),
-        )
-        .await?;
-        Ok(usize::try_from(count.max(0)).unwrap_or(usize::MAX))
+        self.scan_candidate_count_at(library_id, now).await
     }
 
     async fn probe_candidates_page(
         &self,
         library_id: &LibraryId,
         after: Option<(&str, &str)>,
-        now: i64,
+        snapshot_at: i64,
     ) -> Result<Vec<models::media_item::MediaItem>, models::ModelError> {
         models::media_item::find_probe_needing_page_by_library_id(
             &self.pool,
-            &self.candidate_filter(library_id, now),
+            &self.candidate_filter(library_id, snapshot_at),
             after,
             PROBE_SCAN_PAGE_SIZE,
         )
@@ -73,25 +85,40 @@ impl ProbeService {
     /// the queue insert publishes the job so the dispatcher cannot claim and finish
     /// it before the feeding path counts it. Returns 1 when a job was created, 0
     /// when nothing was accepted (cancelled, full queue, or coalesced).
-    pub async fn enqueue_scan_run(&self, library_id: &LibraryId, total: usize) -> usize {
+    pub async fn enqueue_scan_run(
+        &self,
+        library_id: &LibraryId,
+        total: usize,
+        snapshot_at: i64,
+    ) -> usize {
         let Some(queue) = self.queue.get() else {
             return 0;
         };
         let c = probe_counters_for(&self.counters, library_id);
-        if c.cancel_requested.load(Ordering::Relaxed) || !c.run_active.load(Ordering::Relaxed) {
-            return 0;
-        }
-        let generation = c.generation.load(Ordering::Relaxed);
-        let prev_pending = c.pending_jobs.fetch_add(1, Ordering::Relaxed);
-        let prev_total = c.enqueued_total.swap(total as u64, Ordering::Relaxed);
+        let generation = {
+            let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            if c.cancel_requested.load(Ordering::SeqCst) || !c.run_active.load(Ordering::SeqCst) {
+                return 0;
+            }
+            let prev_pending = c.pending_jobs.fetch_add(1, Ordering::SeqCst);
+            let prev_total = c.enqueued_total.swap(total as u64, Ordering::SeqCst);
+            (
+                c.generation.load(Ordering::Relaxed),
+                prev_pending,
+                prev_total,
+            )
+        };
+        let (generation, prev_pending, prev_total) = generation;
         let rollback = || {
-            c.pending_jobs.store(prev_pending, Ordering::Relaxed);
-            c.enqueued_total.store(prev_total, Ordering::Relaxed);
+            let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            c.pending_jobs.store(prev_pending, Ordering::SeqCst);
+            c.enqueued_total.store(prev_total, Ordering::SeqCst);
         };
         let config = match serde_json::to_value(ProbeScanJobConfig {
             library_id: library_id.to_string(),
             generation,
             origin: Some(SCAN_ORIGIN.to_owned()),
+            snapshot_at,
             total: total as u64,
         }) {
             Ok(value) => value,
@@ -108,14 +135,14 @@ impl ProbeService {
         match queue.enqueue(request).await {
             Ok(outcome) if outcome.is_created() => {
                 let job_id = outcome.job().id.clone();
-                if c.cancel_requested.load(Ordering::Relaxed) {
+                if c.cancel_requested.load(Ordering::SeqCst) {
                     // A cancel raced the insert before the job was visible; cancel
                     // the row now so it cannot probe after the run was cancelled.
                     match queue.cancel(&job_id, None, true).await {
                         Ok(job) if job.status == crate::JobStatus::Cancelled => {
                             let _ = c.pending_jobs.try_update(
-                                Ordering::Relaxed,
-                                Ordering::Relaxed,
+                                Ordering::SeqCst,
+                                Ordering::SeqCst,
                                 |v| Some(v.saturating_sub(1)),
                             );
                         }
@@ -163,8 +190,30 @@ impl ProbeService {
     /// was accepted).
     pub async fn seal_run(&self, library_id: &LibraryId) {
         let c = probe_counters_for(&self.counters, library_id);
-        c.feeding.store(false, Ordering::Relaxed);
+        {
+            let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            c.feeding.store(false, Ordering::SeqCst);
+        }
         probe_maybe_finalize(&self.counters, library_id, &self.write_actor).await;
+    }
+
+    async fn abort_scan_job(&self, library_id: &LibraryId) {
+        let c = probe_counters_for(&self.counters, library_id);
+        let active = {
+            let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            let active = c.run_active.load(Ordering::SeqCst);
+            if active {
+                c.cancel_requested.store(true, Ordering::SeqCst);
+            }
+            active
+        };
+        if active {
+            finish_probe_job(&self.counters, library_id, &self.write_actor).await;
+        } else {
+            tracing::error!(%library_id, "probe scan job aborted before run adoption");
+            self.write_probe_status_if_running(library_id, "cancelled")
+                .await;
+        }
     }
 
     async fn write_probe_run_running(&self, library_id: &LibraryId, total: u64) {
@@ -223,37 +272,82 @@ impl ProbeService {
     }
 
     /// Execute one queued bulk scan probe job: page pending candidates from the
-    /// database and probe them under the shared concurrency limit. Resumes from the
-    /// durable pending rows when recovered after restart.
+    /// database at one snapshot instant and probe them under the shared
+    /// concurrency limit. Resumes from the durable pending rows when recovered
+    /// after restart.
     pub async fn run_scan_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
-        let config: ProbeScanJobConfig = serde_json::from_value(ctx.config.clone())
-            .map_err(|error| JobError::new(format!("invalid probe scan job config: {error}")))?;
-        let library_id = LibraryId::parse_str(&config.library_id)
-            .map_err(|error| JobError::new(format!("invalid probe scan library id: {error}")))?;
+        let subject_library = ctx
+            .subject
+            .as_deref()
+            .and_then(|value| LibraryId::parse_str(value).ok());
+        let config: ProbeScanJobConfig = match serde_json::from_value(ctx.config.clone()) {
+            Ok(config) => config,
+            Err(error) => {
+                if let Some(library_id) = subject_library {
+                    self.abort_scan_job(&library_id).await;
+                }
+                return Err(JobError::new(format!(
+                    "invalid probe scan job config: {error}"
+                )));
+            }
+        };
+        let library_id = match LibraryId::parse_str(&config.library_id) {
+            Ok(library_id) => library_id,
+            Err(error) => {
+                if let Some(library_id) = subject_library {
+                    self.abort_scan_job(&library_id).await;
+                }
+                return Err(JobError::new(format!(
+                    "invalid probe scan library id: {error}"
+                )));
+            }
+        };
         let cancel = ctx.cancel.cancellation_token();
         let c = probe_counters_for(&self.counters, &library_id);
-        let total: u64;
-        if c.run_active.load(Ordering::Relaxed) {
-            if c.generation.load(Ordering::Relaxed) != config.generation {
-                return Ok(JobOutcome {
-                    summary: Some("skipped: superseded by a newer scan".to_owned()),
-                });
+
+        let normal = {
+            let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            if c.run_active.load(Ordering::SeqCst) {
+                if c.generation.load(Ordering::Relaxed) != config.generation {
+                    return Ok(JobOutcome {
+                        summary: Some("skipped: superseded by a newer scan".to_owned()),
+                    });
+                }
+                Some((config.snapshot_at, config.total))
+            } else {
+                None
             }
-            total = c.enqueued_total.load(Ordering::Relaxed);
+        };
+
+        let (snapshot_at, total) = if let Some(snapshot) = normal {
+            snapshot
         } else {
-            // Recovered after restart or manually retried: rebuild from the durable
-            // pending set instead of trusting process-local counters.
-            let remaining = self
-                .scan_candidate_count(&library_id)
+            // Recovered after restart or manually retried: rebuild from the
+            // durable pending set instead of trusting process-local counters.
+            let count_snapshot = crate::util::now_secs().unwrap_or(i64::MAX);
+            let remaining = match self
+                .scan_candidate_count_at(&library_id, count_snapshot)
                 .await
-                .map_err(|error| JobError::new(format!("count pending probes: {error}")))?;
+            {
+                Ok(remaining) => remaining,
+                Err(error) => {
+                    return Err(JobError::new(format!("count pending probes: {error}")));
+                }
+            };
             if remaining == 0 {
-                // Everything was already settled before the crash; close the
-                // library's probe status instead of leaving it stuck at 'running'.
+                let cancelled = {
+                    let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+                    c.cancel_requested.load(Ordering::SeqCst)
+                };
                 if let Ok(stored) =
                     models::library::find_by_id(&self.pool, library_id.clone()).await
                     && stored.probe_status == models::PipelineStatus::Running
                 {
+                    let status = if cancelled || cancel.is_cancelled() {
+                        "cancelled"
+                    } else {
+                        "done"
+                    };
                     let (tx, rx) = oneshot::channel();
                     let _ = self
                         .write_actor
@@ -261,14 +355,15 @@ impl ProbeService {
                             table: TableName::Libraries,
                             set_columns: vec!["probe_status", "probe_done", "probe_failed"],
                             set_values: vec![
-                                SqlValue::text("done"),
+                                SqlValue::text(status),
                                 SqlValue::integer(stored.probe_total),
                                 SqlValue::integer(stored.probe_failed),
                             ],
-                            filter_columns: vec!["id", "probe_status"],
+                            filter_columns: vec!["id", "probe_status", "probe_total"],
                             filter_values: vec![
                                 SqlValue::text(library_id.as_str()),
                                 SqlValue::text("running"),
+                                SqlValue::integer(stored.probe_total),
                             ],
                             reply: tx,
                         })
@@ -281,16 +376,61 @@ impl ProbeService {
                     summary: Some("nothing pending".to_owned()),
                 });
             }
-            let remaining = remaining as u64;
-            c.reset();
-            c.generation.store(config.generation, Ordering::Relaxed);
-            c.enqueued_total.store(remaining, Ordering::Relaxed);
-            c.pending_jobs.store(1, Ordering::Relaxed);
-            c.run_active.store(true, Ordering::Relaxed);
-            total = remaining;
-            self.write_probe_run_running(&library_id, remaining).await;
-        }
+            // Adopt the recovered run under the lifecycle lock so a scan that
+            // started while we counted cannot have its counters clobbered.
+            {
+                let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+                if c.run_active.load(Ordering::SeqCst) {
+                    return Ok(JobOutcome {
+                        summary: Some("skipped: superseded by a newer scan".to_owned()),
+                    });
+                }
+                let cancelled = c.cancel_requested.load(Ordering::SeqCst);
+                c.reset();
+                c.cancel_requested.store(cancelled, Ordering::SeqCst);
+                c.generation.store(config.generation, Ordering::Relaxed);
+                c.enqueued_total.store(remaining as u64, Ordering::SeqCst);
+                c.pending_jobs.store(1, Ordering::SeqCst);
+                c.run_active.store(true, Ordering::SeqCst);
+            }
+            if c.cancel_requested.load(Ordering::SeqCst) || cancel.is_cancelled() {
+                c.cancel_requested.store(true, Ordering::SeqCst);
+                finish_probe_job(&self.counters, &library_id, &self.write_actor).await;
+                self.write_probe_status_if_running(&library_id, "cancelled")
+                    .await;
+                return Ok(JobOutcome {
+                    summary: Some("probe cancelled".to_owned()),
+                });
+            }
+            self.write_probe_run_running(&library_id, remaining as u64)
+                .await;
+            (count_snapshot, remaining as u64)
+        };
 
+        let result = self
+            .run_scan_job_owned(&ctx, &library_id, snapshot_at, total, &cancel, &c)
+            .await;
+        if result.is_err() && !cancel.is_cancelled() {
+            // A systemic failure must not leave the library 'running'; remaining
+            // candidates stay pending for the next scan.
+            c.cancel_requested.store(true, Ordering::SeqCst);
+        }
+        if cancel.is_cancelled() {
+            c.cancel_requested.store(true, Ordering::SeqCst);
+        }
+        finish_probe_job(&self.counters, &library_id, &self.write_actor).await;
+        result
+    }
+
+    async fn run_scan_job_owned(
+        &self,
+        ctx: &JobContext,
+        library_id: &LibraryId,
+        snapshot_at: i64,
+        total: u64,
+        cancel: &tokio_util::sync::CancellationToken,
+        c: &Arc<ProbeCounters>,
+    ) -> Result<JobOutcome, JobError> {
         let mut after: Option<(String, String)> = None;
         let mut last_reported = 0u64;
         let mut outcome_error: Option<JobError> = None;
@@ -298,12 +438,11 @@ impl ProbeService {
             if cancel.is_cancelled() {
                 break;
             }
-            let now = crate::util::now_secs().unwrap_or(i64::MAX);
             let after_ref = after
                 .as_ref()
                 .map(|(path, id)| (path.as_str(), id.as_str()));
             let page = match self
-                .probe_candidates_page(&library_id, after_ref, now)
+                .probe_candidates_page(library_id, after_ref, snapshot_at)
                 .await
             {
                 Ok(page) => page,
@@ -371,26 +510,43 @@ impl ProbeService {
                 let done = c.total_processed.fetch_add(1, Ordering::Relaxed) + 1;
                 let interval = crate::util::progress_interval(done);
                 if done.is_multiple_of(interval) || done >= total {
-                    self.publish_scan_progress(&ctx, &library_id, &c, done, total)
+                    self.publish_scan_progress(ctx, library_id, c, done, total)
                         .await;
                     last_reported = done;
                 }
             }
         }
-        let done = c.total_processed.load(Ordering::Relaxed);
+        let mut done = c.total_processed.load(Ordering::Relaxed);
+        if outcome_error.is_none() && !cancel.is_cancelled() && done < total {
+            // Candidates can leave the snapshot pending set while the run is
+            // active (for example an on-demand probe settles one first). Once
+            // none remain pending, the snapshot is fully settled.
+            match self.scan_candidate_count_at(library_id, snapshot_at).await {
+                Ok(0) => {
+                    let skipped = total - done;
+                    c.already_fresh.fetch_add(skipped, Ordering::Relaxed);
+                    c.total_processed.fetch_add(skipped, Ordering::Relaxed);
+                    done = total;
+                }
+                Ok(remaining) => {
+                    tracing::warn!(
+                        %library_id,
+                        remaining,
+                        done,
+                        total,
+                        "probe scan ended with pending candidates still in snapshot"
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(%library_id, %error, "probe scan reconciliation count failed");
+                }
+            }
+        }
         if done > last_reported {
-            self.publish_scan_progress(&ctx, &library_id, &c, done, total)
+            self.publish_scan_progress(ctx, library_id, c, done, total)
                 .await;
         }
         let cancelled = cancel.is_cancelled();
-        if cancelled {
-            c.cancel_requested.store(true, Ordering::Relaxed);
-        } else if outcome_error.is_some() {
-            // A systemic failure must not leave the library 'running'; remaining
-            // candidates stay pending for the next scan.
-            c.cancel_requested.store(true, Ordering::Relaxed);
-        }
-        finish_probe_job(&self.counters, &library_id, &self.write_actor).await;
         if let Some(error) = outcome_error {
             return Err(error);
         }

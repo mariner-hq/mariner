@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: JobId\", status AS \"status!: JobStatus\" FROM jobs WHERE kind IN ('probe', 'probe_scan') AND status IN ('queued', 'running') AND json_extract(config, '$.origin') = ?1 AND json_extract(config, '$.library_id') = ?2 AND CAST(json_extract(config, '$.generation') AS INTEGER) = ?3",
+  "query": "SELECT id AS \"id!: JobId\", status AS \"status!: JobStatus\" FROM jobs WHERE kind IN ('probe', 'probe_scan') AND status IN ('queued', 'running') AND json_extract(config, '$.origin') = ?1 AND json_extract(config, '$.library_id') = ?2 AND (?3 IS NULL OR CAST(json_extract(config, '$.generation') AS INTEGER) = ?3)",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "e37af8758820dc916475bdc0b33856fffada725c659f68b4f10f845b70e48ad5"
+  "hash": "e1110042d1fd1f0526b2022b1b9144836b30b755b03af682a4313681d45a4f8f"
 }
