@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a problem with Mariner Server or the web app.
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: This report is public. Remove credentials, private URLs and identifying media details. [Report vulnerabilities
+      privately](https://github.com/mariner-hq/mariner/security/advisories/new).
+- type: textarea
+  id: problem
+  attributes:
+    label: What went wrong?
+    description: Describe what happened and what you expected instead.
+  validations:
+    required: true
+- type: input
+  id: version
+  attributes:
+    label: Server version or commit
+    description: Find the version in the server or run mariner --version.
+  validations:
+    required: true
+- type: dropdown
+  id: deployment
+  attributes:
+    label: Installation
+    options:
+    - Docker
+    - Standalone binary
+    - Built from source
+    - Other or unsure
+  validations:
+    required: true
+- type: textarea
+  id: environment
+  attributes:
+    label: Environment
+    description: Host OS, browser or player, relevant settings and hardware. For playback, include codecs and playback
+      mode if known.
+  validations:
+    required: false
+- type: textarea
+  id: steps
+  attributes:
+    label: How can we reproduce it?
+    description: List the steps, starting from the last thing that worked.
+  validations:
+    required: true
+- type: textarea
+  id: evidence
+  attributes:
+    label: Logs or screenshots
+    description: Share a short redacted excerpt, screenshot or request ID if available.
+  validations:
+    required: false

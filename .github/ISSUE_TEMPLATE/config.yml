@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+- name: Ask the Mariner community
+  url: https://github.com/mariner-hq/mariner/discussions/categories/q-a
+  about: Get help with setup, playback or devices.
+- name: Report a security vulnerability
+  url: https://github.com/mariner-hq/mariner/security/advisories/new
+  about: Send a private report instead of opening a public issue.

@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement to Mariner Server or the web app.
+labels:
+- enhancement
+body:
+- type: markdown
+  attributes:
+    value: This report is public. Remove credentials, private URLs and identifying media details. [Report vulnerabilities
+      privately](https://github.com/mariner-hq/mariner/security/advisories/new).
+- type: textarea
+  id: problem
+  attributes:
+    label: What are you trying to do?
+    description: Who is affected and what makes this difficult today?
+  validations:
+    required: true
+- type: textarea
+  id: result
+  attributes:
+    label: What would a good result look like?
+    description: Describe the change from the perspective of someone using it.
+  validations:
+    required: true
+- type: textarea
+  id: context
+  attributes:
+    label: Alternatives and examples
+    description: Include workarounds, sketches or related discussions if useful.
+  validations:
+    required: false

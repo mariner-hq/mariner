@@ -7,12 +7,11 @@
 <h1 align="center">Mariner Server</h1>
 
 <p align="center"><strong>Your media. Your server. Your rules, forever.</strong></p>
+<p align="center"><a href="https://github.com/mariner-hq">Mariner</a> · <a href="https://github.com/mariner-hq/mariner-docs">Documentation</a> · <a href="https://github.com/mariner-hq/mariner/releases">Releases</a> · <a href="https://github.com/mariner-hq/mariner-docs/blob/main/docs/roadmap.md">Roadmap</a></p>
 
 A self-hosted media server written in Rust, with an integrated web application for browsing, managing and streaming your personal collection.
 
 Deploy it with Docker or run it as a standalone executable. Mariner uses SQLite, works with your existing directory structure and requires no external database or vendor account.
-
-[Quick start](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/quick-start.md) · [Documentation](https://github.com/mariner-hq/mariner-docs) · [Releases](https://github.com/mariner-hq/mariner/releases) · [Apple clients](https://github.com/mariner-hq/mariner-apple-clients)
 
 ![Mariner Home with a film ready to resume and more titles from the library](.github/assets/home.jpg)
 
@@ -30,7 +29,7 @@ Deploy it with Docker or run it as a standalone executable. Mariner uses SQLite,
 
 | Installation | What you need |
 |---|---|
-| [Docker](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/docker.md) | Includes the server, web application, FFmpeg and ffprobe. |
+| [Docker quick start](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/quick-start.md) | Includes the server, web application, FFmpeg and ffprobe. |
 | [Standalone binary](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/binary.md) | Bring your own FFmpeg installation. |
 | [Build from source](#build-from-source) | Run the latest development version. |
 
@@ -40,7 +39,7 @@ Once Mariner is running, open [localhost:7797](http://localhost:7797). The setup
 
 Mariner is built around a Rust workspace, an Axum HTTP API, SQLite and a React web application. FFmpeg handles media processing, with hardware acceleration where available.
 
-The server serves the web application and exposes the same versioned API used by our native clients.
+The web application and [native Apple clients](https://github.com/mariner-hq/mariner-apple-clients) use the same versioned API.
 
 [Architecture](docs/architecture.md) · [API specification](openapi/spec.json) · [Testing](docs/testing.md) · [Packaging](docs/packaging.md)
 
@@ -68,6 +67,11 @@ Available under your choice of the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-AP
 
 ---
 
-*This is where Mariner began, with two people trying to watch a film together.*
-
-[Behind the lighthouse](https://github.com/mariner-hq#behind-the-lighthouse)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="web/src/components/mariner-logo/logo.svg">
+    <img src="web/src/components/mariner-logo/logo-light.svg" width="40" alt="">
+  </picture>
+</p>
+<p align="center"><strong>Built by one Mariner, for the rest of us.</strong></p>
+<p align="center"><a href="https://github.com/mariner-hq#behind-the-lighthouse">Behind the Lighthouse</a> · <a href="https://github.com/mariner-hq/.github/blob/main/CONTRIBUTING.md">Contribute</a> · <a href="https://github.com/sponsors/mariner-hq">Support Mariner</a> · <a href="https://github.com/mariner-hq/.github/blob/main/SECURITY.md">Security</a></p>
