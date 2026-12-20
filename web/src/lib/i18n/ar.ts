@@ -2305,6 +2305,16 @@ export const arStrings: LocaleBundle = {
       saving: "جارٍ الحفظ…",
       saveFailed: (message: string) => `تعذّر حفظ هذا المفتاح: ${message}`,
       tvmazeFailed: (message: string) => `تعذّر تحديث TVmaze: ${message}`,
+      sourceEnv: "محدد عبر متغير البيئة",
+      sourceFile: "محدد في mariner.toml",
+      sourceDb: "محدد في الإعدادات",
+      overrideEnv:
+        "حفظ مفتاح جديد يستبدل المفتاح المحدد حالياً عبر البيئة. لن يتم تغيير إعدادات البيئة.",
+      overrideFile:
+        "حفظ مفتاح جديد يستبدل المفتاح المحدد حالياً في mariner.toml. لن يتم تغيير إعدادات الملف.",
+      checkingKeys: "جارٍ التحقق من المفاتيح المهيأة…",
+      settingsLoadFailed: "تعذّر تحميل إعدادات المزوّدات.",
+      settingsUnavailable: "غير متاح",
     },
     addFolders: "أضف مجلدات وسائطك",
     folderPath: "مسار المجلد",
@@ -2325,8 +2335,11 @@ export const arStrings: LocaleBundle = {
     addFailed: (message: string) => `تعذّر إضافة هذا المجلد: ${message}`,
     phasePreparing: "جارٍ تجهيز مكتبتك…",
     phaseFinding: (found: number) => `جارٍ العثور على الملفات… · عُثر على ${found}`,
+    phaseFinishing: "جارٍ إنهاء العمل في الخلفية…",
     phaseComplete: "اكتمل الفحص",
+    phaseCancelled: "تم إلغاء الفحص",
     scanComplete: "اكتمل الفحص",
+    scanCancelled: "تم إلغاء الفحص",
     cancelScan: "إلغاء الفحص",
     cancellingScan: "جارٍ الإلغاء…",
     issuesSummary: (count: number) =>
@@ -2343,23 +2356,27 @@ export const arStrings: LocaleBundle = {
     scanStartFailed: (message: string) => `تعذّر بدء الفحص: ${message}`,
   },
   scan: {
-    bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
+    bgMetadata: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) {
-        let s = `البيانات الوصفية · تمت معالجة ${done}`;
-        if (failed && failed > 0) s += ` · فشل ${failed}`;
-        s += ` · ✓ اكتمل${tail}`;
-        return s;
-      }
       let s = `البيانات الوصفية · تمت معالجة ${done}`;
       if (failed && failed > 0) s += ` · فشل ${failed}`;
       s += ` · جارٍ جلب الملصقات…${tail}`;
       return s;
     },
-    bgProbe: (done: number, total: number, elapsed?: string) => {
+    bgMetadataComplete: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) return `معلومات الترميز · تمت معالجة ${done} · ✓ اكتمل${tail}`;
+      let s = `البيانات الوصفية · تمت معالجة ${done}`;
+      if (failed && failed > 0) s += ` · فشل ${failed}`;
+      s += ` · ✓ اكتمل${tail}`;
+      return s;
+    },
+    bgProbe: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       return `معلومات الترميز · تمت معالجة ${done} · جارٍ قراءة الملفات…${tail}`;
+    },
+    bgProbeComplete: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `معلومات الترميز · تمت معالجة ${done} · ✓ اكتمل${tail}`;
     },
     bgEpisodes: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";

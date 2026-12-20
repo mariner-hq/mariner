@@ -645,31 +645,33 @@ impl ScanOrchestratorService {
                     .scan_candidate_count_at(&library_id, snapshot_at)
                     .await?;
                 if count > 0 && probe.has_workers() && !cancel.load(Ordering::Relaxed) {
-                    probe.note_run_started(&library_id);
+                    let run = probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
+                    let mut accepted = 0usize;
                     if cancel.load(Ordering::Relaxed) {
                         probe.cancel_run(&library_id).await;
-                        probe.seal_run(&library_id).await;
                     } else {
-                        let accepted = probe
+                        accepted = probe
                             .enqueue_scan_run(&library_id, count, snapshot_at)
                             .await;
                         if cancel.load(Ordering::Relaxed) {
                             probe.cancel_run(&library_id).await;
                         }
-                        probe.seal_run(&library_id).await;
-
-                        tracing::info!(
-                            %library_id,
-                            items = count as u64,
-                            accepted,
-                            enrichment = self.enrichment_pool.is_some(),
-                            probe = true,
-                            "scan: {} probe candidates handed to the background worker pool",
-                            count
-                        );
                     }
+                    // Close the enqueue phase even when zero jobs were accepted:
+                    // the run guard seals on drop too, so an unwind cannot leave it open.
+                    run.seal().await;
+
+                    tracing::info!(
+                        %library_id,
+                        items = accepted as u64,
+                        candidates = count as u64,
+                        enrichment = self.enrichment_pool.is_some(),
+                        probe = true,
+                        "scan: {} candidates handed to the background worker pool",
+                        count
+                    );
                 }
             }
         }
@@ -1532,7 +1534,7 @@ mod tests {
         )
         .await;
         let probe_svc = probe_svc.with_queue(queue);
-        probe_svc.note_run_started(&lib.id);
+        let _probe_run = probe_svc.note_run_started(&lib.id);
         let orch = orchestrator(&pool, handle.clone(), EventBus::new())
             .await
             .with_probe(probe_svc);
@@ -2019,6 +2021,104 @@ mod tests {
         assert_eq!(stored.enrichment_status, PipelineStatus::Done);
         assert_eq!(stored.enrichment_done, 0);
         assert_eq!(stored.enrichment_total, 0);
+    }
+
+    /// One bulk scan probe job covers every candidate even when the queued job
+    /// cap is below the candidate count.
+    #[tokio::test]
+    async fn probe_pipeline_bulk_job_probes_all_candidates_under_queue_cap() {
+        use crate::services::ProbeService;
+        use mariner_media::probe::{ProbeError, ProbeRunner, ProbedTechnicalInfo};
+
+        struct ImmediateProbeRunner;
+
+        #[async_trait]
+        impl ProbeRunner for ImmediateProbeRunner {
+            async fn probe(
+                &self,
+                _path: &std::path::Path,
+            ) -> Result<ProbedTechnicalInfo, ProbeError> {
+                Ok(ProbedTechnicalInfo::default())
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        fs::write(dir.path().join("a.mkv"), b"a").expect("write a");
+        fs::write(dir.path().join("b.mkv"), b"b").expect("write b");
+        let created = LibraryService::new(pool.clone())
+            .with_write_actor(handle.clone())
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+        let lib_id = created.library.id;
+
+        let probe = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(ImmediateProbeRunner));
+        let queue = crate::services::QueueService::new(
+            pool.clone(),
+            crate::services::ExecutorRegistry::from_jobs(vec![
+                crate::services::ops::jobs::scheduler::probe_job(probe.clone()),
+                crate::services::ops::jobs::scheduler::probe_scan_job(probe.clone()),
+            ]),
+        )
+        .with_write_actor(handle.clone())
+        .with_config(crate::services::QueueConfig {
+            max_concurrent: 4,
+            retry_base_seconds: 0,
+        })
+        .with_max_queued_jobs(1);
+        let probe = probe.with_queue(queue.clone());
+        let probe_check = probe.clone();
+        let bus = EventBus::new();
+        let orchestrator = ScanOrchestratorService::new(
+            pool.clone(),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(handle.clone()),
+            bus,
+            Some(handle),
+        )
+        .with_probe(probe);
+
+        orchestrator
+            .run_pipeline(lib_id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("pipeline");
+        queue.start().await.expect("queue starts");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let stored = loop {
+            let stored = library::find_by_id(&pool, lib_id.clone())
+                .await
+                .expect("find library");
+            if stored.probe_status == PipelineStatus::Done {
+                break stored;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "probe_status never reached done; last {:?}",
+                stored.probe_status
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        assert_eq!(stored.probe_done, 2);
+        assert_eq!(stored.probe_total, 2);
+        let inactive_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while probe_check.active(&lib_id) {
+            assert!(tokio::time::Instant::now() <= inactive_deadline);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id)
+            .await
+            .expect("probe candidates");
+        assert!(remaining.is_empty(), "bulk job probed every candidate");
     }
 
     async fn library_with_files(

@@ -130,7 +130,7 @@ describe("AdminLibrariesPage", () => {
 
     expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
     expect(
-      screen.queryByText(strings.scan.bgMetadata(17, 17, 4)),
+      screen.queryByText(strings.scan.bgMetadataComplete(17, 17, 4)),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
@@ -235,6 +235,47 @@ describe("AdminLibrariesPage", () => {
     expect(screen.queryByText(strings.scan.bgMetadata(0, 0, 0))).not.toBeInTheDocument();
   });
 
+  it("never renders Complete while a running pool's counters reach total", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "running",
+          enrichment_done: 0,
+          enrichment_total: 17,
+          enrichment_failed: 0,
+          probe_status: "running",
+          probe_done: 0,
+          probe_total: 15,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+    await screen.findByText(strings.scan.enriching);
+
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 17,
+      total: 17,
+      failed: 0,
+      run_complete: false,
+    });
+    emitScan("probe.batch_progress", {
+      library_id: "lib-1",
+      done: 15,
+      total: 15,
+      failed: 0,
+      run_complete: false,
+    });
+
+    expect(await screen.findByText(strings.scan.bgMetadata(17, 17, 0))).toBeInTheDocument();
+    expect(screen.getByText(strings.scan.bgProbe(15, 15))).toBeInTheDocument();
+    expect(screen.queryByText(/✓ Complete/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+    expect(screen.getByRole("menuitem", { name: strings.admin.scan.scanning })).toBeDisabled();
+  });
+
   it("shows only the last-scan line once a show-first (TV) run completes", async () => {
     // A finished TV run persisted episodes_written, but the completed state is
     // live-only — the card collapses to the last-scan line.
@@ -301,7 +342,7 @@ describe("AdminLibrariesPage", () => {
     // Probe is still running, so the card shows the processing line and must
     // NOT show the "Last scan" summary at the same time.
     expect(await screen.findByText(strings.scan.probing)).toBeInTheDocument();
-    expect(screen.queryByText(strings.scan.bgMetadata(17, 17, 4))).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.scan.bgMetadataComplete(17, 17, 4))).not.toBeInTheDocument();
     expect(screen.queryByText(/Last scan/)).not.toBeInTheDocument();
   });
 
@@ -323,6 +364,48 @@ describe("AdminLibrariesPage", () => {
     renderAdminLibraries();
 
     expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
+  });
+
+  it.each(["done", "cancelled"] as const)(
+    "re-enables Run Now after a partial probe run marked %s",
+    async (status) => {
+      listGetMock.mockResolvedValue(
+        apiOk([
+          makeLibrary({
+            probe_status: status,
+            probe_done: 2,
+            probe_total: 2,
+            probe_failed: 0,
+            last_scan_at: Math.floor(Date.now() / 1000) - 60,
+          }),
+        ]),
+      );
+
+      renderAdminLibraries();
+      await screen.findByRole("heading", { name: "Movies" });
+      expect(screen.queryByText(strings.scan.probing)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+      expect(screen.getByRole("menuitem", { name: strings.admin.scan.runNow })).not.toBeDisabled();
+    },
+  );
+
+  it("disables Run Now while probe work is running", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          probe_status: "running",
+          probe_done: 1,
+          probe_total: 5,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+    expect(await screen.findByText(strings.scan.probing)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+    expect(screen.getByRole("menuitem", { name: strings.admin.scan.scanning })).toBeDisabled();
   });
 
   it("confirms deletion before removing a library", async () => {

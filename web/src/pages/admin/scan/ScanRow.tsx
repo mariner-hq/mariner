@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { TableCell, TableRow } from "@/components/ui/Table";
 import { useStartScan, useScanProgress } from "@/hooks/use-scan";
 import {
-  isBackgroundProcessing,
+  isLibraryBackgroundActive,
   isShowFirstRun,
   phasesElapsed,
   type ScanProgressState,
@@ -26,12 +26,10 @@ export function ScanRow({ library }: { library: LibraryResponse }) {
   const [report, setReport] = useState<components["schemas"]["TrickplayGenerateResponse"] | null>(null);
 
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
-  const processing =
-    library.enrichment_status === "running" || library.probe_status === "running";
-  // Same rule as the card: walk + API background phase + ticker-reported work.
+  // Same rule as the card: walk + persisted/ticker-reported background work.
   // The server 409 is the backstop for the sub-second cold-mount window
   // (`ticker` is undefined on a fresh mount).
-  const disabled = scanning || processing || isBackgroundProcessing(ticker ?? {});
+  const disabled = scanning || isLibraryBackgroundActive(ticker, library);
 
   return (
     <TableRow>
@@ -143,7 +141,7 @@ function ScanStatusCell({
       library.enrichment_episodes_written > 0)
       ? library.enrichment_episodes_written > 0 && library.enrichment_done === 0
         ? strings.scan.bgEpisodesComplete(library.enrichment_episodes_written)
-        : strings.scan.bgMetadata(library.enrichment_done, library.enrichment_total, library.enrichment_failed)
+        : strings.scan.bgMetadataComplete(library.enrichment_done, library.enrichment_total, library.enrichment_failed)
       : null;
 
   return (

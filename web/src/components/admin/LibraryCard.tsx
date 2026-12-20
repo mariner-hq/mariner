@@ -9,7 +9,7 @@ import {
   useScanProgress,
 } from "@/hooks/use-scan";
 import {
-  isBackgroundProcessing,
+  isLibraryBackgroundActive,
   isShowFirstRun,
   type ScanProgressState,
   phasesElapsed,
@@ -34,8 +34,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   // are additive.
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
   // Scan-button gating only; `ticker` is undefined on a fresh mount.
-  const processing = library.enrichment_status === "running" || library.probe_status === "running";
-  const busyForScan = scanning || processing || isBackgroundProcessing(ticker ?? {});
+  const busyForScan = scanning || isLibraryBackgroundActive(ticker, library);
   const LibraryIcon = library.type === "movie" ? Film : library.type === "tv" ? Tv : Folder;
 
   // Clear any stale start-scan error once the walk begins.
@@ -138,7 +137,7 @@ function ScanStatusSection({
   const enrichmentLine =
     library.enrichment_status === "running" ? (
       <p className="flex items-center gap-1.5">
-        <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
+        <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
         {hasLiveEnrichment
           ? showFirstRun
             ? strings.scan.bgEpisodes(enrichEpisodesWritten ?? 0, enrichElapsed, ticker?.enrichShowsFailed)
@@ -150,7 +149,7 @@ function ScanStatusSection({
   const probeLine =
     library.probe_status === "running" ? (
       <p className="flex items-center gap-1.5">
-        <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
+        <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
         {hasLiveProbe ? strings.scan.bgProbe(probeDone, probeTotal, probeElapsed) : strings.scan.probing}
       </p>
     ) : null;

@@ -14,12 +14,18 @@ use mariner_media::probe::{FfprobeRunner, ProbeRunner};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
+mod lifecycle;
 mod scan;
+
+pub use lifecycle::ProbeRunGuard;
+use lifecycle::{
+    ProbeCounters, RunPhase, TrackedJobGuard, probe_counters_for, probe_maybe_finalize,
+};
 
 /// Queue kind for one item probe job (on-demand single-item requests).
 pub const JOB_KIND: &str = "probe";
@@ -28,71 +34,6 @@ pub const JOB_KIND: &str = "probe";
 /// library from competing for the queue's 1,000-active-job ceiling, following
 /// the `enrich` bulk-job precedent.
 pub const SCAN_JOB_KIND: &str = "probe_scan";
-
-struct ProbeCounters {
-    total_processed: AtomicU64,
-    enqueued_total: AtomicU64,
-    probed: AtomicU64,
-    already_fresh: AtomicU64,
-    failed: AtomicU64,
-    generation: AtomicU64,
-    /// Accepted scan jobs not yet completed or cancelled.
-    pending_jobs: AtomicU64,
-    /// Set while a tracked run awaits its final status write.
-    run_active: AtomicBool,
-    /// Set by cancellation: queued scan jobs are cancelled and the run finalizes `cancelled`.
-    cancel_requested: AtomicBool,
-    /// True while the scan feeding path is still accepting work. Finalization is
-    /// blocked until the orchestrator seals the run, so a fast job cannot close
-    /// the run while its enqueue is still in flight.
-    feeding: AtomicBool,
-    /// Short-lived guard for run lifecycle transitions (start, seal, cancel,
-    /// recovered adoption) so they cannot interleave field updates.
-    lifecycle: Mutex<()>,
-}
-
-impl Default for ProbeCounters {
-    fn default() -> Self {
-        Self {
-            total_processed: AtomicU64::new(0),
-            enqueued_total: AtomicU64::new(0),
-            probed: AtomicU64::new(0),
-            already_fresh: AtomicU64::new(0),
-            failed: AtomicU64::new(0),
-            generation: AtomicU64::new(0),
-            pending_jobs: AtomicU64::new(0),
-            run_active: AtomicBool::new(false),
-            cancel_requested: AtomicBool::new(false),
-            feeding: AtomicBool::new(false),
-            lifecycle: Mutex::new(()),
-        }
-    }
-}
-
-impl ProbeCounters {
-    fn reset(&self) {
-        self.total_processed.store(0, Ordering::Relaxed);
-        self.enqueued_total.store(0, Ordering::Relaxed);
-        self.probed.store(0, Ordering::Relaxed);
-        self.already_fresh.store(0, Ordering::Relaxed);
-        self.failed.store(0, Ordering::Relaxed);
-        self.pending_jobs.store(0, Ordering::SeqCst);
-        self.run_active.store(false, Ordering::SeqCst);
-        self.cancel_requested.store(false, Ordering::SeqCst);
-        self.feeding.store(false, Ordering::SeqCst);
-        self.generation.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-fn probe_counters_for(
-    map: &Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>,
-    id: &LibraryId,
-) -> Arc<ProbeCounters> {
-    let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
-    m.entry(id.clone())
-        .or_insert_with(|| Arc::new(ProbeCounters::default()))
-        .clone()
-}
 
 /// Origin tag recorded on scan-fed probe jobs so cancellation can target only
 /// work created by the current scan run.
@@ -108,12 +49,17 @@ pub struct ProbeInput {
     pub size: i64,
 }
 
-#[derive(serde::Serialize)]
-struct ProbeJobConfig<'a> {
+/// Queue payload shared by producer and consumer.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ProbeJobConfig {
     library_id: String,
     generation: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<&'a str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+    /// True only for jobs that reserved counters on a tracked scan run.
+    /// Untracked on-demand jobs still probe, but never touch run accounting.
+    #[serde(default)]
+    tracked: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -130,97 +76,6 @@ pub struct ProbeFailure {
     pub item_id: ItemId,
     pub path: String,
     pub reason: String,
-}
-
-/// Account for one finished or cancelled job and finalize once none remain.
-async fn finish_probe_job(
-    counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
-    lid: &LibraryId,
-    write_actor: &WriteActorHandle,
-) {
-    let c = probe_counters_for(counters, lid);
-    let _ = c
-        .pending_jobs
-        .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
-            Some(v.saturating_sub(1))
-        });
-    probe_maybe_finalize(counters, lid, write_actor).await;
-}
-
-/// Completion write for a probe run — the probe analog of enrichment's
-/// `maybe_finalize`. Called after every task, after the feeding path seals the
-/// run, and from cancellation so a run never sticks at 'running'. Single-winner
-/// via `compare_exchange` on `run_active`; `pending_jobs == 0` and a closed feed
-/// are the gate.
-async fn probe_maybe_finalize(
-    counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
-    lid: &LibraryId,
-    write_actor: &WriteActorHandle,
-) {
-    let c = probe_counters_for(counters, lid);
-    if !c.run_active.load(Ordering::SeqCst) {
-        return;
-    }
-    if c.feeding.load(Ordering::SeqCst) {
-        return;
-    }
-    if c.pending_jobs.load(Ordering::SeqCst) != 0 {
-        return;
-    }
-    if c.run_active
-        .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-    let accepted = c.enqueued_total.load(Ordering::Relaxed);
-    let (tx, rx) = oneshot::channel();
-    if accepted == 0 {
-        // Nothing was accepted (cancel before enqueue, or the queue was full):
-        // preserve the DB-stamped total and mark the run terminal instead of
-        // leaving it 'running'.
-        let _ = write_actor
-            .send_low(WriteCommand::GenericUpdate {
-                table: TableName::Libraries,
-                set_columns: vec!["probe_status"],
-                set_values: vec![SqlValue::text("cancelled")],
-                filter_columns: vec!["id", "probe_status"],
-                filter_values: vec![SqlValue::text(lid.as_str()), SqlValue::text("running")],
-                reply: tx,
-            })
-            .await;
-        if let Ok(Err(e)) = rx.await {
-            tracing::error!(library_id = %lid, error = %e, "empty probe cancelled status write failed");
-        }
-        return;
-    }
-    let status = if c.cancel_requested.load(Ordering::SeqCst) {
-        "cancelled"
-    } else {
-        "done"
-    };
-    let _ = write_actor
-        .send_low(WriteCommand::GenericUpdate {
-            table: TableName::Libraries,
-            set_columns: vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
-            set_values: vec![
-                SqlValue::text(status),
-                SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
-                SqlValue::integer(accepted as i64),
-                SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
-            ],
-            filter_columns: vec!["id", "probe_status", "probe_total"],
-            filter_values: vec![
-                SqlValue::text(lid.as_str()),
-                SqlValue::text("running"),
-                SqlValue::integer(accepted as i64),
-            ],
-            reply: tx,
-        })
-        .await;
-    if let Ok(Err(e)) = rx.await {
-        tracing::error!(library_id = %lid, error = %e, "probe completion status write failed");
-    }
 }
 
 /// Runs technical probes for media items in parallel.
@@ -317,7 +172,7 @@ impl ProbeService {
     }
 
     /// Run one probe under the shared concurrency limit.
-    async fn probe_input(
+    pub(super) async fn probe_input(
         &self,
         input: ProbeInput,
         cancel: tokio_util::sync::CancellationToken,
@@ -363,15 +218,36 @@ impl ProbeService {
         self.queue.get().is_some()
     }
 
-    /// Begin a tracked scan-probe run: resets the counters and marks it active.
+    /// Begin a tracked scan-probe run: resets the counters, marks it feeding,
+    /// and returns a guard whose explicit [`seal`](ProbeRunGuard::seal) closes
+    /// the run (or whose drop seals asynchronously if the caller unwinds).
     /// **Owns the reset** — callers must not also call
     /// [`reset_counters`](Self::reset_counters).
-    pub fn note_run_started(&self, library_id: &LibraryId) {
+    pub fn note_run_started(&self, library_id: &LibraryId) -> ProbeRunGuard {
         let c = probe_counters_for(&self.counters, library_id);
-        let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        c.reset();
-        c.run_active.store(true, Ordering::SeqCst);
-        c.feeding.store(true, Ordering::SeqCst);
+        c.reset_for_run();
+        ProbeRunGuard::new(self.clone(), library_id.clone())
+    }
+
+    /// Close the enqueue phase of a tracked run and finalize it if no accepted
+    /// work remains. Prefer sealing through the [`ProbeRunGuard`] returned by
+    /// [`note_run_started`](Self::note_run_started); this remains the shared
+    /// seal entry point for the guard and future feeding strategies.
+    pub async fn seal_run(&self, library_id: &LibraryId) {
+        let c = probe_counters_for(&self.counters, library_id);
+        {
+            let mut phase = c.phase.lock().unwrap_or_else(|e| e.into_inner());
+            if *phase == RunPhase::Feeding {
+                *phase = RunPhase::Sealed;
+            }
+        }
+        probe_maybe_finalize(
+            &self.counters,
+            library_id,
+            &self.write_actor,
+            self.events.as_ref(),
+        )
+        .await;
     }
 
     /// True while a tracked run is active — the busy gate for re-scan rejection.
@@ -383,89 +259,134 @@ impl ProbeService {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(library_id)
-            .is_some_and(|c| c.run_active.load(Ordering::SeqCst))
+            .is_some_and(|c| c.is_active())
     }
 
     pub fn reset_counters(&self, library_id: &LibraryId) {
-        let c = probe_counters_for(&self.counters, library_id);
-        let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        c.reset();
+        probe_counters_for(&self.counters, library_id).reset();
     }
 
     /// Enqueue one job per item, returning how many were created (an item already
     /// queued coalesces on its dedupe key). A full queue stops the batch; the
-    /// remainder is covered by on-demand requests or a later scan. Used for
-    /// on-demand single-item probes; scan-fed work goes through the bulk scan job.
+    /// remainder is covered by on-demand requests or a later scan.
     pub async fn enqueue_probes(&self, items: Vec<ProbeInput>) -> usize {
         self.enqueue_probes_inner(items, None).await
+    }
+
+    /// Enqueue scan-fed probe jobs, tagged so cancelling the scan run can cancel
+    /// only this scan's queued work.
+    pub async fn enqueue_scan_probes(&self, items: Vec<ProbeInput>) -> usize {
+        self.enqueue_probes_inner(items, Some(SCAN_ORIGIN)).await
     }
 
     async fn enqueue_probes_inner(&self, items: Vec<ProbeInput>, origin: Option<&str>) -> usize {
         let Some(queue) = self.queue.get() else {
             return 0;
         };
-        let tracked = origin == Some(SCAN_ORIGIN);
         let mut accepted = 0usize;
         for input in items {
             let c = probe_counters_for(&self.counters, &input.library_id);
-            if tracked && c.cancel_requested.load(Ordering::Relaxed) {
+            if c.cancel_requested.load(Ordering::Acquire) {
                 break;
             }
-            let generation = c.generation.load(Ordering::Relaxed);
+            let generation = c.generation.load(Ordering::Acquire);
+            // Reserve run accounting before awaiting the queue so a fast job
+            // cannot finish before its pending count exists, and an enqueue in
+            // flight keeps finalization waiting through `pending_jobs`.
+            let tracked = {
+                let phase = c.phase.lock().unwrap_or_else(|e| e.into_inner());
+                if *phase == RunPhase::Feeding {
+                    c.enqueued_total.fetch_add(1, Ordering::Release);
+                    c.pending_jobs.fetch_add(1, Ordering::Release);
+                    true
+                } else {
+                    false
+                }
+            };
             let config = serde_json::to_value(ProbeJobConfig {
                 library_id: input.library_id.to_string(),
                 generation,
-                origin,
+                origin: origin.map(str::to_owned),
+                tracked,
             })
             .unwrap_or(serde_json::Value::Null);
             let request = EnqueueRequest::new(JOB_KIND)
                 .subject(Some(input.item_id.to_string()))
                 .config(config)
                 .dedupe_key(Some(format!("{JOB_KIND}:{}", input.item_id)));
-            match queue.enqueue(request).await {
-                Ok(outcome) => {
-                    if outcome.is_created() {
-                        if tracked {
-                            c.enqueued_total.fetch_add(1, Ordering::Relaxed);
-                            c.pending_jobs.fetch_add(1, Ordering::Relaxed);
-                        }
-                        accepted += 1;
-                    }
+            let created = match queue.enqueue(request).await {
+                Ok(outcome) => outcome.is_created(),
+                Err(QueueError::Full) => {
+                    self.rollback_tracked_enqueue(&c, &input.library_id, tracked)
+                        .await;
+                    break;
                 }
-                Err(QueueError::Full) => break,
                 Err(error) => {
+                    self.rollback_tracked_enqueue(&c, &input.library_id, tracked)
+                        .await;
                     tracing::warn!(item_id = %input.item_id, error = %error, "probe enqueue failed");
+                    continue;
                 }
+            };
+            if created {
+                accepted += 1;
+            } else {
+                self.rollback_tracked_enqueue(&c, &input.library_id, tracked)
+                    .await;
             }
         }
         accepted
     }
 
+    async fn rollback_tracked_enqueue(
+        &self,
+        c: &Arc<ProbeCounters>,
+        library_id: &LibraryId,
+        tracked: bool,
+    ) {
+        if !tracked {
+            return;
+        }
+        {
+            let phase = c.phase.lock().unwrap_or_else(|e| e.into_inner());
+            if *phase != RunPhase::Idle {
+                c.enqueued_total.fetch_sub(1, Ordering::Release);
+                let _ = c
+                    .pending_jobs
+                    .try_update(Ordering::Release, Ordering::Relaxed, |v| {
+                        Some(v.saturating_sub(1))
+                    });
+            }
+        }
+        probe_maybe_finalize(
+            &self.counters,
+            library_id,
+            &self.write_actor,
+            self.events.as_ref(),
+        )
+        .await;
+    }
+
     /// Cancel the active scan probe run: transition this scan's queued jobs to
     /// `cancelled`, signal a running bulk job to stop promptly, and finalize as
-    /// `cancelled` once nothing remains pending. Remaining candidates stay pending.
+    /// `cancelled` once the run is sealed and nothing remains pending. Remaining
+    /// candidates stay durably pending.
     pub async fn cancel_run(&self, library_id: &LibraryId) {
         let c = probe_counters_for(&self.counters, library_id);
-        let (active, generation) = {
-            let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-            c.cancel_requested.store(true, Ordering::SeqCst);
-            c.feeding.store(false, Ordering::SeqCst);
-            (
-                c.run_active.load(Ordering::SeqCst),
-                c.generation.load(Ordering::Relaxed),
-            )
+        c.cancel_requested.store(true, Ordering::Release);
+        let active = c.is_active();
+        let generation = if active {
+            Some(c.generation.load(Ordering::Acquire))
+        } else {
+            None
         };
-        // While local counters are inactive, a recovered bulk job may already
-        // be queued or running after a restart; cancel by library scope so it
-        // cannot start probing after the operator asked to stop.
-        let generation_filter = active.then_some(generation);
         let mut cancelled_any = false;
         if let Some(queue) = self.queue.get() {
             match models::job::find_active_scan_probe_jobs(
                 &self.pool,
                 SCAN_ORIGIN,
                 library_id.as_str(),
-                generation_filter,
+                generation,
             )
             .await
             {
@@ -476,8 +397,8 @@ impl ProbeService {
                             Ok(job) if job.status == crate::JobStatus::Cancelled => {
                                 if row.status == crate::JobStatus::Queued {
                                     let _ = c.pending_jobs.try_update(
-                                        Ordering::SeqCst,
-                                        Ordering::SeqCst,
+                                        Ordering::Release,
+                                        Ordering::Relaxed,
                                         |v| Some(v.saturating_sub(1)),
                                     );
                                 }
@@ -500,16 +421,20 @@ impl ProbeService {
             }
         }
         if active {
-            probe_maybe_finalize(&self.counters, library_id, &self.write_actor).await;
+            probe_maybe_finalize(
+                &self.counters,
+                library_id,
+                &self.write_actor,
+                self.events.as_ref(),
+            )
+            .await;
         } else if cancelled_any {
-            // A recovered job was cancelled before it adopted the process
-            // counters; close the crash-leftover running status here.
             self.write_probe_status_if_running(library_id, "cancelled")
                 .await;
         }
     }
 
-    async fn write_probe_status_if_running(&self, library_id: &LibraryId, status: &str) {
+    pub(super) async fn write_probe_status_if_running(&self, library_id: &LibraryId, status: &str) {
         let (tx, rx) = oneshot::channel();
         let _ = self
             .write_actor
@@ -566,111 +491,125 @@ impl ProbeService {
 
     /// Execute one queued `probe` job for one item.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
+        let config: ProbeJobConfig = serde_json::from_value(ctx.config.clone())
+            .map_err(|e| JobError::new(format!("invalid probe job config: {e}")))?;
+        let library_id = LibraryId::parse_str(&config.library_id)
+            .map_err(|e| JobError::new(format!("invalid probe library id: {e}")))?;
+        let generation = config.generation;
+        let tracked = config.tracked;
+
+        // Arm the reservation guard before any fallible work so an early return
+        // or panic always releases `pending_jobs` for this run.
+        let candidate = probe_counters_for(&self.counters, &library_id);
+        let mut tracked_guard =
+            if tracked && candidate.generation.load(Ordering::Acquire) == generation {
+                Some(TrackedJobGuard::new(
+                    self,
+                    Arc::clone(&candidate),
+                    library_id.clone(),
+                    generation,
+                ))
+            } else {
+                None
+            };
+
         let subject = ctx
             .subject
             .as_deref()
             .ok_or_else(|| JobError::new("probe job requires an item subject"))?;
         let item_id = ItemId::parse_str(subject).map_err(|e| JobError::new(e.to_string()))?;
-        let tracked =
-            ctx.config.get("origin").and_then(serde_json::Value::as_str) == Some(SCAN_ORIGIN);
-        let generation = ctx
-            .config
-            .get("generation")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
         let item = models::media_item::find_by_id(&self.pool, item_id.clone())
             .await
             .map_err(|e| JobError::new(format!("load media item: {e}")))?;
         let lid = item.library_id.clone();
         let c = probe_counters_for(&self.counters, &lid);
-        if tracked {
-            if generation != c.generation.load(Ordering::Relaxed) {
-                // A newer scan reset the counters — this job is stale. The reset
-                // zeroed pending_jobs for the new run, so this old task must not
-                // decrement it or finalize the new run.
-                return Ok(JobOutcome {
-                    summary: Some("skipped — superseded by a newer scan".to_owned()),
-                });
-            }
-            if ctx.is_cancelled() {
-                finish_probe_job(&self.counters, &lid, &self.write_actor).await;
-                return Ok(JobOutcome {
-                    summary: Some("probe cancelled".to_owned()),
-                });
-            }
+        if generation != c.generation.load(Ordering::Acquire) {
+            // A newer scan reset the counters — this job is stale. The reset
+            // zeroed pending_jobs for the new run, so this old task must not
+            // decrement it or finalize the new run.
+            return Ok(JobOutcome {
+                summary: Some("skipped — superseded by a newer scan".to_owned()),
+            });
         }
-
-        let input = ProbeInput {
-            library_id: lid.clone(),
-            item_id: item.id.clone(),
-            path: item.path.clone(),
-            mtime: item.mtime,
-            size: item.size,
-        };
-        let outcome = self
-            .probe_input(input, ctx.cancel.cancellation_token())
-            .await;
-
-        if !tracked {
-            return match outcome {
-                ProbeOutcome::Probed => Ok(JobOutcome {
-                    summary: Some("probed".to_owned()),
-                }),
-                ProbeOutcome::AlreadyFresh => Ok(JobOutcome {
-                    summary: Some("already fresh".to_owned()),
-                }),
-                ProbeOutcome::Failed(failure) => Err(JobError::new(failure.reason)),
-                ProbeOutcome::Cancelled => Ok(JobOutcome {
-                    summary: Some("probe cancelled".to_owned()),
-                }),
-            };
-        }
-
-        // A cancelled probe is not a failure: a later pass retries the item.
-        if matches!(&outcome, ProbeOutcome::Cancelled) {
-            finish_probe_job(&self.counters, &lid, &self.write_actor).await;
+        if ctx.is_cancelled() {
+            if let Some(guard) = tracked_guard.take() {
+                guard.finish().await;
+            }
             return Ok(JobOutcome {
                 summary: Some("probe cancelled".to_owned()),
             });
         }
-        match &outcome {
-            ProbeOutcome::Probed => {
-                c.probed.fetch_add(1, Ordering::Relaxed);
-            }
-            ProbeOutcome::AlreadyFresh => {
-                c.already_fresh.fetch_add(1, Ordering::Relaxed);
-            }
-            ProbeOutcome::Failed(failure) => {
-                c.failed.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!(
-                    item_id = %failure.item_id,
-                    path = %failure.path,
-                    error = %failure.reason,
-                    "probe failed"
-                );
-            }
-            // Unreachable (early return above); required for exhaustiveness.
-            ProbeOutcome::Cancelled => {}
-        }
 
-        let done = c.total_processed.fetch_add(1, Ordering::Relaxed) + 1;
-        let total = c.enqueued_total.load(Ordering::Relaxed);
-        let interval = crate::util::progress_interval(done);
-        if (done.is_multiple_of(interval) || done >= total)
-            && self.events.is_some()
-            && let Some(bus) = &self.events
-        {
-            bus.publish(&ProbeBatchProgress {
-                library_id: lid.clone(),
-                done,
-                total,
-                probed: c.probed.load(Ordering::Relaxed),
-                already_fresh: c.already_fresh.load(Ordering::Relaxed),
-                failed: c.failed.load(Ordering::Relaxed),
-            })
+        let outcome = self
+            .probe_input(
+                ProbeInput {
+                    library_id: lid.clone(),
+                    item_id: item.id.clone(),
+                    path: item.path.clone(),
+                    mtime: item.mtime,
+                    size: item.size,
+                },
+                ctx.cancel.cancellation_token(),
+            )
             .await;
+        // A cancelled probe is not a failure: a later pass retries the item.
+        if matches!(&outcome, ProbeOutcome::Cancelled) {
+            if let Some(guard) = tracked_guard.take() {
+                guard.finish().await;
+            }
+            return Ok(JobOutcome {
+                summary: Some("probe cancelled".to_owned()),
+            });
         }
-        finish_probe_job(&self.counters, &lid, &self.write_actor).await;
+        if tracked {
+            match &outcome {
+                ProbeOutcome::Probed => {
+                    c.probed.fetch_add(1, Ordering::Release);
+                }
+                ProbeOutcome::AlreadyFresh => {
+                    c.already_fresh.fetch_add(1, Ordering::Release);
+                }
+                ProbeOutcome::Failed(failure) => {
+                    c.failed.fetch_add(1, Ordering::Release);
+                    tracing::warn!(
+                        item_id = %failure.item_id,
+                        path = %failure.path,
+                        error = %failure.reason,
+                        "probe failed"
+                    );
+                }
+                // Unreachable (early return above); required for exhaustiveness.
+                ProbeOutcome::Cancelled => {}
+            }
+
+            let done = c.total_processed.fetch_add(1, Ordering::Release) + 1;
+            let total = c.enqueued_total.load(Ordering::Acquire);
+            let interval = crate::util::progress_interval(done);
+            if let Some(guard) = tracked_guard.as_mut() {
+                guard.mark_accounted();
+            }
+            // Non-terminal ticks can reach done == total while more enqueueing
+            // or finalization is pending; the UI keys completion off
+            // `run_complete`, and finalization publishes the terminal tick only
+            // after the DB write lands.
+            if (done.is_multiple_of(interval) || done >= total)
+                && let Some(bus) = &self.events
+            {
+                bus.publish(&ProbeBatchProgress {
+                    library_id: lid.clone(),
+                    done,
+                    total,
+                    probed: c.probed.load(Ordering::Relaxed),
+                    already_fresh: c.already_fresh.load(Ordering::Relaxed),
+                    failed: c.failed.load(Ordering::Relaxed),
+                    run_complete: false,
+                })
+                .await;
+            }
+            if let Some(guard) = tracked_guard.take() {
+                guard.finish().await;
+            }
+        }
 
         match outcome {
             ProbeOutcome::Probed => Ok(JobOutcome {
@@ -756,6 +695,7 @@ impl ProbeService {
                     probed: report.probed as u64,
                     already_fresh: report.already_fresh as u64,
                     failed: report.failed as u64,
+                    run_complete: false,
                 })
                 .await;
             }
@@ -1032,73 +972,6 @@ mod tests {
         .expect("insert media item");
 
         (lib.id, item)
-    }
-
-    async fn seed_library_items(
-        pool: &SqlitePool,
-        handle: &mariner_db::write_actor::WriteActorHandle,
-        name: &str,
-        count: usize,
-    ) -> (LibraryId, Vec<media_item::MediaItem>) {
-        let lib = test_support::seed_library(handle, name, LibraryType::Movie, "").await;
-        let t = test_support::now_secs();
-        let items: Vec<models::NewMediaItem> = (0..count)
-            .map(|i| {
-                models::NewMediaItem::builder()
-                    .library_id(lib.id.clone())
-                    .path(format!("/{name}/{i:05}.mkv"))
-                    .size(1_024)
-                    .mtime(t)
-                    .season_id(None)
-                    .episode_number(None)
-                    .album_id(None)
-                    .track_number(None)
-                    .created_at(t)
-                    .updated_at(t)
-                    .build()
-                    .expect("valid NewMediaItem")
-            })
-            .collect();
-        let inserted = media_item::insert_batch(handle, &items)
-            .await
-            .expect("batch insert media items");
-        let mut result = Vec::with_capacity(inserted.len());
-        for row in inserted {
-            let item = media_item::find_by_id(pool, row.id)
-                .await
-                .expect("load inserted item");
-            result.push(item);
-        }
-        (lib.id, result)
-    }
-
-    async fn start_bulk_run(
-        svc: &ProbeService,
-        handle: &mariner_db::write_actor::WriteActorHandle,
-        lib_id: &LibraryId,
-        count: usize,
-    ) -> usize {
-        svc.note_run_started(lib_id);
-        handle
-            .update(
-                mariner_db::write_actor::WritePriority::Low,
-                mariner_db::write_actor::TableName::Libraries,
-                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
-                vec![
-                    mariner_db::write_actor::SqlValue::text("running"),
-                    mariner_db::write_actor::SqlValue::integer(0),
-                    mariner_db::write_actor::SqlValue::integer(count as i64),
-                    mariner_db::write_actor::SqlValue::integer(0),
-                ],
-                vec!["id"],
-                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
-            )
-            .await
-            .expect("stamp probe running");
-        let snapshot_at = test_support::now_secs();
-        let accepted = svc.enqueue_scan_run(lib_id, count, snapshot_at).await;
-        svc.seal_run(lib_id).await;
-        accepted
     }
 
     #[tokio::test]
@@ -1663,6 +1536,363 @@ mod tests {
         }
     }
 
+    async fn wait_inactive(svc: &ProbeService, lib_id: &LibraryId) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while svc.active(lib_id) {
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "probe run never became inactive"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn wait_queue_idle(queue: &crate::services::QueueService) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let summary = queue.summary().await.expect("queue summary");
+            if summary.queued == 0 && summary.running == 0 {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "queue never drained: {summary:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn wait_library_status(
+        pool: &SqlitePool,
+        lib_id: &LibraryId,
+        status: PipelineStatus,
+    ) -> library::Library {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(pool, lib_id.clone())
+                .await
+                .expect("find library");
+            if stored.probe_status == status {
+                return stored;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "probe_status never reached {status:?}; last {:?}",
+                stored.probe_status
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn with_queue_capped(
+        db: &crate::test_support::TestDb,
+        svc: ProbeService,
+        max_queued_jobs: i64,
+    ) -> (ProbeService, crate::services::QueueService) {
+        let blocker = crate::services::Job::new("test_blocker", "Test blocker")
+            .queue(crate::services::QueuePolicy::new())
+            .on(|_ctx| async move { Ok(crate::services::JobOutcome::default()) })
+            .executor();
+        let queue = crate::services::QueueService::new(
+            db.pool.clone(),
+            crate::services::ExecutorRegistry::from_jobs(vec![
+                crate::services::ops::jobs::scheduler::probe_job(svc.clone()),
+                blocker,
+            ]),
+        )
+        .with_write_actor(db.handle.clone())
+        .with_config(crate::services::QueueConfig {
+            max_concurrent: 8,
+            retry_base_seconds: 0,
+        })
+        .with_max_queued_jobs(max_queued_jobs);
+        (svc.with_queue(queue.clone()), queue)
+    }
+
+    async fn fresh_capped_probe(
+        db: &crate::test_support::TestDb,
+        runner: Arc<dyn ProbeRunner>,
+        max_concurrent: usize,
+        max_queued_jobs: i64,
+    ) -> (ProbeService, crate::services::QueueService) {
+        let svc = ProbeService::new_for_test(db.pool.clone(), max_concurrent, db.handle.clone())
+            .await
+            .with_runner(runner);
+        with_queue_capped(db, svc, max_queued_jobs).await
+    }
+
+    async fn setup_library_items(
+        handle: &mariner_db::write_actor::WriteActorHandle,
+        dir: &TempDir,
+        library_name: &str,
+        filenames: &[&str],
+    ) -> (LibraryId, Vec<media_item::MediaItem>) {
+        let t = test_support::now_secs();
+        let lib = test_support::seed_library(handle, library_name, LibraryType::Movie, "").await;
+        let mut items = Vec::with_capacity(filenames.len());
+        for filename in filenames {
+            let file_path = dir.path().join(filename);
+            std::fs::write(&file_path, b"test content").expect("write test file");
+            let meta = std::fs::metadata(&file_path).expect("metadata");
+            let item = media_item::insert(
+                handle,
+                &models::NewMediaItem::builder()
+                    .library_id(lib.id.clone())
+                    .path(file_path.to_string_lossy().to_string())
+                    .size(meta.len() as i64)
+                    .mtime(
+                        meta.modified()
+                            .unwrap()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_secs() as i64,
+                    )
+                    .season_id(None)
+                    .episode_number(None)
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .unwrap(),
+            )
+            .await
+            .expect("insert media item");
+            items.push(item);
+        }
+        (lib.id, items)
+    }
+
+    fn probe_input(lib_id: &LibraryId, item: &media_item::MediaItem) -> ProbeInput {
+        ProbeInput {
+            library_id: lib_id.clone(),
+            item_id: item.id.clone(),
+            path: item.path.clone(),
+            mtime: item.mtime,
+            size: item.size,
+        }
+    }
+
+    async fn stamp_probe_running(
+        handle: &mariner_db::write_actor::WriteActorHandle,
+        lib_id: &LibraryId,
+        total: i64,
+    ) {
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(total),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+    }
+
+    struct GatedOkRunner {
+        gate: Arc<tokio::sync::Semaphore>,
+    }
+
+    #[async_trait::async_trait]
+    impl ProbeRunner for GatedOkRunner {
+        async fn probe(&self, _path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+            let _permit = self
+                .gate
+                .acquire()
+                .await
+                .map_err(|_| ProbeError::Cancelled)?;
+            Ok(ProbedTechnicalInfo::default())
+        }
+    }
+
+    /// A tracked run publishes one terminal tick after the persisted status
+    /// write lands; the earlier done==total tick is not terminal.
+    #[tokio::test]
+    async fn queue_run_publishes_terminal_event_after_status_write() {
+        use crate::events::{EventBus, EventSubscriber, ProbeBatchProgress};
+
+        #[derive(Clone)]
+        struct TerminalCapture {
+            pool: SqlitePool,
+            ticks: Arc<Mutex<Vec<ProbeBatchProgress>>>,
+            terminals: Arc<Mutex<Vec<(ProbeBatchProgress, PipelineStatus)>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
+                self.ticks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(progress.clone());
+                if progress.run_complete {
+                    let stored = library::find_by_id(&self.pool, progress.library_id.clone())
+                        .await
+                        .expect("status at terminal event");
+                    self.terminals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((progress.clone(), stored.probe_status));
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let ticks = Arc::new(Mutex::new(Vec::new()));
+        let terminals = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            pool: pool.clone(),
+            ticks: ticks.clone(),
+            terminals: terminals.clone(),
+        });
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, _queue) = with_queue(&db, svc).await;
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &item)])
+                .await,
+            1
+        );
+        run.seal().await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if !terminals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "terminal probe event never published"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let terminal_snapshot = terminals.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(terminal_snapshot.len(), 1, "exactly one terminal tick");
+        let (terminal, status_at_event) = &terminal_snapshot[0];
+        assert_eq!(terminal.done, 1);
+        assert_eq!(terminal.total, 1);
+        assert!(terminal.run_complete);
+        assert_eq!(
+            *status_at_event,
+            PipelineStatus::Done,
+            "terminal event must follow the persisted status write"
+        );
+
+        let ticks = ticks.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            ticks
+                .iter()
+                .any(|tick| tick.done == tick.total && !tick.run_complete),
+            "the per-item done==total tick must be non-terminal: {ticks:?}"
+        );
+    }
+
+    /// If the persisted status write matches no row, no terminal marker is
+    /// published: the UI must not be told a run finished when the status is
+    /// still non-running.
+    #[tokio::test]
+    async fn queue_run_suppresses_terminal_event_when_status_write_misses() {
+        use crate::events::{EventBus, EventSubscriber, ProbeBatchProgress};
+
+        #[derive(Clone)]
+        struct TerminalCapture {
+            terminals: Arc<Mutex<Vec<ProbeBatchProgress>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
+                if progress.run_complete {
+                    self.terminals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(progress.clone());
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let terminals = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            terminals: terminals.clone(),
+        });
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        // Leave probe_status non-running so the guarded terminal write matches
+        // zero rows.
+        let run = svc.note_run_started(&lib_id);
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &item)])
+                .await,
+            1
+        );
+        run.seal().await;
+        wait_job_status(&queue, JOB_KIND, crate::JobStatus::Succeeded).await;
+
+        assert!(
+            terminals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty(),
+            "terminal tick must not publish when the persisted write matched no row"
+        );
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(stored.probe_status, PipelineStatus::Idle);
+        assert!(svc.active(&lib_id), "failed write keeps the run active");
+    }
+
     /// A tracked run lands on 'done' with its final probe counters.
     #[tokio::test]
     async fn queue_stamps_probe_done_after_run() {
@@ -1681,7 +1911,7 @@ mod tests {
 
         // The orchestrator's sequence: note_run_started, 'running' write with the
         // item total, then enqueue.
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -1696,41 +1926,22 @@ mod tests {
             )
             .await
             .expect("stamp running");
-        svc.enqueue_probes_inner(
-            vec![ProbeInput {
-                library_id: lib_id.clone(),
-                item_id: item.id.clone(),
-                path: item.path.clone(),
-                mtime: item.mtime,
-                size: item.size,
-            }],
-            Some(SCAN_ORIGIN),
-        )
+        svc.enqueue_probes(vec![ProbeInput {
+            library_id: lib_id.clone(),
+            item_id: item.id.clone(),
+            path: item.path.clone(),
+            mtime: item.mtime,
+            size: item.size,
+        }])
         .await;
-        svc.seal_run(&lib_id).await;
+        run.seal().await;
 
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let stored = library::find_by_id(&pool, lib_id.clone())
-                .await
-                .expect("find library");
-            if stored.probe_status == PipelineStatus::Done {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() <= deadline,
-                "probe_status never reached done"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-
-        let stored = library::find_by_id(&pool, lib_id.clone())
-            .await
-            .expect("find");
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
         assert_eq!(stored.probe_status, PipelineStatus::Done);
         assert_eq!(stored.probe_done, 1);
         assert_eq!(stored.probe_total, 1);
         assert_eq!(stored.probe_failed, 0);
+        wait_inactive(&svc, &lib_id).await;
         assert!(!svc.active(&lib_id), "run finalized → not busy");
     }
 
@@ -1978,7 +2189,7 @@ mod tests {
             }));
         let (svc, queue) = with_queue(&db, svc).await;
 
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -1995,27 +2206,33 @@ mod tests {
             .expect("stamp running");
 
         svc.cancel_run(&lib_id).await;
+        let mid = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
         assert_eq!(
-            svc.enqueue_probes_inner(
-                vec![ProbeInput {
-                    library_id: lib_id.clone(),
-                    item_id: item.id.clone(),
-                    path: item.path.clone(),
-                    mtime: item.mtime,
-                    size: item.size,
-                }],
-                Some(SCAN_ORIGIN)
-            )
+            mid.probe_status,
+            PipelineStatus::Running,
+            "cancel while enqueue is open waits for the seal"
+        );
+        assert!(svc.active(&lib_id));
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
             .await,
             0,
             "a cancelled run must not enqueue new probe jobs"
         );
-        let stored = library::find_by_id(&pool, lib_id.clone())
-            .await
-            .expect("find");
+        run.seal().await;
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Cancelled).await;
         assert_eq!(stored.probe_status, PipelineStatus::Cancelled);
         assert_eq!(stored.probe_done, 0);
-        assert_eq!(stored.probe_total, 1);
+        assert_eq!(stored.probe_total, 0);
+        wait_inactive(&svc, &lib_id).await;
         assert!(!svc.active(&lib_id));
         let (rows, _) = queue
             .list(mariner_db::models::job::JobFilter {
@@ -2062,7 +2279,7 @@ mod tests {
             .with_runner(Arc::new(BlockingProbeRunner));
         let (svc, queue) = with_queue(&db, svc).await;
 
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -2078,19 +2295,17 @@ mod tests {
             .await
             .expect("stamp running");
         assert_eq!(
-            svc.enqueue_probes_inner(
-                vec![ProbeInput {
-                    library_id: lib_id.clone(),
-                    item_id: item.id.clone(),
-                    path: item.path.clone(),
-                    mtime: item.mtime,
-                    size: item.size,
-                }],
-                Some(SCAN_ORIGIN)
-            )
+            svc.enqueue_scan_probes(vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
             .await,
             1
         );
+        run.seal().await;
         let id = wait_job_status(&queue, JOB_KIND, crate::JobStatus::Running).await;
 
         svc.cancel_run(&lib_id).await;
@@ -2099,25 +2314,10 @@ mod tests {
             .await
             .expect("cancel running job");
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let stored = library::find_by_id(&pool, lib_id.clone())
-                .await
-                .expect("find library");
-            if stored.probe_status == PipelineStatus::Cancelled {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() <= deadline,
-                "probe_status never reached cancelled"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let stored = library::find_by_id(&pool, lib_id.clone())
-            .await
-            .expect("find");
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Cancelled).await;
         assert_eq!(stored.probe_done, 0);
         assert_eq!(stored.probe_total, 1);
+        wait_inactive(&svc, &lib_id).await;
         assert!(!svc.active(&lib_id));
     }
 
@@ -2172,7 +2372,7 @@ mod tests {
             }));
         let (svc, queue) = with_queue(&db, svc).await;
 
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -2188,27 +2388,25 @@ mod tests {
             .await
             .expect("stamp running");
         let accepted = svc
-            .enqueue_probes_inner(
-                vec![
-                    ProbeInput {
-                        library_id: lib_id.clone(),
-                        item_id: item_a.id.clone(),
-                        path: item_a.path.clone(),
-                        mtime: item_a.mtime,
-                        size: item_a.size,
-                    },
-                    ProbeInput {
-                        library_id: lib_id.clone(),
-                        item_id: item_b.id.clone(),
-                        path: item_b.path.clone(),
-                        mtime: item_b.mtime,
-                        size: item_b.size,
-                    },
-                ],
-                Some(SCAN_ORIGIN),
-            )
+            .enqueue_scan_probes(vec![
+                ProbeInput {
+                    library_id: lib_id.clone(),
+                    item_id: item_a.id.clone(),
+                    path: item_a.path.clone(),
+                    mtime: item_a.mtime,
+                    size: item_a.size,
+                },
+                ProbeInput {
+                    library_id: lib_id.clone(),
+                    item_id: item_b.id.clone(),
+                    path: item_b.path.clone(),
+                    mtime: item_b.mtime,
+                    size: item_b.size,
+                },
+            ])
             .await;
         assert_eq!(accepted, 2);
+        run.seal().await;
 
         tokio::time::timeout(Duration::from_secs(5), started.acquire())
             .await
@@ -2219,25 +2417,10 @@ mod tests {
         svc.cancel_run(&lib_id).await;
         gate.add_permits(1);
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let stored = library::find_by_id(&pool, lib_id.clone())
-                .await
-                .expect("find library");
-            if stored.probe_status == PipelineStatus::Cancelled {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() <= deadline,
-                "probe_status never reached cancelled"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let stored = library::find_by_id(&pool, lib_id.clone())
-            .await
-            .expect("find");
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Cancelled).await;
         assert_eq!(stored.probe_done, 1, "in-flight probe finished");
         assert_eq!(stored.probe_total, 2, "queued probe was skipped");
+        wait_inactive(&svc, &lib_id).await;
         assert!(!svc.active(&lib_id));
 
         let (rows, _) = queue
@@ -2252,6 +2435,697 @@ mod tests {
                 .any(|row| row.status == crate::JobStatus::Cancelled),
             "queued scan probe job should be terminal cancelled"
         );
+    }
+
+    /// A job finishing while the enqueue phase is still open must wait for the
+    /// seal before finalizing; otherwise later candidates would be dropped from
+    /// accounting or the run would stick at running.
+    #[tokio::test]
+    async fn early_job_completion_waits_for_the_enqueue_seal() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) =
+            setup_library_items(&handle, &dir, "early-seal", &["a.mkv", "b.mkv"]).await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 2).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &items[0])])
+                .await,
+            1
+        );
+
+        // The first job finishes before the second candidate is fed and before
+        // the orchestrator seals the run.
+        wait_job_status(&queue, JOB_KIND, crate::JobStatus::Succeeded).await;
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(
+            stored.probe_status,
+            PipelineStatus::Running,
+            "finalization must wait for the seal"
+        );
+        assert!(svc.active(&lib_id));
+
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &items[1])])
+                .await,
+            1
+        );
+        run.seal().await;
+
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 2);
+        assert_eq!(stored.probe_total, 2);
+        assert_eq!(stored.probe_failed, 0);
+        wait_inactive(&svc, &lib_id).await;
+        for item in &items {
+            assert!(
+                models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
+                    .await
+                    .expect("query")
+                    .is_some(),
+                "both accepted items must be probed"
+            );
+        }
+    }
+
+    /// A queue cap smaller than the candidate set finalizes with counters for
+    /// accepted work only, leaves the remainder discoverable, and repeated
+    /// rescans finish every item.
+    #[tokio::test]
+    async fn partial_enqueue_finalizes_accepted_counters_and_rescans_recover_remaining() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) = setup_library_items(
+            &handle,
+            &dir,
+            "partial-enqueue",
+            &["a.mkv", "b.mkv", "c.mkv", "d.mkv", "e.mkv"],
+        )
+        .await;
+
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let mut remaining = items;
+        for (expected_accepted, expected_remaining) in [(2usize, 3usize), (2, 1), (1, 0)] {
+            // A fresh, not-yet-started queue keeps dispatch out of the enqueue
+            // loop, so the cap check sees a stable queued+running count.
+            let (svc, queue) =
+                fresh_capped_probe(&db, Arc::new(GatedOkRunner { gate: gate.clone() }), 4, 2).await;
+            let run = svc.note_run_started(&lib_id);
+            stamp_probe_running(&handle, &lib_id, remaining.len() as i64).await;
+            let tasks: Vec<ProbeInput> = remaining
+                .iter()
+                .map(|item| probe_input(&lib_id, item))
+                .collect();
+            assert_eq!(svc.enqueue_scan_probes(tasks).await, expected_accepted);
+            run.seal().await;
+            gate.add_permits(expected_accepted);
+            queue.start().await.expect("queue starts");
+
+            let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+            assert_eq!(stored.probe_done, expected_accepted as i64);
+            assert_eq!(stored.probe_total, expected_accepted as i64);
+            assert_eq!(stored.probe_failed, 0);
+            wait_inactive(&svc, &lib_id).await;
+            wait_queue_idle(&queue).await;
+            queue.shutdown().await;
+
+            remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
+                .await
+                .expect("probe candidates");
+            assert_eq!(
+                remaining.len(),
+                expected_remaining,
+                "unaccepted items stay discoverable for the next scan"
+            );
+        }
+        assert!(remaining.is_empty(), "repeated rescans probe every item");
+    }
+
+    /// Zero accepted jobs still reaches a terminal `done` state at 0/0/0, and a
+    /// later scan can claim the unprobed items once capacity frees up.
+    #[tokio::test]
+    async fn zero_accepted_run_finalizes_done_and_a_later_scan_recovers() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) =
+            setup_library_items(&handle, &dir, "zero-accepted", &["a.mkv", "b.mkv"]).await;
+
+        let (svc, queue) = fresh_capped_probe(
+            &db,
+            Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }),
+            1,
+            1,
+        )
+        .await;
+
+        // Fill the only queue slot with unrelated queued work before the run.
+        let blocker = queue
+            .enqueue(crate::services::EnqueueRequest::new("test_blocker"))
+            .await
+            .expect("prefill queue");
+        let _blocker_id = match blocker {
+            crate::services::EnqueueOutcome::Created(job) => job.id,
+            crate::services::EnqueueOutcome::Existing(job) => job.id,
+        };
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 2).await;
+        let tasks: Vec<ProbeInput> = items.iter().map(|i| probe_input(&lib_id, i)).collect();
+        assert_eq!(
+            svc.enqueue_scan_probes(tasks).await,
+            0,
+            "a full queue accepts nothing"
+        );
+        run.seal().await;
+
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 0);
+        assert_eq!(stored.probe_total, 0);
+        assert_eq!(stored.probe_failed, 0);
+        wait_inactive(&svc, &lib_id).await;
+
+        // Drain the blocker and stop that queue before the next scan.
+        queue.start().await.expect("queue starts");
+        wait_job_status(&queue, "test_blocker", crate::JobStatus::Succeeded).await;
+        queue.shutdown().await;
+
+        let (svc, queue) = fresh_capped_probe(
+            &db,
+            Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }),
+            1,
+            1,
+        )
+        .await;
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 2).await;
+        let tasks: Vec<ProbeInput> = items.iter().map(|i| probe_input(&lib_id, i)).collect();
+        assert_eq!(svc.enqueue_scan_probes(tasks).await, 1);
+        run.seal().await;
+        queue.start().await.expect("queue starts");
+
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 1);
+        assert_eq!(stored.probe_total, 1);
+        wait_inactive(&svc, &lib_id).await;
+        wait_queue_idle(&queue).await;
+        queue.shutdown().await;
+
+        let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
+            .await
+            .expect("probe candidates");
+        assert_eq!(remaining.len(), 1);
+
+        let (svc, queue) = fresh_capped_probe(
+            &db,
+            Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }),
+            1,
+            1,
+        )
+        .await;
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &remaining[0])])
+                .await,
+            1
+        );
+        run.seal().await;
+        queue.start().await.expect("queue starts");
+
+        wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        wait_inactive(&svc, &lib_id).await;
+        wait_queue_idle(&queue).await;
+        queue.shutdown().await;
+        let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id)
+            .await
+            .expect("probe candidates");
+        assert!(remaining.is_empty(), "later scans probed both items");
+    }
+
+    /// An on-demand probe created while a scan run is open reserves counters on
+    /// that run; the scan's dedupe-coalesced candidate is counted once and the
+    /// job's completion finalizes the run.
+    #[tokio::test]
+    async fn same_generation_on_demand_probe_coalesces_into_the_scan_run() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) = setup_library_items(&handle, &dir, "coalesce", &["a.mkv"]).await;
+
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(GatedOkRunner { gate: gate.clone() }));
+        let (svc, queue) = with_queue_capped(&db, svc, 10).await;
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_probes(vec![probe_input(&lib_id, &items[0])])
+                .await,
+            1,
+            "the on-demand probe reserves the active scan run counters"
+        );
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &items[0])])
+                .await,
+            0,
+            "the scan candidate coalesces with the active on-demand job"
+        );
+        run.seal().await;
+
+        queue.start().await.expect("queue starts");
+        gate.add_permits(1);
+
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 1);
+        assert_eq!(stored.probe_total, 1);
+        assert_eq!(stored.probe_failed, 0);
+        wait_inactive(&svc, &lib_id).await;
+
+        let (rows, _) = queue
+            .list(mariner_db::models::job::JobFilter {
+                kind: Some(JOB_KIND.to_owned()),
+                ..mariner_db::models::job::JobFilter::default()
+            })
+            .await
+            .expect("list jobs");
+        assert_eq!(rows.len(), 1, "coalescing must not create a duplicate job");
+        assert!(
+            models::technical_info::find_optional_by_media_item_id(&pool, items[0].id.clone())
+                .await
+                .expect("query")
+                .is_some(),
+            "the coalesced job probes and stores the item"
+        );
+    }
+
+    /// The terminal probe progress event is published only after the terminal
+    /// DB status and counters are written, so SSE invalidation sees `done`.
+    #[tokio::test]
+    async fn terminal_progress_event_follows_the_terminal_status_write() {
+        use crate::events::{DomainEvent, EventSubscriber, ProbeBatchProgress};
+        use std::sync::Mutex;
+
+        type Seen = Vec<(String, i64, i64, u64, u64)>;
+
+        #[derive(Clone)]
+        struct StatusAtEvent {
+            pool: SqlitePool,
+            lib_id: LibraryId,
+            seen: Arc<Mutex<Seen>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for StatusAtEvent {
+            fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn DomainEvent) {
+                let progress = event
+                    .as_any()
+                    .downcast_ref::<ProbeBatchProgress>()
+                    .expect("downcast");
+                if progress.library_id != self.lib_id {
+                    return;
+                }
+                let stored = library::find_by_id(&self.pool, self.lib_id.clone())
+                    .await
+                    .expect("find library");
+                self.seen.lock().unwrap_or_else(|e| e.into_inner()).push((
+                    stored.probe_status.as_str().to_owned(),
+                    stored.probe_done,
+                    stored.probe_total,
+                    progress.done,
+                    progress.total,
+                ));
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) = setup_library_items(&handle, &dir, "event-order", &["a.mkv"]).await;
+
+        let mut bus = EventBus::new();
+        let recorder = StatusAtEvent {
+            pool: pool.clone(),
+            lib_id: lib_id.clone(),
+            seen: Arc::new(Mutex::new(Vec::new())),
+        };
+        bus.subscribe(recorder.clone());
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, _queue) = with_queue(&db, svc).await;
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &items[0])])
+                .await,
+            1
+        );
+        run.seal().await;
+        wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        wait_inactive(&svc, &lib_id).await;
+
+        let seen = recorder
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let last = seen.last().expect("terminal progress event published");
+        assert_eq!(last.0, "done", "DB status is terminal at event time");
+        assert_eq!(last.1, 1);
+        assert_eq!(last.2, 1);
+        assert_eq!(last.3, 1);
+        assert_eq!(last.4, 1);
+    }
+
+    /// A tracked job that fails before probing (media item load error) still
+    /// releases its reservation and finalizes the run as a processed failure.
+    #[tokio::test]
+    async fn tracked_job_load_failure_releases_reservation_and_finalizes() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) = setup_library_items(&handle, &dir, "load-failure", &["a.mkv"]).await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let (svc, queue) = with_queue_capped(&db, svc, 10).await;
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &items[0])])
+                .await,
+            1
+        );
+        run.seal().await;
+
+        // Remove the item before the job runs so `run_job` exits at the load.
+        media_item::delete(&handle, items[0].id.clone())
+            .await
+            .expect("delete item");
+        queue.start().await.expect("queue starts");
+        wait_job_status(&queue, JOB_KIND, crate::JobStatus::Failed).await;
+
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 1);
+        assert_eq!(stored.probe_total, 1);
+        assert_eq!(stored.probe_failed, 1);
+        wait_inactive(&svc, &lib_id).await;
+    }
+
+    /// Dropping an unsealed run guard still seals and finalizes the run.
+    #[tokio::test]
+    async fn dropping_run_guard_seals_and_finalizes() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) = setup_library_items(&handle, &dir, "guard-seal", &["a.mkv"]).await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let (svc, queue) = with_queue(&db, svc).await;
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &items[0])])
+                .await,
+            1
+        );
+        drop(run);
+
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 1);
+        assert_eq!(stored.probe_total, 1);
+        wait_inactive(&svc, &lib_id).await;
+        wait_queue_idle(&queue).await;
+    }
+
+    /// Cancelling while the enqueue is still open leaves the run open until the
+    /// seal, then finalizes cancelled with the accepted counter total.
+    #[tokio::test]
+    async fn cancel_while_enqueue_open_finalizes_cancelled_with_accepted_total() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, items) =
+            setup_library_items(&handle, &dir, "open-cancel", &["a.mkv", "b.mkv"]).await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let (svc, queue) = with_queue_capped(&db, svc, 10).await;
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 2).await;
+        let tasks: Vec<ProbeInput> = items.iter().map(|i| probe_input(&lib_id, i)).collect();
+        assert_eq!(svc.enqueue_scan_probes(tasks).await, 2);
+
+        svc.cancel_run(&lib_id).await;
+        let mid = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(mid.probe_status, PipelineStatus::Running);
+        assert!(svc.active(&lib_id));
+
+        run.seal().await;
+        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Cancelled).await;
+        assert_eq!(stored.probe_done, 0);
+        assert_eq!(stored.probe_total, 2);
+        assert_eq!(stored.probe_failed, 0);
+        wait_inactive(&svc, &lib_id).await;
+
+        let (rows, _) = queue
+            .list(mariner_db::models::job::JobFilter {
+                kind: Some(JOB_KIND.to_owned()),
+                ..mariner_db::models::job::JobFilter::default()
+            })
+            .await
+            .expect("list jobs");
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|row| row.status == crate::JobStatus::Cancelled),
+            "queued scan jobs cancel while the enqueue phase is open"
+        );
+    }
+
+    /// A failed terminal status write must not publish the terminal progress
+    /// event and must leave the run active rather than claiming done.
+    #[tokio::test]
+    async fn failed_terminal_write_publishes_no_event_and_keeps_run_active() {
+        use crate::events::{DomainEvent, EventSubscriber, ProbeBatchProgress};
+        use std::sync::Mutex;
+
+        #[derive(Clone)]
+        struct CountProbeEvents {
+            count: Arc<Mutex<usize>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for CountProbeEvents {
+            fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, _event: &dyn DomainEvent) {
+                *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, _items) = setup_library_items(&handle, &dir, "failed-write", &["a.mkv"]).await;
+
+        let mut bus = EventBus::new();
+        let events = CountProbeEvents {
+            count: Arc::new(Mutex::new(0)),
+        };
+        bus.subscribe(events.clone());
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, _queue) = with_queue(&db, svc).await;
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 2).await;
+        // Stop accepting writes so the terminal status write fails.
+        handle.shutdown();
+        run.seal().await;
+
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(
+            stored.probe_status,
+            PipelineStatus::Running,
+            "failed write leaves the persisted row untouched"
+        );
+        assert!(
+            svc.active(&lib_id),
+            "failed write leaves the run active for retry or restart recovery"
+        );
+        assert_eq!(
+            *events.count.lock().unwrap_or_else(|e| e.into_inner()),
+            0,
+            "no terminal progress event without a confirmed terminal write"
+        );
+    }
+
+    /// Dropping a finalization future mid-write clears active state instead of
+    /// leaving every later scan rejected as busy.
+    #[tokio::test]
+    async fn aborted_finalization_clears_active_state() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, _items) =
+            setup_library_items(&handle, &dir, "aborted-finalize", &["a.mkv"]).await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let (svc, _queue) = with_queue(&db, svc).await;
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+
+        // Hold the write actor busy so the finalizer parks awaiting its reply.
+        let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (reply_tx, _reply_rx) = tokio::sync::oneshot::channel();
+        handle
+            .send_low(WriteCommand::TestSlowExclusive {
+                duration_ms: 300,
+                started: Some(started_tx),
+                reply: reply_tx,
+            })
+            .await
+            .expect("queue slow writer command");
+        tokio::time::timeout(Duration::from_secs(2), started_rx.recv())
+            .await
+            .expect("slow command should start")
+            .expect("started signal");
+
+        let seal = tokio::spawn(async move { run.seal().await });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let c = probe_counters_for(&svc.counters, &lib_id);
+            if matches!(
+                *c.phase.lock().unwrap_or_else(|e| e.into_inner()),
+                RunPhase::Finalizing
+            ) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "finalization never started"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(svc.active(&lib_id));
+        seal.abort();
+        let _ = seal.await;
+
+        assert!(
+            !svc.active(&lib_id),
+            "aborted finalization must not leave the run active"
+        );
+    }
+
+    async fn seed_library_items(
+        pool: &SqlitePool,
+        handle: &mariner_db::write_actor::WriteActorHandle,
+        name: &str,
+        count: usize,
+    ) -> (LibraryId, Vec<media_item::MediaItem>) {
+        let lib = test_support::seed_library(handle, name, LibraryType::Movie, "").await;
+        let t = test_support::now_secs();
+        let items: Vec<models::NewMediaItem> = (0..count)
+            .map(|i| {
+                models::NewMediaItem::builder()
+                    .library_id(lib.id.clone())
+                    .path(format!("/{name}/{i:05}.mkv"))
+                    .size(1_024)
+                    .mtime(t)
+                    .season_id(None)
+                    .episode_number(None)
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid NewMediaItem")
+            })
+            .collect();
+        let inserted = media_item::insert_batch(handle, &items)
+            .await
+            .expect("batch insert media items");
+        let mut result = Vec::with_capacity(inserted.len());
+        for row in inserted {
+            let item = media_item::find_by_id(pool, row.id)
+                .await
+                .expect("load inserted item");
+            result.push(item);
+        }
+        (lib.id, result)
+    }
+
+    async fn start_bulk_run(
+        svc: &ProbeService,
+        handle: &mariner_db::write_actor::WriteActorHandle,
+        lib_id: &LibraryId,
+        count: usize,
+    ) -> usize {
+        let run = svc.note_run_started(lib_id);
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(0),
+                    mariner_db::write_actor::SqlValue::integer(count as i64),
+                    mariner_db::write_actor::SqlValue::integer(0),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp probe running");
+        let snapshot_at = test_support::now_secs();
+        let accepted = svc.enqueue_scan_run(lib_id, count, snapshot_at).await;
+        run.seal().await;
+        accepted
     }
 
     struct RecordingProbeRunner {
@@ -2550,114 +3424,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovered_bulk_scan_with_no_pending_rows_closes_running_status() {
-        use mariner_db::models::job as job_repo;
-
-        let db = test_support::test_db().await;
-        let pool = db.pool.clone();
-        let handle = db.handle.clone();
-        let (lib_id, items) = seed_library_items(&pool, &handle, "recover-clean", 2).await;
-        let svc = ProbeService::new_for_test(pool.clone(), 2, handle.clone())
-            .await
-            .with_runner(Arc::new(OkProbeRunner {
-                calls: AtomicUsize::new(0),
-            }));
-        let inputs: Vec<ProbeInput> = items
-            .iter()
-            .map(|item| ProbeInput {
-                library_id: lib_id.clone(),
-                item_id: item.id.clone(),
-                path: item.path.clone(),
-                mtime: item.mtime,
-                size: item.size,
-            })
-            .collect();
-        assert_eq!(svc.probe_batch(&inputs).await.probed, 2);
-        let report = svc.probe_batch(&inputs).await;
-        assert_eq!(report.already_fresh, 2);
-
-        let queue = crate::services::QueueService::new(
-            pool.clone(),
-            crate::services::ExecutorRegistry::from_jobs(vec![
-                crate::services::ops::jobs::scheduler::probe_scan_job(svc.clone()),
-            ]),
-        )
-        .with_write_actor(db.handle.clone())
-        .with_config(crate::services::QueueConfig {
-            max_concurrent: 8,
-            retry_base_seconds: 0,
-        });
-        let _svc = svc.with_queue(queue.clone());
-
-        handle
-            .update(
-                mariner_db::write_actor::WritePriority::Low,
-                mariner_db::write_actor::TableName::Libraries,
-                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
-                vec![
-                    mariner_db::write_actor::SqlValue::text("running"),
-                    mariner_db::write_actor::SqlValue::integer(0),
-                    mariner_db::write_actor::SqlValue::integer(2),
-                    mariner_db::write_actor::SqlValue::integer(0),
-                ],
-                vec!["id"],
-                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
-            )
-            .await
-            .expect("stamp stuck running");
-
-        let now = test_support::now_secs();
-        let job = job_repo::insert(
-            &db.handle,
-            &job_repo::NewJob {
-                id: crate::JobId::new(),
-                kind: SCAN_JOB_KIND.to_owned(),
-                subject: Some(lib_id.to_string()),
-                config: serde_json::json!({
-                    "library_id": lib_id.to_string(),
-                    "generation": 0,
-                    "origin": SCAN_ORIGIN,
-                    "snapshot_at": now,
-                    "total": 2,
-                })
-                .to_string(),
-                priority: 100,
-                available_at: now,
-                max_attempts: 0,
-                max_interruptions: 2,
-                dedupe_key: None,
-                owner_user_id: None,
-                created_at: now,
-            },
-        )
-        .await
-        .expect("insert scan job");
-        job_repo::claim_next(&pool, &db.handle, &[SCAN_JOB_KIND], now)
-            .await
-            .expect("claim")
-            .expect("claimed");
-        let recovery = queue.start().await.expect("queue starts");
-        assert_eq!(recovery.requeued, 1);
-
-        let stored = wait_library_probe_status(&pool, &lib_id, PipelineStatus::Done).await;
-        assert_eq!(stored.probe_done, 2);
-        assert_eq!(stored.probe_total, 2);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let row = queue.get(&job.id).await.expect("job row");
-            if row.status == crate::JobStatus::Succeeded {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() <= deadline,
-                "recovered empty scan job never succeeded: {:?}",
-                row.status
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-
-    #[tokio::test]
     async fn scan_jobs_share_probe_concurrency_limit_across_libraries() {
         struct CountingRunner {
             active: Arc<AtomicUsize>,
@@ -2756,9 +3522,12 @@ mod tests {
         let stored = library::find_by_id(&pool, lib_id.clone())
             .await
             .expect("find library");
-        assert_eq!(stored.probe_status, PipelineStatus::Cancelled);
+        assert_eq!(stored.probe_status, PipelineStatus::Done);
         assert_eq!(stored.probe_done, 0);
-        assert_eq!(stored.probe_total, 3, "stamped total preserved");
+        assert_eq!(
+            stored.probe_total, 0,
+            "zero accepted work reported honestly"
+        );
         assert_eq!(
             svc.scan_candidate_count(&lib_id).await.expect("count"),
             3,
@@ -2829,7 +3598,7 @@ mod tests {
         let svc = svc.with_queue(queue.clone());
         let now = test_support::now_secs();
         let future_snapshot = now + 7_200;
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -2847,7 +3616,7 @@ mod tests {
             .await
             .expect("stamp running");
         assert_eq!(svc.enqueue_scan_run(&lib_id, 2, future_snapshot).await, 1);
-        svc.seal_run(&lib_id).await;
+        run.seal().await;
         queue.start().await.expect("queue starts");
         let stored = wait_library_probe_status(&pool, &lib_id, PipelineStatus::Done).await;
         assert_eq!(stored.probe_done, 2);
@@ -2886,7 +3655,7 @@ mod tests {
             retry_base_seconds: 0,
         });
         let svc = svc.with_queue(queue.clone());
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -2905,7 +3674,7 @@ mod tests {
             .expect("stamp running");
         let snapshot_at = test_support::now_secs();
         assert_eq!(svc.enqueue_scan_run(&lib_id, 2, snapshot_at).await, 1);
-        svc.seal_run(&lib_id).await;
+        run.seal().await;
 
         // Resolve one candidate through an on-demand batch before the queued
         // scan job runs; the snapshot still contained both candidates.
@@ -2951,7 +3720,7 @@ mod tests {
             retry_base_seconds: 0,
         });
         let svc = svc.with_queue(queue.clone());
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -2973,7 +3742,7 @@ mod tests {
                 .await,
             1
         );
-        svc.seal_run(&lib_id).await;
+        run.seal().await;
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -3011,7 +3780,7 @@ mod tests {
                 calls: AtomicUsize::new(0),
             }));
         let (svc, queue) = with_queue(&db, svc).await;
-        svc.note_run_started(&lib_id);
+        let run = svc.note_run_started(&lib_id);
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -3060,7 +3829,7 @@ mod tests {
         assert_eq!(stored.probe_status, PipelineStatus::Running);
         assert!(svc.active(&lib_id));
 
-        svc.seal_run(&lib_id).await;
+        run.seal().await;
         let stored = wait_library_probe_status(&pool, &lib_id, PipelineStatus::Done).await;
         assert_eq!(stored.probe_done, 1);
         assert_eq!(stored.probe_total, 1);
@@ -3117,59 +3886,6 @@ mod tests {
         assert_eq!(progress.total, 3);
         assert_eq!(progress.probed, 3);
         assert_eq!(progress.failed, 0);
-    }
-
-    #[tokio::test]
-    async fn on_demand_probe_does_not_mutate_active_scan_counters() {
-        let db = test_support::test_db().await;
-        let pool = db.pool.clone();
-        let handle = db.handle.clone();
-        let (lib_id, items) = seed_library_items(&pool, &handle, "ondemand-counters", 1).await;
-        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
-            .await
-            .with_runner(Arc::new(OkProbeRunner {
-                calls: AtomicUsize::new(0),
-            }));
-        let (svc, queue) = with_queue(&db, svc).await;
-        svc.note_run_started(&lib_id);
-        let c = probe_counters_for(&svc.counters, &lib_id);
-        let item = items[0].clone();
-        assert_eq!(
-            svc.enqueue_probes(vec![ProbeInput {
-                library_id: lib_id.clone(),
-                item_id: item.id.clone(),
-                path: item.path.clone(),
-                mtime: item.mtime,
-                size: item.size,
-            }])
-            .await,
-            1
-        );
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let (rows, _) = queue
-                .list(mariner_db::models::job::JobFilter {
-                    kind: Some(JOB_KIND.to_owned()),
-                    ..mariner_db::models::job::JobFilter::default()
-                })
-                .await
-                .expect("list jobs");
-            if rows
-                .iter()
-                .any(|job| job.status == crate::JobStatus::Succeeded)
-            {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() <= deadline,
-                "on-demand job never succeeded"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(c.enqueued_total.load(Ordering::SeqCst), 0);
-        assert_eq!(c.pending_jobs.load(Ordering::SeqCst), 0);
-        assert_eq!(c.total_processed.load(Ordering::SeqCst), 0);
-        svc.cancel_run(&lib_id).await;
     }
 
     #[tokio::test]
@@ -3266,111 +3982,6 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-    }
-
-    #[tokio::test]
-    async fn recovered_probe_scan_does_not_clobber_a_newer_run() {
-        use mariner_db::models::job as job_repo;
-
-        let db = test_support::test_db().await;
-        let pool = db.pool.clone();
-        let handle = db.handle.clone();
-        let (lib_id, items) = seed_library_items(&pool, &handle, "race-movies", 2).await;
-        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
-            .await
-            .with_runner(Arc::new(OkProbeRunner {
-                calls: AtomicUsize::new(0),
-            }));
-        let queue = crate::services::QueueService::new(
-            pool.clone(),
-            crate::services::ExecutorRegistry::from_jobs(vec![
-                crate::services::ops::jobs::scheduler::probe_scan_job(svc.clone()),
-            ]),
-        )
-        .with_write_actor(db.handle.clone())
-        .with_config(crate::services::QueueConfig {
-            max_concurrent: 8,
-            retry_base_seconds: 0,
-        });
-        let svc = svc.with_queue(queue.clone());
-
-        let now = test_support::now_secs();
-        let job = job_repo::insert(
-            &db.handle,
-            &job_repo::NewJob {
-                id: crate::JobId::new(),
-                kind: SCAN_JOB_KIND.to_owned(),
-                subject: Some(lib_id.to_string()),
-                config: serde_json::json!({
-                    "library_id": lib_id.to_string(),
-                    "generation": 0,
-                    "origin": SCAN_ORIGIN,
-                    "snapshot_at": now,
-                    "total": 2,
-                })
-                .to_string(),
-                priority: 100,
-                available_at: now,
-                max_attempts: 0,
-                max_interruptions: 2,
-                dedupe_key: None,
-                owner_user_id: None,
-                created_at: now,
-            },
-        )
-        .await
-        .expect("insert old scan job");
-        job_repo::claim_next(&pool, &db.handle, &[SCAN_JOB_KIND], now)
-            .await
-            .expect("claim")
-            .expect("claimed");
-
-        // A newer scan starts before the recovered job is dispatched.
-        svc.note_run_started(&lib_id);
-        handle
-            .update(
-                mariner_db::write_actor::WritePriority::Low,
-                mariner_db::write_actor::TableName::Libraries,
-                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
-                vec![
-                    mariner_db::write_actor::SqlValue::text("running"),
-                    mariner_db::write_actor::SqlValue::integer(0),
-                    mariner_db::write_actor::SqlValue::integer(1),
-                    mariner_db::write_actor::SqlValue::integer(0),
-                ],
-                vec!["id"],
-                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
-            )
-            .await
-            .expect("stamp newer run");
-        let c = probe_counters_for(&svc.counters, &lib_id);
-        let new_generation = c.generation.load(Ordering::Relaxed);
-
-        queue.start().await.expect("queue starts");
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let row = queue.get(&job.id).await.expect("job row");
-            if row.status == crate::JobStatus::Succeeded {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() <= deadline,
-                "old scan job never settled: {:?}",
-                row.status
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(c.generation.load(Ordering::Relaxed), new_generation);
-        assert!(c.run_active.load(Ordering::SeqCst));
-        assert_eq!(c.enqueued_total.load(Ordering::SeqCst), 0);
-        assert_eq!(c.pending_jobs.load(Ordering::SeqCst), 0);
-        let stored = library::find_by_id(&pool, lib_id.clone())
-            .await
-            .expect("find library");
-        assert_eq!(stored.probe_status, PipelineStatus::Running);
-        assert_eq!(stored.probe_total, 1, "newer run total untouched");
-        assert!(svc.scan_candidate_count(&lib_id).await.expect("count") > 0);
-        let _ = items;
     }
 
     #[tokio::test]
@@ -3513,5 +4124,220 @@ mod tests {
                 "count mismatch at {snapshot_at}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn recovered_bulk_scan_with_no_pending_rows_closes_running_status() {
+        use mariner_db::models::job as job_repo;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib_id, items) = seed_library_items(&pool, &handle, "recover-clean", 2).await;
+        let svc = ProbeService::new_for_test(pool.clone(), 2, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let inputs: Vec<ProbeInput> = items
+            .iter()
+            .map(|item| ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            })
+            .collect();
+        assert_eq!(svc.probe_batch(&inputs).await.probed, 2);
+        let report = svc.probe_batch(&inputs).await;
+        assert_eq!(report.already_fresh, 2);
+
+        let queue = crate::services::QueueService::new(
+            pool.clone(),
+            crate::services::ExecutorRegistry::from_jobs(vec![
+                crate::services::ops::jobs::scheduler::probe_scan_job(svc.clone()),
+            ]),
+        )
+        .with_write_actor(db.handle.clone())
+        .with_config(crate::services::QueueConfig {
+            max_concurrent: 8,
+            retry_base_seconds: 0,
+        });
+        let _svc = svc.with_queue(queue.clone());
+
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(0),
+                    mariner_db::write_actor::SqlValue::integer(2),
+                    mariner_db::write_actor::SqlValue::integer(0),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp stuck running");
+
+        let now = test_support::now_secs();
+        let job = job_repo::insert(
+            &db.handle,
+            &job_repo::NewJob {
+                id: crate::JobId::new(),
+                kind: SCAN_JOB_KIND.to_owned(),
+                subject: Some(lib_id.to_string()),
+                config: serde_json::json!({
+                    "library_id": lib_id.to_string(),
+                    "generation": 0,
+                    "origin": SCAN_ORIGIN,
+                    "snapshot_at": now,
+                    "total": 2,
+                })
+                .to_string(),
+                priority: 100,
+                available_at: now,
+                max_attempts: 0,
+                max_interruptions: 2,
+                dedupe_key: None,
+                owner_user_id: None,
+                created_at: now,
+            },
+        )
+        .await
+        .expect("insert scan job");
+        job_repo::claim_next(&pool, &db.handle, &[SCAN_JOB_KIND], now)
+            .await
+            .expect("claim")
+            .expect("claimed");
+        let recovery = queue.start().await.expect("queue starts");
+        assert_eq!(recovery.requeued, 1);
+
+        let stored = wait_library_probe_status(&pool, &lib_id, PipelineStatus::Done).await;
+        assert_eq!(stored.probe_done, 2);
+        assert_eq!(stored.probe_total, 2);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let row = queue.get(&job.id).await.expect("job row");
+            if row.status == crate::JobStatus::Succeeded {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "recovered empty scan job never succeeded: {:?}",
+                row.status
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn recovered_probe_scan_does_not_clobber_a_newer_run() {
+        use mariner_db::models::job as job_repo;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib_id, items) = seed_library_items(&pool, &handle, "race-movies", 2).await;
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let queue = crate::services::QueueService::new(
+            pool.clone(),
+            crate::services::ExecutorRegistry::from_jobs(vec![
+                crate::services::ops::jobs::scheduler::probe_scan_job(svc.clone()),
+            ]),
+        )
+        .with_write_actor(db.handle.clone())
+        .with_config(crate::services::QueueConfig {
+            max_concurrent: 8,
+            retry_base_seconds: 0,
+        });
+        let svc = svc.with_queue(queue.clone());
+
+        let now = test_support::now_secs();
+        let job = job_repo::insert(
+            &db.handle,
+            &job_repo::NewJob {
+                id: crate::JobId::new(),
+                kind: SCAN_JOB_KIND.to_owned(),
+                subject: Some(lib_id.to_string()),
+                config: serde_json::json!({
+                    "library_id": lib_id.to_string(),
+                    "generation": 0,
+                    "origin": SCAN_ORIGIN,
+                    "snapshot_at": now,
+                    "total": 2,
+                })
+                .to_string(),
+                priority: 100,
+                available_at: now,
+                max_attempts: 0,
+                max_interruptions: 2,
+                dedupe_key: None,
+                owner_user_id: None,
+                created_at: now,
+            },
+        )
+        .await
+        .expect("insert old scan job");
+        job_repo::claim_next(&pool, &db.handle, &[SCAN_JOB_KIND], now)
+            .await
+            .expect("claim")
+            .expect("claimed");
+
+        // A newer scan starts before the recovered job is dispatched.
+        let run = svc.note_run_started(&lib_id);
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(0),
+                    mariner_db::write_actor::SqlValue::integer(1),
+                    mariner_db::write_actor::SqlValue::integer(0),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp newer run");
+        let c = probe_counters_for(&svc.counters, &lib_id);
+        let new_generation = c.generation.load(Ordering::Acquire);
+
+        queue.start().await.expect("queue starts");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let row = queue.get(&job.id).await.expect("job row");
+            if row.status == crate::JobStatus::Succeeded {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "old scan job never settled: {:?}",
+                row.status
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(c.generation.load(Ordering::Acquire), new_generation);
+        assert!(svc.active(&lib_id));
+        assert_eq!(c.enqueued_total.load(Ordering::Acquire), 0);
+        assert_eq!(c.pending_jobs.load(Ordering::Acquire), 0);
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(stored.probe_status, PipelineStatus::Running);
+        assert_eq!(stored.probe_total, 1, "newer run total untouched");
+        assert!(svc.scan_candidate_count(&lib_id).await.expect("count") > 0);
+        let _ = items;
+
+        run.seal().await;
     }
 }

@@ -1,6 +1,9 @@
 use super::*;
-use crate::test_support::{now_secs, seed_user, test_db};
-use crate::{JobId, JobRunId, JobStatus, ProgressUnit, WaitingReason};
+use crate::test_support::{
+    SeedMediaMetadata, now_secs, seed_library, seed_media_item, seed_media_metadata_with,
+    seed_user, test_db,
+};
+use crate::{JobId, JobRunId, JobStatus, LibraryType, ProgressUnit, WaitingReason};
 
 /// A deterministic job row: callers control priority/availability/creation
 /// order so claim-ordering assertions are not clock-dependent.
@@ -431,6 +434,18 @@ async fn list_and_count_apply_the_same_filters() {
     let db = test_db().await;
     let now = now_secs();
     let user = seed_user(&db.handle, "queue-viewer", false).await;
+    let library = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let item = seed_media_item(&db.handle, &library.id, "/movies/queue-status.mkv").await;
+    seed_media_metadata_with(
+        &db.handle,
+        &item.id,
+        "Queue status title",
+        SeedMediaMetadata {
+            status: Some("Released".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
     insert(&db.handle, &new_job("download", 0, now, now - 3, None))
         .await
         .expect("a");
@@ -439,6 +454,7 @@ async fn list_and_count_apply_the_same_filters() {
         .expect("b");
     let mut owned = new_job("warm_subtitles", 0, now, now - 1, None);
     owned.owner_user_id = Some(user.id.clone());
+    owned.subject = Some(item.id.to_string());
     let owned = insert(&db.handle, &owned).await.expect("owned");
 
     let by_kind = JobFilter {
@@ -454,18 +470,36 @@ async fn list_and_count_apply_the_same_filters() {
     };
     let rows = list(&db.pool, &by_owner).await.unwrap();
     assert_eq!(rows.len(), 1);
+    assert_eq!(count(&db.pool, &by_owner).await.unwrap(), 1);
     assert_eq!(rows[0].id, owned.id);
+    assert_eq!(rows[0].subject_title.as_deref(), Some("Queue status title"));
 
     let by_status = JobFilter {
         status: Some(JobStatus::Queued),
         ..Default::default()
     };
+    let rows = list(&db.pool, &by_status).await.unwrap();
+    assert_eq!(rows.len(), 3);
     assert_eq!(count(&db.pool, &by_status).await.unwrap(), 3);
+    assert_eq!(rows[0].id, owned.id);
+    assert_eq!(rows[0].subject_title.as_deref(), Some("Queue status title"));
     let by_terminal = JobFilter {
         status: Some(JobStatus::Failed),
         ..Default::default()
     };
+    assert!(list(&db.pool, &by_terminal).await.unwrap().is_empty());
     assert_eq!(count(&db.pool, &by_terminal).await.unwrap(), 0);
+
+    let combined = JobFilter {
+        status: Some(JobStatus::Queued),
+        kind: Some("warm_subtitles".to_owned()),
+        owner_user_id: Some(user.id.clone()),
+        ..Default::default()
+    };
+    let rows = list(&db.pool, &combined).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(count(&db.pool, &combined).await.unwrap(), 1);
+    assert_eq!(rows[0].id, owned.id);
 
     let all = list(&db.pool, &JobFilter::default()).await.unwrap();
     assert_eq!(all[0].id, owned.id);

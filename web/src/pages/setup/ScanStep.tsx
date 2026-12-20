@@ -23,7 +23,14 @@ export function ScanStep({
 }) {
   const { phase } = state;
   const walking = phase === "walk";
-  const complete = phase === "complete" || phase === "finishing";
+  const finishing = phase === "finishing";
+  const cancelled = state.cancelled === true;
+  const terminal = phase === "complete";
+  // Only an authoritative complete state renders completion labels/checkmarks;
+  // finishing (background pools active) stays in progress, while cancelled is
+  // terminal without being complete.
+  const complete = terminal && !cancelled;
+  const inProgress = !terminal;
 
   const enrichDone = state.enrichDone ?? 0;
   const enrichTotal = state.enrichTotal ?? 0;
@@ -36,15 +43,25 @@ export function ScanStep({
   const { enrichElapsed, probeElapsed } = phasesElapsed(state);
 
   const percent = complete ? 100 : 0;
-  const indeterminate = !complete && (phase === "idle" || walking);
+  const indeterminate = inProgress && (phase === "idle" || walking || finishing);
 
   const itemsFound = state.itemsAdded ?? state.filesFound ?? 0;
 
+  const heading = complete
+    ? strings.setup.scanComplete
+    : cancelled
+      ? strings.setup.scanCancelled
+      : strings.setup.scanning;
   const phaseLine = complete
     ? strings.setup.phaseCompleteCount(itemsFound)
-    : walking
-      ? strings.setup.phaseFinding(state.filesFound ?? 0)
-      : strings.setup.phasePreparing;
+    : cancelled
+      ? strings.setup.phaseCancelled
+      : finishing
+        ? strings.setup.phaseFinishing
+        : walking
+          ? strings.setup.phaseFinding(state.filesFound ?? 0)
+          : strings.setup.phasePreparing;
+  const showPoolSummary = finishing || complete;
 
   const issues = state.issues ?? 0;
   const startFailureCount = startFailures.length;
@@ -52,47 +69,65 @@ export function ScanStep({
   return (
     <div className="mt-8 space-y-4">
       <h1 className="text-headline-md font-headline-md text-on-surface">
-        {complete ? strings.setup.scanComplete : strings.setup.scanning}
+        {heading}
       </h1>
 
       <div className="flex items-baseline justify-between gap-2">
-        <p className="flex items-center gap-2 text-sm text-on-surface-variant">
-          {!complete && <Loader2 className="h-4 w-4 animate-spin text-accent-sea-glass" aria-hidden="true" />}
+        {/* Persistent live region: phase transitions announce, while per-tick
+            walk counts stay silent. */}
+        <p
+          role="status"
+          aria-live={walking ? "off" : "polite"}
+          className="flex items-center gap-2 text-sm text-on-surface-variant"
+        >
+          {inProgress && <Loader2 className="h-4 w-4 animate-spin text-accent-sea-glass" aria-hidden="true" />}
           {phaseLine}
         </p>
         {!indeterminate && <p className="text-numeral-data text-accent-sea-glass">{percent}%</p>}
       </div>
       <Progress value={percent} indeterminate={indeterminate} className="h-2" />
 
-      {complete && (
+      {showPoolSummary && (
         <div className="space-y-1 rounded-lg border border-outline-variant/30 bg-surface-container px-4 py-3 text-xs text-on-surface-variant">
           {enrichTotal > 0 && (
             <p className="flex items-center gap-1.5">
-              {enrichDone >= enrichTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
-              {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)}
+              {complete ? (
+                <Check className="h-3 w-3 text-accent-sea-glass" aria-hidden="true" />
+              ) : (
+                <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
+              )}
+              {complete
+                ? strings.scan.bgMetadataComplete(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
+                : strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)}
             </p>
           )}
           {/* Show-first (TV) episodes-written line, shown whenever any library
               reported episodes — a mixed movie+TV scan shows both this and the
               item line above (gating on isShowFirstRun alone would hide it when
-              movies are present). The terminal marker flips the spinner to a
-              check. */}
+              movies are present). Only the terminal complete state flips the
+              spinner to a check. */}
           {enrichEpisodesWritten !== undefined && enrichEpisodesWritten > 0 && (
             <p className="flex items-center gap-1.5">
-              {phase === "complete" ? (
-                <Check className="h-3 w-3 text-accent-sea-glass" />
+              {complete ? (
+                <Check className="h-3 w-3 text-accent-sea-glass" aria-hidden="true" />
               ) : (
-                <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
+                <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
               )}
-              {phase === "complete"
+              {complete
                 ? strings.scan.bgEpisodesComplete(enrichEpisodesWritten, enrichElapsed)
                 : strings.scan.bgEpisodes(enrichEpisodesWritten, enrichElapsed)}
             </p>
           )}
           {probeTotal > 0 && (
             <p className="flex items-center gap-1.5">
-              {probeDone >= probeTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
-              {strings.scan.bgProbe(probeDone, probeTotal, probeElapsed)}
+              {complete ? (
+                <Check className="h-3 w-3 text-accent-sea-glass" aria-hidden="true" />
+              ) : (
+                <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
+              )}
+              {complete
+                ? strings.scan.bgProbeComplete(probeDone, probeTotal, probeElapsed)
+                : strings.scan.bgProbe(probeDone, probeTotal, probeElapsed)}
             </p>
           )}
         </div>
@@ -140,20 +175,22 @@ export function ScanStep({
         </ul>
       )}
 
-      {complete ? (
+      {terminal ? (
         <div className="flex items-center gap-2">
           <Button variant="accent" className="flex-1" onClick={onContinue}>
             {strings.setup.continue}
           </Button>
-          <Tooltip content={strings.scan.backgroundTooltip} side="top">
-            <button
-              type="button"
-              aria-label={strings.common.moreInfo}
-              className="shrink-0 cursor-help text-on-surface-variant transition-colors hover:text-on-surface"
-            >
-              <HelpCircle className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </Tooltip>
+          {complete && (
+            <Tooltip content={strings.scan.backgroundTooltip} side="top">
+              <button
+                type="button"
+                aria-label={strings.common.moreInfo}
+                className="shrink-0 cursor-help text-on-surface-variant transition-colors hover:text-on-surface"
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
         </div>
       ) : (
         <Button variant="ghost" className="w-full" onClick={onCancel} disabled={cancelling}>

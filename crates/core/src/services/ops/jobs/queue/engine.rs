@@ -223,6 +223,8 @@ pub struct QueueService {
     /// kind → instant it started parking.
     pub(super) parked: Arc<Mutex<HashMap<String, Instant>>>,
     politeness: Arc<Mutex<Option<PolitenessGate>>>,
+    /// Hard ceiling on queued+running jobs; overridable only in tests.
+    pub(super) max_queued_jobs: i64,
 }
 
 impl QueueService {
@@ -241,7 +243,17 @@ impl QueueService {
             running: Arc::new(Mutex::new(HashMap::new())),
             parked: Arc::new(Mutex::new(HashMap::new())),
             politeness: Arc::new(Mutex::new(None)),
+            max_queued_jobs: MAX_QUEUED_JOBS,
         }
+    }
+
+    /// Test-only capacity override so partial-enqueue paths can be exercised
+    /// with a tiny cap without adding a public config knob.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn with_max_queued_jobs(mut self, max_queued_jobs: i64) -> Self {
+        assert!(max_queued_jobs > 0, "max_queued_jobs must be positive");
+        self.max_queued_jobs = max_queued_jobs;
+        self
     }
 
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {

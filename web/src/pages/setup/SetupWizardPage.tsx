@@ -54,6 +54,10 @@ export function SetupWizardPage() {
     testKey,
     saving: providersSaving,
     keyErrors,
+    providerKeys,
+    settingsLoading,
+    settingsError,
+    retrySettings,
     tvmazeEnabled,
     tvmazeSaving,
     tvmazeError,
@@ -179,6 +183,11 @@ export function SetupWizardPage() {
             onTestTmdb={() => void testKey("tmdb")}
             onTestTvdb={() => void testKey("tvdb")}
             keyErrors={keyErrors}
+            tmdbKeyInfo={providerKeys.tmdb}
+            tvdbKeyInfo={providerKeys.tvdb}
+            settingsLoading={settingsLoading}
+            settingsError={settingsError}
+            onRetrySettings={retrySettings}
             tvmazeEnabled={tvmazeEnabled}
             tvmazeSaving={tvmazeSaving}
             tvmazeError={tvmazeError}
