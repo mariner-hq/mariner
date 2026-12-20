@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: JobId\", status AS \"status!: JobStatus\" FROM jobs WHERE kind IN ('probe', 'probe_scan') AND status IN ('queued', 'running') AND json_extract(config, '$.origin') = ?1 AND json_extract(config, '$.library_id') = ?2 AND CAST(json_extract(config, '$.generation') AS INTEGER) = ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: JobId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "status!: JobStatus",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e37af8758820dc916475bdc0b33856fffada725c659f68b4f10f845b70e48ad5"
+}

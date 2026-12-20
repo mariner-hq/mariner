@@ -141,6 +141,9 @@ async fn run() {
         });
 
     let (reload_handle, telemetry_guard) = init_tracing(&config);
+    // The queue cap leaves one global slot for interactive work; probe work
+    // inherits the same reserve whether it runs as item jobs or one bulk scan job.
+    let queue_max_concurrent = config.jobs.max_concurrent.clamp(1, 16);
 
     // Root cancellation path for long-lived media work: every child owner (HLS,
     // remux, transcode, download, probe) observes it and shutdown awaits it.
@@ -801,18 +804,20 @@ async fn run() {
     // fully populated `events` bus: `state.events` still lacks the SSE subscriber.
     {
         use mariner_core::services::ProbeService;
-        let probe_svc = ProbeService::new(
-            pool.clone(),
-            config.enrichment.probe_max_concurrent,
-            write_actor_handle.clone(),
-        )
-        .with_events(events.clone())
-        .with_shutdown(media_shutdown.clone())
-        .with_per_probe_timeout(std::time::Duration::from_secs(
-            config.enrichment.probe_timeout_seconds,
-        ));
+        let probe_concurrency = config
+            .enrichment
+            .probe_max_concurrent
+            .min(queue_max_concurrent.saturating_sub(1).max(1));
+        let probe_svc =
+            ProbeService::new(pool.clone(), probe_concurrency, write_actor_handle.clone())
+                .with_events(events.clone())
+                .with_shutdown(media_shutdown.clone())
+                .with_per_probe_timeout(std::time::Duration::from_secs(
+                    config.enrichment.probe_timeout_seconds,
+                ));
         tracing::info!(
-            max_concurrent = config.enrichment.probe_max_concurrent,
+            configured = config.enrichment.probe_max_concurrent,
+            max_concurrent = probe_concurrency,
             timeout_s = config.enrichment.probe_timeout_seconds,
             "probe service configured"
         );
@@ -1065,7 +1070,6 @@ async fn run() {
         // Jobs come from the catalog, so adding one touches only that module. The
         // global cap keeps background kinds (notably probe) from filling every
         // slot and starving an interactive download.
-        let queue_max_concurrent = config.jobs.max_concurrent.clamp(1, 16);
         let registry = ExecutorRegistry::from_jobs(builtin_jobs(
             JobDeps {
                 scanner: orch,

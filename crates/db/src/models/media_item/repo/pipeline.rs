@@ -104,6 +104,115 @@ pub async fn find_probe_needing_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Filter shared by the scan probe candidate count and page queries: the
+/// freshness predicate plus the per-item retry budget (`media_probe_state`).
+#[derive(Debug, Clone)]
+pub struct ProbeCandidateFilter {
+    pub library_id: LibraryId,
+    pub probe_version: i64,
+    pub now: i64,
+    pub max_attempts: i64,
+    pub backoff_base_seconds: i64,
+    pub backoff_cap_seconds: i64,
+}
+
+/// Count probe candidates after the retry budget, matching the page query so a
+/// scan's progress total cannot drift from the rows the bulk job visits.
+pub async fn count_probe_needing_by_library_id(
+    pool: &SqlitePool,
+    filter: &ProbeCandidateFilter,
+) -> Result<i64, ModelError> {
+    sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" \
+         FROM media_items mi \
+         LEFT JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+         LEFT JOIN media_probe_state ps ON ps.media_item_id = mi.id \
+         WHERE mi.library_id = ?1 \
+           AND mi.missing_since IS NULL \
+           AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime) \
+           AND ( \
+             ps.media_item_id IS NULL \
+             OR ps.state != 'failed' \
+             OR ps.source_mtime != mi.mtime \
+             OR ps.source_size != mi.size \
+             OR ps.probe_version != ?2 \
+             OR ( \
+               ps.attempt_count < ?3 \
+               AND ?4 >= ps.checked_at + MIN(?5 * (1 << MAX(MIN(ps.attempt_count - 1, 10), 0)), ?6) \
+             ) \
+           )",
+        filter.library_id,
+        filter.probe_version,
+        filter.max_attempts,
+        filter.now,
+        filter.backoff_base_seconds,
+        filter.backoff_cap_seconds
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(ModelError::from)
+}
+
+/// One keyset page of probe candidates in stable `(path, id)` order. The cursor
+/// advances past rows the bulk job has already visited; removing a row from the
+/// pending set (probed or failed terminally) never shifts the next page.
+pub async fn find_probe_needing_page_by_library_id(
+    pool: &SqlitePool,
+    filter: &ProbeCandidateFilter,
+    after: Option<(&str, &str)>,
+    limit: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    let after_path = after.map(|(path, _)| path);
+    let after_id = after.map(|(_, id)| id);
+    sqlx::query_as!(
+        MediaItem,
+        "SELECT mi.id AS \"id!: ItemId\", \
+                mi.library_id AS \"library_id!: LibraryId\", \
+                mi.path AS \"path!: String\", \
+                mi.size AS \"size!: i64\", \
+                mi.mtime AS \"mtime!: i64\", \
+                mi.missing_since AS \"missing_since?: i64\", \
+                mi.season_id AS \"season_id?: SeasonId\", \
+                mi.episode_number AS \"episode_number?: i64\", \
+                mi.album_id AS \"album_id?: AlbumId\", \
+                mi.track_number AS \"track_number?: i64\", \
+                mi.created_at AS \"created_at!: i64\", \
+                mi.updated_at AS \"updated_at!: i64\" \
+         FROM media_items mi \
+         LEFT JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+         LEFT JOIN media_probe_state ps ON ps.media_item_id = mi.id \
+         WHERE mi.library_id = ?1 \
+           AND mi.missing_since IS NULL \
+           AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime) \
+           AND ( \
+             ps.media_item_id IS NULL \
+             OR ps.state != 'failed' \
+             OR ps.source_mtime != mi.mtime \
+             OR ps.source_size != mi.size \
+             OR ps.probe_version != ?2 \
+             OR ( \
+               ps.attempt_count < ?3 \
+               AND ?4 >= ps.checked_at + MIN(?5 * (1 << MAX(MIN(ps.attempt_count - 1, 10), 0)), ?6) \
+             ) \
+           ) \
+           AND (?7 IS NULL OR mi.path > ?7 OR (mi.path = ?7 AND mi.id > ?8)) \
+         ORDER BY mi.path ASC, mi.id ASC \
+         LIMIT ?9",
+        filter.library_id,
+        filter.probe_version,
+        filter.max_attempts,
+        filter.now,
+        filter.backoff_base_seconds,
+        filter.backoff_cap_seconds,
+        after_path,
+        after_id,
+        limit
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(ModelError::from)
+}
+
 /// Season ids of a TV library with at least one probed episode — the marker
 /// analysis candidate set (the freshness predicate lives in the service).
 pub async fn find_season_ids_needing_analysis(

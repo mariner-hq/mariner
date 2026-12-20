@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\", mi.library_id AS \"library_id!: LibraryId\", mi.path AS \"path!: String\", mi.size AS \"size!: i64\", mi.mtime AS \"mtime!: i64\", mi.missing_since AS \"missing_since?: i64\", mi.season_id AS \"season_id?: SeasonId\", mi.episode_number AS \"episode_number?: i64\", mi.album_id AS \"album_id?: AlbumId\", mi.track_number AS \"track_number?: i64\", mi.created_at AS \"created_at!: i64\", mi.updated_at AS \"updated_at!: i64\" FROM media_items mi LEFT JOIN media_technical_info ti ON ti.media_item_id = mi.id LEFT JOIN media_probe_state ps ON ps.media_item_id = mi.id WHERE mi.library_id = ?1 AND mi.missing_since IS NULL AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime) AND ( ps.media_item_id IS NULL OR ps.state != 'failed' OR ps.source_mtime != mi.mtime OR ps.source_size != mi.size OR ps.probe_version != ?2 OR ( ps.attempt_count < ?3 AND ?4 >= ps.checked_at + MIN(?5 * (1 << MAX(MIN(ps.attempt_count - 1, 10), 0)), ?6) ) ) AND (?7 IS NULL OR mi.path > ?7 OR (mi.path = ?7 AND mi.id > ?8)) ORDER BY mi.path ASC, mi.id ASC LIMIT ?9",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "library_id!: LibraryId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "mtime!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "mtime"
+          }
+        }
+      },
+      {
+        "name": "missing_since?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "missing_since"
+          }
+        }
+      },
+      {
+        "name": "season_id?: SeasonId",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "episode_number?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "name": "album_id?: AlbumId",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "name": "track_number?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "track_number"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "9518e785ec159d8337be7fd88943899bcab5121d4a01d8df1728e4f5b81f7721"
+}

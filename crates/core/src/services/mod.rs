@@ -104,7 +104,7 @@ pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PlaybackSessionOptions, PositionUpdate};
 pub use probe::{
     JOB_KIND as PROBE_JOB_KIND, ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome,
-    ProbeService,
+    ProbeService, SCAN_JOB_KIND as PROBE_SCAN_JOB_KIND,
 };
 pub use probe_state::{
     PROBE_BACKOFF_BASE_SECONDS, PROBE_BACKOFF_CAP_SECONDS, PROBE_MAX_ATTEMPTS, ProbeStatus,
@@ -128,7 +128,7 @@ pub use remux::{
 pub use schedule::{SCAN_KIND, ScanSchedule, ScheduleError, ScheduleService};
 pub use scheduler::{
     JobDeps, ScanLibraryExecutor, SchedulerService, builtin_jobs, marker_analysis_job, probe_job,
-    trickplay_job,
+    probe_scan_job, trickplay_job,
 };
 pub use search::{SearchResult, SearchService};
 pub use session_diagnostics::{

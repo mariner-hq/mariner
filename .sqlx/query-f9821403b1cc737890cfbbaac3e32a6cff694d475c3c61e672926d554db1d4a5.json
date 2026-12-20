@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM media_items mi LEFT JOIN media_technical_info ti ON ti.media_item_id = mi.id LEFT JOIN media_probe_state ps ON ps.media_item_id = mi.id WHERE mi.library_id = ?1 AND mi.missing_since IS NULL AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime) AND ( ps.media_item_id IS NULL OR ps.state != 'failed' OR ps.source_mtime != mi.mtime OR ps.source_size != mi.size OR ps.probe_version != ?2 OR ( ps.attempt_count < ?3 AND ?4 >= ps.checked_at + MIN(?5 * (1 << MAX(MIN(ps.attempt_count - 1, 10), 0)), ?6) ) )",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f9821403b1cc737890cfbbaac3e32a6cff694d475c3c61e672926d554db1d4a5"
+}

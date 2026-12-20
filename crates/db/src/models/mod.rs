@@ -73,7 +73,10 @@ pub use favorite::UserFavorite;
 pub use genre::{
     FindItemsByGenreParams, Genre, GenreArtwork, MediaItemGenre, NewGenre, NewMediaItemGenre,
 };
-pub use job::{Job, JobFilter, JobListRow, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats};
+pub use job::{
+    Job, JobFilter, JobListRow, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats,
+    ScanProbeJobRef,
+};
 pub use library::{Library, LibraryType, NewLibrary, PipelineStatus, ScanStatus};
 pub use marker_analysis::{AnalysisStatus, AttemptCountOp, FailedAnalysisRow, MarkerAnalysis};
 pub use media_image::MediaImage;

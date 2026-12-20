@@ -11,8 +11,8 @@ use mariner_db::models::{LibraryType, NewLibrary};
 
 // Re-imported for tests below.
 use crate::scanner::{ScanError, ScannerService};
+use crate::services::ProbeService;
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
-use crate::services::{ProbeInput, ProbeService};
 use futures_util::FutureExt;
 #[allow(unused_imports)]
 use mariner_db::models::{PipelineStatus, ScanStatus};
@@ -635,42 +635,33 @@ impl ScanOrchestratorService {
 
             // Probe candidates: no technical row or a changed mtime; the verdict
             // row trims terminal failures, so an unchanged re-scan enqueues 0.
+            // One bulk scan job visits the durable pending set in pages, so a
+            // library larger than the queue cap never drops probe candidates.
             if !cancel.load(Ordering::Relaxed)
                 && let Some(ref probe) = self.probe
             {
-                let candidates =
-                    media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
-                        .await?;
-                let items_to_probe = probe.retain_retryable(candidates).await;
-                let count = items_to_probe.len();
+                let count = probe.scan_candidate_count(&library_id).await?;
                 if count > 0 && probe.has_workers() && !cancel.load(Ordering::Relaxed) {
                     probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
                     if cancel.load(Ordering::Relaxed) {
                         probe.cancel_run(&library_id).await;
+                        probe.seal_run(&library_id).await;
                     } else {
-                        let tasks: Vec<ProbeInput> = items_to_probe
-                            .iter()
-                            .map(|item| ProbeInput {
-                                library_id: library_id.clone(),
-                                item_id: item.id.clone(),
-                                path: item.path.clone(),
-                                mtime: item.mtime,
-                                size: item.size,
-                            })
-                            .collect();
-                        probe.enqueue_scan_probes(tasks).await;
+                        let accepted = probe.enqueue_scan_run(&library_id, count).await;
                         if cancel.load(Ordering::Relaxed) {
                             probe.cancel_run(&library_id).await;
                         }
+                        probe.seal_run(&library_id).await;
 
                         tracing::info!(
                             %library_id,
                             items = count as u64,
+                            accepted,
                             enrichment = self.enrichment_pool.is_some(),
                             probe = true,
-                            "scan: {} items enqueued into background worker pools",
+                            "scan: {} probe candidates handed to the background worker pool",
                             count
                         );
                     }
@@ -2023,5 +2014,163 @@ mod tests {
         assert_eq!(stored.enrichment_status, PipelineStatus::Done);
         assert_eq!(stored.enrichment_done, 0);
         assert_eq!(stored.enrichment_total, 0);
+    }
+
+    async fn library_with_files(
+        pool: &SqlitePool,
+        handle: WriteActorHandle,
+        name: &str,
+        count: usize,
+    ) -> (Library, TempDir) {
+        let dir = TempDir::new().expect("temp dir");
+        for i in 0..count {
+            fs::write(dir.path().join(format!("movie_{i:05}.mkv")), b"x").expect("write file");
+        }
+        let created = LibraryService::new(pool.clone())
+            .with_write_actor(handle)
+            .create(
+                name.into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+        (created.library, dir)
+    }
+
+    #[tokio::test]
+    async fn concurrent_library_scans_probe_every_candidate_above_queue_cap() {
+        use crate::services::ProbeService;
+        use crate::services::ops::jobs::scheduler::{probe_job, probe_scan_job};
+        use mariner_media::probe::{ProbeError, ProbeRunner, ProbedTechnicalInfo};
+        use std::path::Path;
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingRunner {
+            calls: Arc<AtomicUsize>,
+            active: Arc<AtomicUsize>,
+            max_active: Arc<AtomicUsize>,
+        }
+        #[async_trait::async_trait]
+        impl ProbeRunner for CountingRunner {
+            async fn probe(&self, _path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+                let current = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_active.fetch_max(current, Ordering::SeqCst);
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                Ok(ProbedTechnicalInfo::default())
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (movies, _movies_dir) = library_with_files(&pool, handle.clone(), "Movies", 525).await;
+        let (shows, _shows_dir) = library_with_files(&pool, handle.clone(), "Shows", 525).await;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let probe_svc = ProbeService::new_for_test(pool.clone(), 3, handle.clone())
+            .await
+            .with_runner(Arc::new(CountingRunner {
+                calls: calls.clone(),
+                active,
+                max_active: max_active.clone(),
+            }));
+        let probe_for_count = probe_svc.clone();
+        let queue = crate::services::ops::jobs::start_test_queue(
+            vec![
+                probe_job(probe_svc.clone()),
+                probe_scan_job(probe_svc.clone()),
+            ],
+            &db,
+        )
+        .await;
+        let probe_svc = probe_svc.with_queue(queue.clone());
+        let orch = orchestrator(&pool, handle, EventBus::new())
+            .await
+            .with_probe(probe_svc);
+
+        let (movies_result, shows_result) = tokio::join!(
+            orch.run_pipeline(movies.id.clone(), Arc::new(AtomicBool::new(false))),
+            orch.run_pipeline(shows.id.clone(), Arc::new(AtomicBool::new(false))),
+        );
+        movies_result.expect("movies pipeline");
+        shows_result.expect("shows pipeline");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (stored_movies, stored_shows) = loop {
+            let stored_movies = library::find_by_id(&pool, movies.id.clone())
+                .await
+                .expect("find movies");
+            let stored_shows = library::find_by_id(&pool, shows.id.clone())
+                .await
+                .expect("find shows");
+            if stored_movies.probe_status == PipelineStatus::Done
+                && stored_shows.probe_status == PipelineStatus::Done
+            {
+                break (stored_movies, stored_shows);
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!(
+                    "probes never finished: movies={:?} shows={:?}",
+                    stored_movies.probe_status, stored_shows.probe_status
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        assert_eq!(stored_movies.probe_done, 525);
+        assert_eq!(stored_movies.probe_total, 525);
+        assert_eq!(stored_shows.probe_done, 525);
+        assert_eq!(stored_shows.probe_total, 525);
+        assert_eq!(calls.load(Ordering::SeqCst), 1_050);
+        assert!(max_active.load(Ordering::SeqCst) <= 3);
+        assert_eq!(
+            probe_for_count
+                .scan_candidate_count(&movies.id)
+                .await
+                .expect("count movies"),
+            0
+        );
+        assert_eq!(
+            probe_for_count
+                .scan_candidate_count(&shows.id)
+                .await
+                .expect("count shows"),
+            0
+        );
+
+        let job_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let scan_jobs = loop {
+            let (scan_jobs, _) = queue
+                .list(mariner_db::models::job::JobFilter {
+                    kind: Some(crate::services::PROBE_SCAN_JOB_KIND.to_owned()),
+                    ..mariner_db::models::job::JobFilter::default()
+                })
+                .await
+                .expect("list scan jobs");
+            if scan_jobs.len() == 2
+                && scan_jobs
+                    .iter()
+                    .all(|job| job.status == crate::JobStatus::Succeeded)
+            {
+                break scan_jobs;
+            }
+            assert!(
+                tokio::time::Instant::now() <= job_deadline,
+                "bulk scan jobs never reached Succeeded"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        assert_eq!(scan_jobs.len(), 2, "one bulk scan job per library");
+        let (item_jobs, _) = queue
+            .list(mariner_db::models::job::JobFilter {
+                kind: Some(crate::services::PROBE_JOB_KIND.to_owned()),
+                ..mariner_db::models::job::JobFilter::default()
+            })
+            .await
+            .expect("list item jobs");
+        assert!(item_jobs.is_empty(), "no per-item scan probe jobs");
     }
 }

@@ -55,6 +55,13 @@ impl Job {
     }
 }
 
+/// Minimal identity + status of a scan-fed probe job, for scan cancellation.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ScanProbeJobRef {
+    pub id: JobId,
+    pub status: JobStatus,
+}
+
 /// A job joined with its owning user's name — the admin list row. A projection,
 /// not a second `Job`: it never carries `config`, the dedupe key or the cancel
 /// flag.
