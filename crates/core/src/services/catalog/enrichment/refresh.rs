@@ -308,25 +308,12 @@ impl EnrichmentService {
                         return Ok(());
                     }
                 };
-                let (tx, rx) = oneshot::channel();
-                if let Err(error) = self
+                match self
                     .write_actor_handle()
-                    .send_low(WriteCommand::EnrichShowFull {
-                        show_id: show_id.clone(),
-                        library_id,
-                        metadata,
-                        refresh: true,
-                        reply: tx,
-                    })
+                    .enrich_show_full(show_id.clone(), library_id, metadata, true)
                     .await
                 {
-                    self.record_refresh_failure(entity_type, target, &error.to_string(), now)
-                        .await?;
-                    counts.failed += 1;
-                    return Ok(());
-                }
-                match rx.await {
-                    Ok(Ok(result)) => {
+                    Ok(result) => {
                         let wrote = result.shows_updated > 0;
                         if wrote {
                             self.record_refresh_success(entity_type, target, now)
@@ -335,20 +322,9 @@ impl EnrichmentService {
                         }
                         wrote
                     }
-                    Ok(Err(error)) => {
+                    Err(error) => {
                         self.record_refresh_failure(entity_type, target, &error.to_string(), now)
                             .await?;
-                        counts.failed += 1;
-                        return Ok(());
-                    }
-                    Err(_) => {
-                        self.record_refresh_failure(
-                            entity_type,
-                            target,
-                            "write actor disconnected",
-                            now,
-                        )
-                        .await?;
                         counts.failed += 1;
                         return Ok(());
                     }

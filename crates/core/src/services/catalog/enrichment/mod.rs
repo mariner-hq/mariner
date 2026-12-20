@@ -113,6 +113,15 @@ fn enrichment_counters_for(
 
 // Error type
 
+fn show_write_error(error: mariner_db::write_actor::WriteError) -> EnrichmentError {
+    if matches!(error, mariner_db::write_actor::WriteError::NotRunning) {
+        return EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+            "write actor not available: {error}"
+        )));
+    }
+    EnrichmentError::Repository(ModelError::DatabaseError(error.to_string()))
+}
+
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum EnrichmentError {

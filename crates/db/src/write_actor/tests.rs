@@ -555,6 +555,7 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
             health,
             command_timeout: super::DEFAULT_COMMAND_TIMEOUT,
             conn,
+            pending_low: None,
         };
 
         (a, h)
@@ -729,6 +730,175 @@ async fn slow_command_times_out_and_stops_the_actor() {
         !health.is_healthy(),
         "timed-out actor must report unhealthy"
     );
+}
+
+#[tokio::test]
+async fn high_priority_batch_does_not_wait_for_queued_low_batch() {
+    let (actor, handle) = new_test_actor().await;
+
+    // Queue low first and high second before starting the actor: both are
+    // pending when the first batch is chosen. The high reply must not wait for
+    // the slow low command to finish.
+    let (slow_tx, slow_rx) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::TestSlow {
+            duration_ms: 250,
+            reply: slow_tx,
+        })
+        .await
+        .expect("send slow low command");
+    let (high_tx, high_rx) = oneshot::channel();
+    handle
+        .send_high(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: high_tx,
+        })
+        .await
+        .expect("send high command");
+
+    let task = actor.spawn();
+    let high = tokio::time::timeout(std::time::Duration::from_millis(150), high_rx)
+        .await
+        .expect("high-priority reply must not wait for the low batch")
+        .expect("high reply channel open");
+    assert!(high.is_ok(), "high command failed: {high:?}");
+
+    let slow = tokio::time::timeout(std::time::Duration::from_secs(2), slow_rx)
+        .await
+        .expect("slow low command completes")
+        .expect("slow reply channel open");
+    assert!(slow.is_ok(), "slow low command failed: {slow:?}");
+
+    handle.shutdown();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+}
+
+#[tokio::test]
+async fn exclusive_background_command_is_held_for_its_own_batch() {
+    let (mut actor, handle) = new_test_actor().await;
+    let (tx1, _rx1) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: tx1,
+        })
+        .await
+        .expect("send ordinary low command");
+    let (tx2, _rx2) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::EnrichShowEpisodes {
+            show_id: ShowId::new(),
+            library_id: LibraryId::new(),
+            metadata: Arc::new(ProviderMetadata::default()),
+            episodes: Vec::new(),
+            refresh: false,
+            reply: tx2,
+        })
+        .await
+        .expect("send exclusive low command");
+    let (tx3, _rx3) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: tx3,
+        })
+        .await
+        .expect("send trailing low command");
+
+    let mut batch = Vec::new();
+    actor.drain_low_batch(&mut batch);
+    assert_eq!(
+        batch.len(),
+        1,
+        "low batch must stop before an exclusive background command"
+    );
+    assert!(
+        matches!(
+            actor.pending_low,
+            Some(WriteCommand::EnrichShowEpisodes { .. })
+        ),
+        "exclusive command must be deferred to its own batch"
+    );
+}
+
+#[tokio::test]
+async fn enrich_show_full_chunks_large_episode_sets() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let t = test_support::now_secs();
+    let show = test_support::insert_tv_show(
+        &db.handle,
+        &tv_show::NewTvShow {
+            library_id: lib.id.clone(),
+            title: "Long Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+    let season = test_support::insert_tv_season(
+        &db.handle,
+        &tv_season::NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert season");
+
+    let total = SHOW_ENRICH_CHUNK_EPISODES + 3;
+    let mut provider_episodes = Vec::with_capacity(total);
+    for n in 1..=total as i64 {
+        let path = format!("/long/s01e{n:02}.mkv");
+        let _ = insert_episode_item(&db.handle, &lib.id, &season.id, n, &path).await;
+        provider_episodes.push(ProviderEpisode {
+            season_number: 1,
+            episode_number: n,
+            name: Some(format!("Episode {n}")),
+            provider_id: Some(format!("long-ep-{n}")),
+            ..Default::default()
+        });
+    }
+    let metadata = ProviderMetadata {
+        provider_id: "long-show".into(),
+        title: "Long Show".into(),
+        provider: "stub".into(),
+        media_type: ProviderMediaType::Tv,
+        seasons: vec![ProviderSeason {
+            season_number: 1,
+            episode_count: Some(total as i64),
+            provider_id: Some("long-season".into()),
+            episodes: provider_episodes,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let result = db
+        .handle
+        .enrich_show_full(show.id.clone(), lib.id.clone(), metadata, false)
+        .await
+        .expect("chunked enrichment succeeds");
+    assert_eq!(result.shows_updated, 1);
+    assert_eq!(result.seasons_updated, 1);
+    assert_eq!(result.episodes_written, total as u64);
+
+    let written: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM media_metadata mm \
+         JOIN media_items mi ON mi.id = mm.media_item_id \
+         WHERE mi.season_id = ?1",
+    )
+    .bind(season.id.as_str())
+    .fetch_one(&db.pool)
+    .await
+    .expect("count episode metadata");
+    assert_eq!(written, total as i64);
 }
 
 #[tokio::test]
