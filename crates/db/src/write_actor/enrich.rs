@@ -238,13 +238,14 @@ impl WriteActor {
 
         Ok(())
     }
-    /// Enrich a show and its full season → episode subtree in the actor's
-    /// transaction, preserving NFO/overrides and matching episodes by
-    /// `(season_number, episode_number)`.
-    pub(super) async fn execute_enrich_show_full(
+    /// Prepare a show enrichment: update the show and seasons, write show-level
+    /// provider metadata and mark the show as started. Episodes follow in
+    /// bounded [`WriteCommand::EnrichShowEpisodes`] chunks, and gap rows are
+    /// reconciled by [`WriteCommand::EnrichShowFinish`] only after all chunks
+    /// succeed.
+    pub(super) async fn execute_enrich_show_start(
         &mut self,
         show_id: ShowId,
-        library_id: LibraryId,
         metadata: &ProviderMetadata,
         refresh: bool,
     ) -> Result<EnrichShowFullResult, WriteError> {
@@ -417,117 +418,202 @@ impl WriteActor {
         )
         .await?;
 
-        // Scoped to this show: two shows in one library can both have an S1E1,
-        // and an unscoped match would write one show's metadata onto the other's
-        // files. One batched lookup, served by the tv_seasons(show_id) and
-        // (season_id, episode_number) indexes, so it is O(episodes).
-        let local_episodes: std::collections::HashMap<(i64, i64), ItemId> = sqlx::query_as(
-            "SELECT ts.season_number, mi.episode_number, mi.id \
-             FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
-             WHERE ts.show_id = ?1 AND mi.library_id = ?2 AND mi.missing_since IS NULL",
+        // `media_item_trailers` is per media item; a show-level trailer has no
+        // natural item key, so it gets its own table keyed by `tv_shows.id`.
+        self.insert_trailers(
+            TableName::TvShowTrailers,
+            "show_id",
+            show_id.as_str(),
+            &metadata.provider,
+            &metadata.trailers,
         )
-        .bind(show_id.clone())
-        .bind(library_id.clone())
-        .fetch_all(&mut self.conn)
-        .await?
-        .into_iter()
-        .map(|(s, e, id): (i64, i64, String)| {
-            let item_id = ItemId::parse_str(&id)?;
-            Ok::<_, WriteError>(((s, e), item_id))
-        })
-        .collect::<Result<_, WriteError>>()?;
+        .await?;
 
-        // Provider/local numbering mismatches are reported as gaps for the
-        // admin, never guessed: only an exact `(season, episode)` match maps.
+        // Show-level artwork variants, keyed by `tv_shows.id`.
+        self.insert_images(
+            TableName::TvShowImages,
+            "show_id",
+            show_id.as_str(),
+            &metadata.provider,
+            &metadata.images,
+        )
+        .await?;
+
+        Ok(result)
+    }
+
+    /// Enrich one bounded chunk of a show's episodes. The caller sends chunks
+    /// sequentially so high-priority writes can run between them. Gap rows are
+    /// left untouched here and reconciled by `EnrichShowFinish`.
+    pub(super) async fn execute_enrich_show_episodes(
+        &mut self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: &ProviderMetadata,
+        episodes: &[ShowEpisodeRef],
+        refresh: bool,
+    ) -> Result<u64, WriteError> {
+        let mut selected = Vec::with_capacity(episodes.len());
+        for ep_ref in episodes {
+            let Some(season) = metadata.seasons.get(ep_ref.season_index) else {
+                return Err(WriteError::InvalidCommand(format!(
+                    "show enrichment chunk references missing season {}",
+                    ep_ref.season_index
+                )));
+            };
+            let Some(ep) = season.episodes.get(ep_ref.episode_index) else {
+                return Err(WriteError::InvalidCommand(format!(
+                    "show enrichment chunk references missing episode {}.{}",
+                    ep_ref.season_index, ep_ref.episode_index
+                )));
+            };
+            selected.push(ep);
+        }
+        if selected.is_empty() {
+            return Ok(0);
+        }
+
+        let local_episodes =
+            Self::local_show_episodes_for_chunk(&mut self.conn, &show_id, &library_id, &selected)
+                .await?;
+        let mut episodes_written = 0u64;
+
+        for ep in selected {
+            // Provider/local numbering mismatches are reported as gaps for the
+            // admin, never guessed: only an exact `(season, episode)` match maps.
+            let Some(item_id) = local_episodes
+                .get(&(ep.season_number, ep.episode_number))
+                .cloned()
+            else {
+                continue;
+            };
+            let written = Self::upsert_episode_metadata_guarded(
+                &mut self.conn,
+                item_id.as_str(),
+                &metadata.provider,
+                ep,
+                refresh,
+                metadata.needs_review,
+            )
+            .await?;
+            if written {
+                episodes_written += 1;
+            }
+            if refresh && !written {
+                continue;
+            }
+            self.replace_translations(
+                "episode",
+                item_id.as_str(),
+                &metadata.provider,
+                &ep.translations,
+            )
+            .await?;
+
+            // Episode ratings use the episode's own vote sample, not an
+            // attention signal.
+            let episode_scores = ProviderMetadata {
+                provider: metadata.provider.clone(),
+                vote_average: ep.vote_average,
+                vote_count: ep.vote_count,
+                ..Default::default()
+            };
+            self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
+                .await?;
+
+            self.insert_entity_provider_ids(
+                "episode",
+                item_id.as_str(),
+                &metadata.provider,
+                ep.provider_id.as_deref(),
+                &ep.remote_ids,
+            )
+            .await?;
+
+            // Join tables live at the media_item_id level, so a show's
+            // genres/companies/cast/crew are duplicated onto every episode —
+            // that is how genre browse and show-detail cast/crew rollups
+            // derive show membership.
+            self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
+                .await?;
+            self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+                .await?;
+            self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
+                .await?;
+            self.write_crew(item_id.clone(), &metadata.provider, &metadata.crew)
+                .await?;
+
+            // Stills are artwork variants too — one idempotent row per
+            // (item, kind, url) so the image cache can serve Next-Up backdrops.
+            if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
+                let still_image = ProviderImage::new(still, "still");
+                self.insert_images(
+                    TableName::MediaItemImages,
+                    "media_item_id",
+                    item_id.as_str(),
+                    &metadata.provider,
+                    std::slice::from_ref(&still_image),
+                )
+                .await?;
+            }
+        }
+
+        Ok(episodes_written)
+    }
+
+    /// Reconcile provider-only episode gaps after every episode chunk has
+    /// committed. The delete and reinsert share one actor command/transaction,
+    /// so a failed or interrupted earlier chunk never deletes existing rows.
+    pub(super) async fn execute_enrich_show_finish(
+        &mut self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: &ProviderMetadata,
+    ) -> Result<u64, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let local_episodes =
+            Self::local_show_episodes(&mut self.conn, &show_id, &library_id).await?;
+
+        // Persist the provider-only episode gaps; Media Health combines this with
+        // the live count of local episodes lacking metadata.
         let mut provider_gaps: Vec<(i64, i64, Option<String>)> = Vec::new();
         for s in &metadata.seasons {
             for ep in &s.episodes {
-                let Some(item_id) = local_episodes
-                    .get(&(ep.season_number, ep.episode_number))
-                    .cloned()
-                else {
+                if !local_episodes.contains_key(&(ep.season_number, ep.episode_number)) {
                     provider_gaps.push((ep.season_number, ep.episode_number, ep.name.clone()));
                     tracing::warn!(
                         season = ep.season_number,
                         episode = ep.episode_number,
-                        "enrich_show_full: no local episode file for provider episode — skipped (D3)"
+                        "show enrichment: no local episode file for provider episode — skipped (D3)"
                     );
-                    continue;
-                };
-                let written = Self::upsert_episode_metadata_guarded(
-                    &mut self.conn,
-                    item_id.as_str(),
-                    &metadata.provider,
-                    ep,
-                    refresh,
-                    metadata.needs_review,
-                )
-                .await?;
-                if written {
-                    result.episodes_written += 1;
-                }
-                if refresh && !written {
-                    continue;
-                }
-                self.replace_translations(
-                    "episode",
-                    item_id.as_str(),
-                    &metadata.provider,
-                    &ep.translations,
-                )
-                .await?;
-
-                // Episode ratings use the episode's own vote sample, not an
-                // attention signal.
-                let episode_scores = ProviderMetadata {
-                    provider: metadata.provider.clone(),
-                    vote_average: ep.vote_average,
-                    vote_count: ep.vote_count,
-                    ..Default::default()
-                };
-                self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
-                    .await?;
-
-                self.insert_entity_provider_ids(
-                    "episode",
-                    item_id.as_str(),
-                    &metadata.provider,
-                    ep.provider_id.as_deref(),
-                    &ep.remote_ids,
-                )
-                .await?;
-
-                // Join tables live at the media_item_id level, so a show's
-                // genres/companies/cast/crew are duplicated onto every episode —
-                // that is how genre browse and show-detail cast/crew rollups
-                // derive show membership.
-                self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
-                    .await?;
-                self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
-                    .await?;
-                self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
-                    .await?;
-                self.write_crew(item_id.clone(), &metadata.provider, &metadata.crew)
-                    .await?;
-
-                // Stills are artwork variants too — one idempotent row per
-                // (item, kind, url) so the image cache can serve Next-Up backdrops.
-                if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
-                    let still_image = ProviderImage::new(still, "still");
-                    self.insert_images(
-                        TableName::MediaItemImages,
-                        "media_item_id",
-                        item_id.as_str(),
-                        &metadata.provider,
-                        std::slice::from_ref(&still_image),
-                    )
-                    .await?;
                 }
             }
         }
 
-        // Persist the provider-only episode gaps; Media Health combines this with
-        // the live count of local episodes lacking metadata.
+        // Local files the provider's episode list doesn't cover keep NULL
+        // metadata silently, so count and warn once per show.
+        let covered: std::collections::HashSet<(i64, i64)> = metadata
+            .seasons
+            .iter()
+            .flat_map(|s| {
+                s.episodes
+                    .iter()
+                    .map(move |ep| (s.season_number, ep.episode_number))
+            })
+            .collect();
+        let unmatched: usize = local_episodes
+            .keys()
+            .filter(|(s, e)| !covered.contains(&(*s, *e)))
+            .count();
+        if unmatched > 0 {
+            tracing::warn!(
+                show_id = %show_id,
+                unmatched,
+                "show enrichment: {unmatched} local episode files have no provider episode — left unenriched"
+            );
+        }
+
         sqlx::query("DELETE FROM show_provider_episode_gaps WHERE show_id = ?1")
             .bind(show_id.as_str())
             .execute(&mut self.conn)
@@ -551,50 +637,123 @@ impl WriteActor {
             .await?;
         }
 
-        // Local files the provider's episode list doesn't cover keep NULL
-        // metadata silently, so count and warn once per show.
-        let covered: std::collections::HashSet<(i64, i64)> = metadata
-            .seasons
-            .iter()
-            .flat_map(|s| {
-                s.episodes
-                    .iter()
-                    .map(move |ep| (s.season_number, ep.episode_number))
-            })
-            .collect();
-        let unmatched: usize = local_episodes
-            .keys()
-            .filter(|(s, e)| !covered.contains(&(*s, *e)))
-            .count();
-        if unmatched > 0 {
-            tracing::warn!(
-                show_id = %show_id,
-                unmatched,
-                "enrich_show_full: {unmatched} local episode files have no provider episode — left unenriched"
-            );
+        Ok(provider_gaps.len() as u64)
+    }
+
+    async fn local_show_episodes_for_chunk(
+        conn: &mut SqliteConnection,
+        show_id: &ShowId,
+        library_id: &LibraryId,
+        episodes: &[&ProviderEpisode],
+    ) -> Result<std::collections::HashMap<(i64, i64), ItemId>, WriteError> {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT ts.season_number, mi.episode_number, mi.id \
+             FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE ts.show_id = ",
+        );
+        query.push_bind(show_id.as_str());
+        query.push(" AND mi.library_id = ");
+        query.push_bind(library_id.as_str());
+        query.push(" AND mi.missing_since IS NULL AND (");
+        let mut first = true;
+        for ep in episodes {
+            if !first {
+                query.push(" OR ");
+            }
+            first = false;
+            query.push("(ts.season_number = ");
+            query.push_bind(ep.season_number);
+            query.push(" AND mi.episode_number = ");
+            query.push_bind(ep.episode_number);
+            query.push(")");
         }
+        query.push(")");
+        let rows: Vec<(i64, i64, String)> = query.build_query_as().fetch_all(conn).await?;
+        rows.into_iter()
+            .map(|(s, e, id): (i64, i64, String)| {
+                let item_id = ItemId::parse_str(&id)?;
+                Ok::<_, WriteError>(((s, e), item_id))
+            })
+            .collect()
+    }
 
-        // `media_item_trailers` is per media item; a show-level trailer has no
-        // natural item key, so it gets its own table keyed by `tv_shows.id`.
-        self.insert_trailers(
-            TableName::TvShowTrailers,
-            "show_id",
-            show_id.as_str(),
-            &metadata.provider,
-            &metadata.trailers,
+    async fn local_show_episodes(
+        conn: &mut SqliteConnection,
+        show_id: &ShowId,
+        library_id: &LibraryId,
+    ) -> Result<std::collections::HashMap<(i64, i64), ItemId>, WriteError> {
+        // Scoped to this show: two shows in one library can both have an S1E1,
+        // and an unscoped match would write one show's metadata onto the other's
+        // files. One batched lookup, served by the tv_seasons(show_id) and
+        // (season_id, episode_number) indexes, so it is O(episodes). Used once
+        // by `EnrichShowFinish`; chunks use the scoped lookup above.
+        sqlx::query_as(
+            "SELECT ts.season_number, mi.episode_number, mi.id \
+             FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE ts.show_id = ?1 AND mi.library_id = ?2 AND mi.missing_since IS NULL",
         )
-        .await?;
+        .bind(show_id.clone())
+        .bind(library_id.clone())
+        .fetch_all(conn)
+        .await?
+        .into_iter()
+        .map(|(s, e, id): (i64, i64, String)| {
+            let item_id = ItemId::parse_str(&id)?;
+            Ok::<_, WriteError>(((s, e), item_id))
+        })
+        .collect()
+    }
 
-        // Show-level artwork variants, keyed by `tv_shows.id`.
-        self.insert_images(
-            TableName::TvShowImages,
-            "show_id",
-            show_id.as_str(),
-            &metadata.provider,
-            &metadata.images,
-        )
-        .await?;
-
+    /// Full-show convenience path for direct actor tests. Production sends
+    /// `EnrichShowStart`, bounded `EnrichShowEpisodes` chunks and
+    /// `EnrichShowFinish` through the handle.
+    #[cfg(test)]
+    pub(super) async fn execute_enrich_show_full(
+        &mut self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: &ProviderMetadata,
+        refresh: bool,
+    ) -> Result<EnrichShowFullResult, WriteError> {
+        let mut result = self
+            .execute_enrich_show_start(show_id.clone(), metadata, refresh)
+            .await?;
+        if result.shows_updated == 0 {
+            return Ok(result);
+        }
+        let mut chunk = Vec::with_capacity(SHOW_ENRICH_CHUNK_EPISODES);
+        for (season_index, season) in metadata.seasons.iter().enumerate() {
+            for episode_index in 0..season.episodes.len() {
+                chunk.push(ShowEpisodeRef {
+                    season_index,
+                    episode_index,
+                });
+                if chunk.len() == SHOW_ENRICH_CHUNK_EPISODES {
+                    result.episodes_written += self
+                        .execute_enrich_show_episodes(
+                            show_id.clone(),
+                            library_id.clone(),
+                            metadata,
+                            &std::mem::take(&mut chunk),
+                            refresh,
+                        )
+                        .await?;
+                }
+            }
+        }
+        if !chunk.is_empty() {
+            result.episodes_written += self
+                .execute_enrich_show_episodes(
+                    show_id.clone(),
+                    library_id.clone(),
+                    metadata,
+                    &chunk,
+                    refresh,
+                )
+                .await?;
+        }
+        self.execute_enrich_show_finish(show_id, library_id, metadata)
+            .await?;
         Ok(result)
     }
     /// Upsert an episode's metadata only when the row is absent,

@@ -5122,18 +5122,10 @@ async fn enrich_show_full_updates_title_and_persists_translations_without_changi
         }],
         ..Default::default()
     };
-    let (tx, rx) = tokio::sync::oneshot::channel();
     db.handle
-        .send_low(WriteCommand::EnrichShowFull {
-            show_id: show.id.clone(),
-            library_id: lib.id.clone(),
-            metadata,
-            refresh: false,
-            reply: tx,
-        })
+        .enrich_show_full(show.id.clone(), lib.id.clone(), metadata, false)
         .await
-        .expect("send");
-    rx.await.expect("recv").expect("enrich show full");
+        .expect("enrich show full");
 
     let updated = mariner_db::models::tv_show::find_by_id(&db.pool, show.id.clone())
         .await

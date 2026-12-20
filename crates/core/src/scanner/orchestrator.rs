@@ -542,7 +542,7 @@ impl ScanOrchestratorService {
             // are enqueued, so permanent failures are not replayed; a never-completed
             // status (idle, or a crash reset) takes the full catch-up pass.
             if let Some(ref pool) = self.enrichment_pool {
-                // TV enriches SHOW-first: one `EnrichShowFull` task per show covers its whole
+                // TV enriches SHOW-first: one show-enrichment task per show covers its whole
                 // season→episode tree, so linked episodes get no per-item task. Files that never
                 // parsed into a show (no `season_id`) have no show to ride on and keep one.
                 let item_tasks: Vec<EnrichmentTask> = {

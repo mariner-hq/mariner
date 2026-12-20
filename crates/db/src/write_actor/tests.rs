@@ -555,6 +555,7 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
             health,
             command_timeout: super::DEFAULT_COMMAND_TIMEOUT,
             conn,
+            pending_low: None,
         };
 
         (a, h)
@@ -728,6 +729,417 @@ async fn slow_command_times_out_and_stops_the_actor() {
     assert!(
         !health.is_healthy(),
         "timed-out actor must report unhealthy"
+    );
+}
+
+#[tokio::test]
+async fn high_priority_batch_does_not_wait_for_queued_low_batch() {
+    let (actor, handle) = new_test_actor().await;
+
+    // Queue low first and high second before starting the actor: both are
+    // pending when the first batch is chosen. The high reply must not wait for
+    // the slow low command to finish.
+    let (slow_tx, slow_rx) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::TestSlow {
+            duration_ms: 250,
+            reply: slow_tx,
+        })
+        .await
+        .expect("send slow low command");
+    let (high_tx, high_rx) = oneshot::channel();
+    handle
+        .send_high(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: high_tx,
+        })
+        .await
+        .expect("send high command");
+
+    let task = actor.spawn();
+    let high = tokio::time::timeout(std::time::Duration::from_millis(150), high_rx)
+        .await
+        .expect("high-priority reply must not wait for the low batch")
+        .expect("high reply channel open");
+    assert!(high.is_ok(), "high command failed: {high:?}");
+
+    let slow = tokio::time::timeout(std::time::Duration::from_secs(2), slow_rx)
+        .await
+        .expect("slow low command completes")
+        .expect("slow reply channel open");
+    assert!(slow.is_ok(), "slow low command failed: {slow:?}");
+
+    handle.shutdown();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+}
+
+#[test]
+fn show_enrichment_commands_are_exclusive_background() {
+    let metadata = Arc::new(ProviderMetadata::default());
+    let (start_tx, _start_rx) = oneshot::channel();
+    let start = WriteCommand::EnrichShowStart {
+        show_id: ShowId::new(),
+        metadata: Arc::clone(&metadata),
+        refresh: false,
+        reply: start_tx,
+    };
+    assert!(start.is_exclusive_background());
+    let (episodes_tx, _episodes_rx) = oneshot::channel();
+    let episodes = WriteCommand::EnrichShowEpisodes {
+        show_id: ShowId::new(),
+        library_id: LibraryId::new(),
+        metadata: Arc::clone(&metadata),
+        episodes: Vec::new(),
+        refresh: false,
+        reply: episodes_tx,
+    };
+    assert!(episodes.is_exclusive_background());
+    let (finish_tx, _finish_rx) = oneshot::channel();
+    let finish = WriteCommand::EnrichShowFinish {
+        show_id: ShowId::new(),
+        library_id: LibraryId::new(),
+        metadata,
+        reply: finish_tx,
+    };
+    assert!(finish.is_exclusive_background());
+}
+
+#[tokio::test]
+async fn exclusive_background_command_is_held_for_its_own_batch() {
+    let (mut actor, handle) = new_test_actor().await;
+    let (tx1, _rx1) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: tx1,
+        })
+        .await
+        .expect("send ordinary low command");
+    let (tx2, _rx2) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::EnrichShowEpisodes {
+            show_id: ShowId::new(),
+            library_id: LibraryId::new(),
+            metadata: Arc::new(ProviderMetadata::default()),
+            episodes: Vec::new(),
+            refresh: false,
+            reply: tx2,
+        })
+        .await
+        .expect("send exclusive low command");
+    let (tx3, _rx3) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: tx3,
+        })
+        .await
+        .expect("send trailing low command");
+
+    let mut batch = Vec::new();
+    actor.drain_low_batch(&mut batch);
+    assert_eq!(
+        batch.len(),
+        1,
+        "low batch must stop before an exclusive background command"
+    );
+    assert!(
+        matches!(
+            actor.pending_low,
+            Some(WriteCommand::EnrichShowEpisodes { .. })
+        ),
+        "exclusive command must be deferred to its own batch"
+    );
+}
+
+#[tokio::test]
+async fn high_priority_runs_between_exclusive_background_commands() {
+    let (actor, handle) = new_test_actor().await;
+    let task = actor.spawn();
+
+    let (first_started_tx, mut first_started_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (first_tx, first_rx) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::TestSlowExclusive {
+            duration_ms: 20,
+            started: Some(first_started_tx),
+            reply: first_tx,
+        })
+        .await
+        .expect("send first exclusive command");
+    first_started_rx
+        .recv()
+        .await
+        .expect("first command started");
+
+    // Queue two more exclusive background commands while the first is running.
+    let (second_started_tx, mut second_started_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (second_tx, second_rx) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::TestSlowExclusive {
+            duration_ms: 180,
+            started: Some(second_started_tx),
+            reply: second_tx,
+        })
+        .await
+        .expect("send second exclusive command");
+    let (third_tx, third_rx) = oneshot::channel();
+    handle
+        .send_low(WriteCommand::TestSlowExclusive {
+            duration_ms: 400,
+            started: None,
+            reply: third_tx,
+        })
+        .await
+        .expect("send third exclusive command");
+
+    second_started_rx
+        .recv()
+        .await
+        .expect("second command started");
+    let (high_tx, high_rx) = oneshot::channel();
+    handle
+        .send_high(WriteCommand::ClearMissingBatch {
+            item_ids: Vec::new(),
+            reply: high_tx,
+        })
+        .await
+        .expect("send high command");
+
+    let high = tokio::time::timeout(std::time::Duration::from_millis(320), high_rx)
+        .await
+        .expect("high-priority command must run between exclusive chunks")
+        .expect("high reply channel open");
+    assert!(high.is_ok(), "high command failed: {high:?}");
+
+    for (label, rx) in [
+        ("first", first_rx),
+        ("second", second_rx),
+        ("third", third_rx),
+    ] {
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+            .await
+            .unwrap_or_else(|_| panic!("{label} exclusive command completes"))
+            .expect("exclusive reply channel open");
+        assert!(result.is_ok(), "{label} command failed: {result:?}");
+    }
+
+    handle.shutdown();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+}
+
+#[tokio::test]
+async fn enrich_show_full_chunks_large_episode_sets() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let t = test_support::now_secs();
+    let show = test_support::insert_tv_show(
+        &db.handle,
+        &tv_show::NewTvShow {
+            library_id: lib.id.clone(),
+            title: "Long Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+    let season = test_support::insert_tv_season(
+        &db.handle,
+        &tv_season::NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert season");
+
+    let total = SHOW_ENRICH_CHUNK_EPISODES + 3;
+    let mut provider_episodes = Vec::with_capacity(total + 1);
+    for n in 1..=total as i64 {
+        let path = format!("/long/s01e{n:02}.mkv");
+        let _ = insert_episode_item(&db.handle, &lib.id, &season.id, n, &path).await;
+        provider_episodes.push(ProviderEpisode {
+            season_number: 1,
+            episode_number: n,
+            name: Some(format!("Episode {n}")),
+            provider_id: Some(format!("long-ep-{n}")),
+            ..Default::default()
+        });
+    }
+    // One provider-only gap must be written by the final reconciliation.
+    provider_episodes.push(ProviderEpisode {
+        season_number: 1,
+        episode_number: 999,
+        name: Some("Missing Locally".into()),
+        provider_id: Some("long-ep-999".into()),
+        ..Default::default()
+    });
+    // A stale gap from a previous run must be removed atomically by finish.
+    sqlx::query(
+        "INSERT INTO show_provider_episode_gaps \
+             (show_id, season_number, episode_number, name, provider, updated_at) \
+         VALUES (?1, 9, 9, 'Stale', 'stub', ?2)",
+    )
+    .bind(show.id.as_str())
+    .bind(t)
+    .execute(&db.pool)
+    .await
+    .expect("insert stale gap");
+
+    let metadata = ProviderMetadata {
+        provider_id: "long-show".into(),
+        title: "Long Show".into(),
+        provider: "stub".into(),
+        media_type: ProviderMediaType::Tv,
+        seasons: vec![ProviderSeason {
+            season_number: 1,
+            episode_count: Some(total as i64 + 1),
+            provider_id: Some("long-season".into()),
+            episodes: provider_episodes,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let result = db
+        .handle
+        .enrich_show_full(show.id.clone(), lib.id.clone(), metadata, false)
+        .await
+        .expect("chunked enrichment succeeds");
+    assert_eq!(result.shows_updated, 1);
+    assert_eq!(result.seasons_updated, 1);
+    assert_eq!(result.episodes_written, total as u64);
+
+    let written: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM media_metadata mm \
+         JOIN media_items mi ON mi.id = mm.media_item_id \
+         WHERE mi.season_id = ?1",
+    )
+    .bind(season.id.as_str())
+    .fetch_one(&db.pool)
+    .await
+    .expect("count episode metadata");
+    assert_eq!(written, total as i64);
+
+    let gaps: Vec<(i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT season_number, episode_number, name \
+         FROM show_provider_episode_gaps WHERE show_id = ?1 \
+         ORDER BY season_number, episode_number",
+    )
+    .bind(show.id.as_str())
+    .fetch_all(&db.pool)
+    .await
+    .expect("query gaps after finish");
+    assert_eq!(
+        gaps,
+        vec![(1, 999, Some("Missing Locally".to_owned()))],
+        "finish must replace stale gaps with the current provider-gap set"
+    );
+}
+
+#[tokio::test]
+async fn failed_episode_chunk_preserves_existing_gap_rows() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let t = test_support::now_secs();
+    let show = test_support::insert_tv_show(
+        &db.handle,
+        &tv_show::NewTvShow {
+            library_id: lib.id.clone(),
+            title: "Gap Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+
+    sqlx::query(
+        "INSERT INTO show_provider_episode_gaps \
+             (show_id, season_number, episode_number, name, provider, updated_at) \
+         VALUES (?1, 1, 7, 'Old Gap', 'stub', ?2)",
+    )
+    .bind(show.id.as_str())
+    .bind(t)
+    .execute(&pool)
+    .await
+    .expect("insert existing gap");
+
+    let metadata = ProviderMetadata {
+        provider_id: "gap-show".into(),
+        title: "Gap Show".into(),
+        provider: "stub".into(),
+        media_type: ProviderMediaType::Tv,
+        seasons: vec![ProviderSeason {
+            season_number: 1,
+            episode_count: Some(1),
+            provider_id: Some("gap-season".into()),
+            episodes: vec![ProviderEpisode {
+                season_number: 1,
+                episode_number: 1,
+                name: Some("New Episode".into()),
+                provider_id: Some("gap-ep-1".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let (mut actor, _actor_handle) = WriteActor::new(&db.db_path())
+        .await
+        .expect("actor connection");
+    let started = actor
+        .execute_enrich_show_start(show.id.clone(), &metadata, false)
+        .await
+        .expect("start show enrichment");
+    assert_eq!(started.shows_updated, 1);
+    let gaps_after_start: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM show_provider_episode_gaps WHERE show_id = ?1")
+            .bind(show.id.as_str())
+            .fetch_one(&pool)
+            .await
+            .expect("count gaps after start");
+    assert_eq!(
+        gaps_after_start, 1,
+        "start must not clear gap rows before chunks finish"
+    );
+
+    let failed = actor
+        .execute_enrich_show_episodes(
+            show.id.clone(),
+            lib.id.clone(),
+            &metadata,
+            &[ShowEpisodeRef {
+                season_index: 99,
+                episode_index: 0,
+            }],
+            false,
+        )
+        .await;
+    assert!(failed.is_err(), "invalid chunk reference must fail");
+
+    let gaps: Vec<(i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT season_number, episode_number, name \
+         FROM show_provider_episode_gaps WHERE show_id = ?1",
+    )
+    .bind(show.id.as_str())
+    .fetch_all(&pool)
+    .await
+    .expect("query gaps after failed chunk");
+    assert_eq!(
+        gaps,
+        vec![(1, 7, Some("Old Gap".to_owned()))],
+        "a failed chunk before finish must leave all previous gap rows intact"
     );
 }
 

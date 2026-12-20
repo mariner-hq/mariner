@@ -26,16 +26,15 @@ every relevant provider field (not a lossy subset) for movies, TV and music.
   IMDb/TMDB/EIDR; TMDb remits `imdb_id`/`tvdb_id`) + each provider's own id.
   No name matching for identity.
 - **Show-first pipeline:** a TV scan enqueues one `EnrichmentTask::Show` per
-  show (zero per-episode tasks); `EnrichShowFull` writes show + seasons +
-  episodes + provider ids + trailers in one serial command, episodes matched
-  to local files by `(season, episode)`, NFO/override-preserving. Progress
+  show (zero per-episode tasks); show enrichment writes the show and seasons
+  first, then episodes + provider ids + trailers in bounded serial chunks,
+  episodes matched to local files by `(season, episode)`, NFO/override-preserving. Progress
   stays item-honest (`episodes_written` on `BulkEnrichmentProgress`); admin
   `enqueue_show` enqueues the same single show task.
 - **Per-season fan-out (D9):** serial, gateway-paced, lenient — a failed
   season fetch WARNs and leaves the season without episodes.
-- **Manual resolve (D4):** routes through the full write path
-  (`EnrichShowFull`/`EnrichItemFull`) — additive across providers, never
-  clobbers.
+- **Manual resolve (D4):** routes through the full write path (chunked show
+  enrichment/`EnrichItemFull`) — additive across providers, never clobbers.
 - **Id-only reconcile:** `write_cast`/`write_crew`/`write_genres`/
   `write_companies` reuse an existing row claiming any candidate id, seed
   every observed id, else create. People collapse cross-provider via the

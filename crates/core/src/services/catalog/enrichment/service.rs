@@ -505,8 +505,8 @@ impl EnrichmentService {
     /// Enqueue a show — and every episode still missing enrichment — through the worker
     /// pool; the admin's "enrich this TV show" flow.
     ///
-    /// A **single** [`EnrichmentTask::Show`] suffices: `EnrichShowFull` writes the whole
-    /// tree in one pass, so per-episode `Item` tasks would only repeat the same searches.
+    /// A **single** [`EnrichmentTask::Show`] suffices: show enrichment writes the whole
+    /// tree in bounded chunks, so per-episode `Item` tasks would only repeat the same searches.
     /// A standalone trigger starts a tracked `running` run (library busy → 409 for a
     /// concurrent scan); an active run simply gets the task appended.
     pub async fn enqueue_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
@@ -948,8 +948,8 @@ impl EnrichmentService {
     }
 
     /// Apply a provider entry to a whole TV show — the manual-resolve confirm step,
-    /// routed through the same [`WriteCommand::EnrichShowFull`] path scans use. A
-    /// re-pick via a *different* provider records that provider's ids in the
+    /// routed through the same chunked show-enrichment path scans use. A re-pick
+    /// via a *different* provider records that provider's ids in the
     /// `provider_ids` registry and never clobbers the earlier provider's rows.
     pub async fn apply_provider_metadata_for_show(
         &self,
@@ -972,34 +972,13 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        let (tx, rx) = oneshot::channel();
-        self.write_actor
-            .send_low(WriteCommand::EnrichShowFull {
-                show_id: show_id.clone(),
-                library_id,
-                metadata,
-                refresh: true,
-                reply: tx,
-            })
+        let res = self
+            .write_actor
+            .enrich_show_full(show_id.clone(), library_id, metadata, true)
             .await
-            .map_err(|e| {
-                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
-                    "write actor not available: {e}"
-                )))
-            })?;
-
-        match rx.await {
-            Ok(Ok(res)) => {
-                self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
-                Ok(res)
-            }
-            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
-                e.to_string(),
-            ))),
-            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
-                "write actor disconnected".into(),
-            ))),
-        }
+            .map_err(show_write_error)?;
+        self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
+        Ok(res)
     }
     /// Search providers using the show's title, then populate poster_url, overview, year,
     /// content_rating and each season's name.
@@ -1062,10 +1041,9 @@ impl EnrichmentService {
     }
 
     /// Enrich a TV show AND its full season → episode subtree in one pass: resolve the show's
-    /// metadata, then send one [`WriteCommand::EnrichShowFull`] that updates
-    /// show/seasons/episodes (NFO- and override-preserving), records provider ids and
-    /// persists trailers. Returns the write counts so callers report progress without
-    /// inflating the per-item ratio.
+    /// metadata, then persist the show and bounded episode chunks (NFO- and
+    /// override-preserving), record provider ids and persist trailers. Returns the
+    /// write counts so callers report progress without inflating the per-item ratio.
     pub async fn enrich_show_full(
         &self,
         show_id: ShowId,
@@ -1099,34 +1077,13 @@ impl EnrichmentService {
                 .map_err(EnrichmentError::Gateway)?
         };
 
-        let (tx, rx) = oneshot::channel();
-        self.write_actor
-            .send_low(WriteCommand::EnrichShowFull {
-                show_id: show_id.clone(),
-                library_id,
-                metadata,
-                refresh: false,
-                reply: tx,
-            })
+        let res = self
+            .write_actor
+            .enrich_show_full(show_id.clone(), library_id, metadata, false)
             .await
-            .map_err(|e| {
-                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
-                    "write actor not available: {e}"
-                )))
-            })?;
-
-        match rx.await {
-            Ok(Ok(res)) => {
-                self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
-                Ok(res)
-            }
-            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
-                e.to_string(),
-            ))),
-            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
-                "write actor disconnected".into(),
-            ))),
-        }
+            .map_err(show_write_error)?;
+        self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
+        Ok(res)
     }
 
     /// Enrich one item (movie/music, or a lone episode) with the full no-waste set: extended

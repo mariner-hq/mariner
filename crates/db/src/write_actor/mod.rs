@@ -156,6 +156,20 @@ impl WriteHealth {
 /// Default per-command bound; overridden by `[database] command_timeout_seconds`.
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Number of episodes written by one [`WriteCommand::EnrichShowEpisodes`]
+/// chunk. This is a work-budget heuristic chosen so ordinary shows stay well
+/// inside the default 30-second command timeout and high-priority writes get a
+/// turn between chunks; it is not a guarantee for arbitrary metadata payloads
+/// or a user-configured timeout.
+pub const SHOW_ENRICH_CHUNK_EPISODES: usize = 20;
+
+/// A provider episode within a show-enrichment chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShowEpisodeRef {
+    pub season_index: usize,
+    pub episode_index: usize,
+}
+
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
 /// Both lanes are bounded and producers await the send, so a scan burst applies
@@ -395,6 +409,89 @@ impl WriteActorHandle {
         .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
+
+    /// Persist a show and its episode subtree in bounded low-priority chunks.
+    /// Each chunk is its own transaction and is yielded from the actor as an
+    /// exclusive background phase, so user-facing writes run between chunks
+    /// instead of waiting for the whole show to finish.
+    pub async fn enrich_show_full(
+        &self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        refresh: bool,
+    ) -> Result<EnrichShowFullResult, WriteError> {
+        let metadata = Arc::new(metadata);
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::EnrichShowStart {
+            show_id: show_id.clone(),
+            metadata: Arc::clone(&metadata),
+            refresh,
+            reply: tx,
+        })
+        .await?;
+        let mut result = rx.await.map_err(|_| WriteError::NotRunning)??;
+        if result.shows_updated == 0 {
+            return Ok(result);
+        }
+
+        let mut chunk = Vec::with_capacity(SHOW_ENRICH_CHUNK_EPISODES);
+        for (season_index, season) in metadata.seasons.iter().enumerate() {
+            for episode_index in 0..season.episodes.len() {
+                chunk.push(ShowEpisodeRef {
+                    season_index,
+                    episode_index,
+                });
+                if chunk.len() == SHOW_ENRICH_CHUNK_EPISODES {
+                    result.episodes_written += self
+                        .write_show_episode_chunk(
+                            &show_id,
+                            &library_id,
+                            &metadata,
+                            std::mem::take(&mut chunk),
+                            refresh,
+                        )
+                        .await?;
+                }
+            }
+        }
+        if !chunk.is_empty() {
+            result.episodes_written += self
+                .write_show_episode_chunk(&show_id, &library_id, &metadata, chunk, refresh)
+                .await?;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::EnrichShowFinish {
+            show_id,
+            library_id,
+            metadata,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
+        Ok(result)
+    }
+
+    async fn write_show_episode_chunk(
+        &self,
+        show_id: &ShowId,
+        library_id: &LibraryId,
+        metadata: &Arc<ProviderMetadata>,
+        episodes: Vec<ShowEpisodeRef>,
+        refresh: bool,
+    ) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::EnrichShowEpisodes {
+            show_id: show_id.clone(),
+            library_id: library_id.clone(),
+            metadata: Arc::clone(metadata),
+            episodes,
+            refresh,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
 }
 
 /// Delete-members + record-resolution is one command because it is one
@@ -426,15 +523,36 @@ pub enum WriteCommand {
         metadata: ProviderMetadata,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Enrich a show and its full season → episode subtree from one resolved
-    /// payload, preserving NFO/overrides; returns per-level write counts.
-    EnrichShowFull {
+    /// Prepare a show enrichment: show row, seasons and show-level metadata.
+    /// Episodes follow in bounded [`WriteCommand::EnrichShowEpisodes`] chunks,
+    /// preserving NFO/overrides; returns per-level write counts.
+    EnrichShowStart {
         show_id: ShowId,
-        library_id: LibraryId,
-        metadata: ProviderMetadata,
+        metadata: Arc<ProviderMetadata>,
         /// Refresh mode updates verified rows too (never NFO rows).
         refresh: bool,
         reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
+    },
+    /// Enrich one bounded chunk of a show's episodes. Sent sequentially by
+    /// [`WriteActorHandle::enrich_show_full`] so the actor can run pending
+    /// high-priority commands between chunks.
+    EnrichShowEpisodes {
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: Arc<ProviderMetadata>,
+        episodes: Vec<ShowEpisodeRef>,
+        /// Refresh mode updates verified rows too (never NFO rows).
+        refresh: bool,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Reconcile `show_provider_episode_gaps` for the whole show in one
+    /// transaction after all episode chunks have committed. A failed chunk
+    /// never reaches this command, leaving the previous gap rows intact.
+    EnrichShowFinish {
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: Arc<ProviderMetadata>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     /// Enrich one movie/music item (or a lone episode) with the extended
     /// metadata, provider ids and trailers.
@@ -715,6 +833,30 @@ pub enum WriteCommand {
         duration_ms: u64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+
+    /// Test-only: an exclusive background command with a start signal so
+    /// scheduling tests can observe high-priority turns between slow chunks.
+    #[cfg(any(test, feature = "test-utils"))]
+    TestSlowExclusive {
+        duration_ms: u64,
+        started: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+}
+
+impl WriteCommand {
+    /// Long background phases that must not share a batch with other writes:
+    /// the actor checks the high-priority lane after every one of them.
+    fn is_exclusive_background(&self) -> bool {
+        match self {
+            WriteCommand::EnrichShowStart { .. }
+            | WriteCommand::EnrichShowEpisodes { .. }
+            | WriteCommand::EnrichShowFinish { .. } => true,
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlowExclusive { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 /// Named tables recognised by the WriteActor's generic commands.
@@ -942,11 +1084,20 @@ pub struct WriteActor {
     health: WriteHealth,
     command_timeout: Duration,
     conn: SqliteConnection,
+    /// An exclusive low-priority command encountered while filling a batch;
+    /// held for the next loop so it never shares a transaction with other work.
+    pending_low: Option<WriteCommand>,
 }
 
 enum BatchFailure {
     Connection(WriteError),
     TimedOut,
+}
+
+enum BatchStop {
+    TimedOut,
+    Connection(WriteError),
+    Panicked,
 }
 
 async fn bounded_sql<F, T>(timeout: Duration, future: F) -> Result<T, BatchFailure>
@@ -1009,6 +1160,7 @@ impl WriteActor {
             health,
             command_timeout,
             conn,
+            pending_low: None,
         };
 
         Ok((actor, handle))
@@ -1030,22 +1182,60 @@ impl WriteActor {
         loop {
             let mut batch: Vec<WriteCommand> = Vec::with_capacity(64);
 
+            // Never mix priority lanes in one transaction: replies are sent
+            // after commit, so batching a user write with background work
+            // would make the user request wait for that work.
             Self::drain_channel(&mut batch, &mut self.high_prio);
-            Self::drain_channel(&mut batch, &mut self.low_prio);
 
             if batch.is_empty() {
-                match tokio::select! {
-                    _ = self.shutdown.cancelled() => break,
-                    cmd = self.high_prio.recv() => cmd,
-                    cmd = self.low_prio.recv() => cmd,
-                } {
-                    Some(cmd) => batch.push(cmd),
-                    None => break,
+                if let Some(cmd) = self.pending_low.take() {
+                    let exclusive = cmd.is_exclusive_background();
+                    batch.push(cmd);
+                    if !exclusive {
+                        self.drain_low_batch(&mut batch);
+                    }
+                } else {
+                    enum Next {
+                        Cancelled,
+                        High(Option<WriteCommand>),
+                        Low(Option<WriteCommand>),
+                    }
+                    let next = tokio::select! {
+                        biased;
+                        _ = self.shutdown.cancelled() => Next::Cancelled,
+                        cmd = self.high_prio.recv() => Next::High(cmd),
+                        cmd = self.low_prio.recv() => Next::Low(cmd),
+                    };
+                    match next {
+                        Next::Cancelled => break,
+                        Next::High(Some(cmd)) => {
+                            batch.push(cmd);
+                            Self::drain_channel(&mut batch, &mut self.high_prio);
+                        }
+                        Next::High(None) | Next::Low(None) => break,
+                        Next::Low(Some(cmd)) => {
+                            let exclusive = cmd.is_exclusive_background();
+                            batch.push(cmd);
+                            if !exclusive {
+                                self.drain_low_batch(&mut batch);
+                            }
+                        }
+                    }
                 }
             }
 
-            if !batch.is_empty() && !self.execute_batch(batch).await {
-                tracing::error!("write actor connection failed — stopping");
+            if let Some(stop) = self.execute_batch(batch).await {
+                match stop {
+                    BatchStop::TimedOut => {
+                        tracing::error!("write actor command timed out — stopping")
+                    }
+                    BatchStop::Connection(error) => {
+                        tracing::error!(%error, "write actor connection failed — stopping")
+                    }
+                    BatchStop::Panicked => {
+                        tracing::error!("write actor panicked — stopping")
+                    }
+                }
                 break;
             }
         }
@@ -1060,11 +1250,25 @@ impl WriteActor {
             }
         }
     }
+    /// Drain low-priority commands up to the batch cap, stopping before an
+    /// exclusive background command so it runs in its own transaction.
+    fn drain_low_batch(&mut self, batch: &mut Vec<WriteCommand>) {
+        while batch.len() < 64 {
+            match self.low_prio.try_recv() {
+                Ok(cmd) if cmd.is_exclusive_background() => {
+                    self.pending_low = Some(cmd);
+                    break;
+                }
+                Ok(cmd) => batch.push(cmd),
+                Err(_) => break,
+            }
+        }
+    }
     /// Run a whole batch in one transaction so fsync is amortised. Each command
     /// gets its own SAVEPOINT, so a failing or panicking command rolls back alone
     /// (its caller gets the error) and the rest of the batch commits; only a
     /// SAVEPOINT/COMMIT failure (connection loss) is treated as fatal.
-    async fn execute_batch(&mut self, batch: Vec<WriteCommand>) -> bool {
+    async fn execute_batch(&mut self, batch: Vec<WriteCommand>) -> Option<BatchStop> {
         let command_timeout = self.command_timeout;
         let result = {
             let batch_ref = &batch;
@@ -1163,7 +1367,7 @@ impl WriteActor {
                         Err(e) => Self::reply_err(cmd, e),
                     }
                 }
-                true
+                None
             }
             Ok(Err(BatchFailure::TimedOut)) => {
                 // Do not issue ROLLBACK: the SQLite worker may still be stuck in
@@ -1172,7 +1376,7 @@ impl WriteActor {
                     Self::reply_err(cmd, WriteError::TimedOut);
                 }
                 self.health.mark_unhealthy();
-                false
+                Some(BatchStop::TimedOut)
             }
             Ok(Err(BatchFailure::Connection(e))) => {
                 // BEGIN/SAVEPOINT/COMMIT failed: the connection is unrecoverable,
@@ -1190,7 +1394,7 @@ impl WriteActor {
                     );
                 }
                 self.health.mark_unhealthy();
-                false
+                Some(BatchStop::Connection(e))
             }
             Err(_panic) => {
                 // An outer panic loses the whole batch; stop if the bounded
@@ -1206,10 +1410,12 @@ impl WriteActor {
                 for cmd in batch {
                     Self::reply_panicked(cmd);
                 }
-                if !rolled_back {
+                if rolled_back {
+                    None
+                } else {
                     self.health.mark_unhealthy();
+                    Some(BatchStop::Panicked)
                 }
-                rolled_back
             }
         }
     }
@@ -1240,16 +1446,41 @@ impl WriteActor {
                 .execute_enrich_show(show_id.clone(), metadata)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
-            WriteCommand::EnrichShowFull {
+            WriteCommand::EnrichShowStart {
                 show_id,
-                library_id,
                 metadata,
                 refresh,
                 ..
             } => self
-                .execute_enrich_show_full(show_id.clone(), library_id.clone(), metadata, *refresh)
+                .execute_enrich_show_start(show_id.clone(), metadata.as_ref(), *refresh)
                 .await
                 .map(CommandOutcome::EnrichShow),
+            WriteCommand::EnrichShowEpisodes {
+                show_id,
+                library_id,
+                metadata,
+                episodes,
+                refresh,
+                ..
+            } => self
+                .execute_enrich_show_episodes(
+                    show_id.clone(),
+                    library_id.clone(),
+                    metadata.as_ref(),
+                    episodes,
+                    *refresh,
+                )
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::EnrichShowFinish {
+                show_id,
+                library_id,
+                metadata,
+                ..
+            } => self
+                .execute_enrich_show_finish(show_id.clone(), library_id.clone(), metadata.as_ref())
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::EnrichItemFull {
                 item_id,
                 metadata,
@@ -1590,6 +1821,18 @@ impl WriteActor {
                 tokio::time::sleep(Duration::from_millis(*duration_ms)).await;
                 Ok(CommandOutcome::Rows(0))
             }
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlowExclusive {
+                duration_ms,
+                started,
+                ..
+            } => {
+                if let Some(started) = started {
+                    let _ = started.send(());
+                }
+                tokio::time::sleep(Duration::from_millis(*duration_ms)).await;
+                Ok(CommandOutcome::Rows(0))
+            }
         }
     }
 
@@ -1622,7 +1865,7 @@ impl WriteActor {
             ReplyChannel::EnrichShow(tx) => {
                 let _ = tx.send(Ok(res));
             }
-            _ => unreachable!("EnrichShowFull routed to ReplyChannel::EnrichShow"),
+            _ => unreachable!("EnrichShowStart routed to ReplyChannel::EnrichShow"),
         }
     }
     fn reply_enrich_item_ok(cmd: WriteCommand, res: EnrichItemFullResult) {
@@ -1686,11 +1929,13 @@ impl WriteActor {
     fn extract_reply(cmd: WriteCommand) -> ReplyChannel {
         match cmd {
             WriteCommand::ScaffoldTvHierarchy { reply, .. } => ReplyChannel::Scaffold(reply),
-            WriteCommand::EnrichShowFull { reply, .. } => ReplyChannel::EnrichShow(reply),
+            WriteCommand::EnrichShowStart { reply, .. } => ReplyChannel::EnrichShow(reply),
             WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
             WriteCommand::InsertBatch { reply, .. } => ReplyChannel::Inserted(reply),
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
+            | WriteCommand::EnrichShowEpisodes { reply, .. }
+            | WriteCommand::EnrichShowFinish { reply, .. }
             | WriteCommand::UpsertFallbackTitle { reply, .. }
             | WriteCommand::RecordMetadataRefreshSuccess { reply, .. }
             | WriteCommand::RecordMetadataRefreshFailure { reply, .. }
@@ -1729,6 +1974,8 @@ impl WriteActor {
             WriteCommand::TestPanic { reply, .. } => ReplyChannel::Rows(reply),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestSlow { reply, .. } => ReplyChannel::Rows(reply),
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlowExclusive { reply, .. } => ReplyChannel::Rows(reply),
         }
     }
 }
