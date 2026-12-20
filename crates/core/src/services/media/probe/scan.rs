@@ -4,7 +4,9 @@
 //! Kept out of `probe.rs`: the per-item service stays small, while
 //! this module owns the scan-run scheduling, paging, progress and recovery.
 
-use super::lifecycle::{RunPhase, probe_counters_for, probe_maybe_finalize};
+use super::lifecycle::{
+    ProbeScanReservationGuard, RunPhase, probe_counters_for, probe_maybe_finalize,
+};
 use super::*;
 use crate::ProgressUnit;
 use crate::services::JobProgressUpdate;
@@ -328,8 +330,14 @@ impl ProbeService {
             }
         };
 
-        let (snapshot_at, total) = if let Some(snapshot) = normal {
-            snapshot
+        let (snapshot_at, total, reservation) = if let Some(snapshot) = normal {
+            let reservation = ProbeScanReservationGuard::new(
+                self,
+                Arc::clone(&c),
+                library_id.clone(),
+                config.generation,
+            );
+            (snapshot.0, snapshot.1, reservation)
         } else {
             // Recovered after restart or manually retried: rebuild from the
             // durable pending set instead of trusting process-local counters.
@@ -423,49 +431,30 @@ impl ProbeService {
                 *phase = RunPhase::Sealed;
                 cancelled
             };
+            let reservation = ProbeScanReservationGuard::new(
+                self,
+                Arc::clone(&c),
+                library_id.clone(),
+                config.generation,
+            );
             // Close the crash-leftover running status even when cancellation
             // wins before any page is read, so finalization can match a row.
             self.write_probe_run_running(&library_id, remaining as u64)
                 .await;
             if cancelled || cancel.is_cancelled() {
-                c.cancel_requested.store(true, Ordering::Release);
-                let _ = c
-                    .pending_jobs
-                    .try_update(Ordering::Release, Ordering::Relaxed, |v| {
-                        Some(v.saturating_sub(1))
-                    });
-                probe_maybe_finalize(
-                    &self.counters,
-                    &library_id,
-                    &self.write_actor,
-                    self.events.as_ref(),
-                )
-                .await;
+                reservation.finish(true).await;
                 return Ok(JobOutcome {
                     summary: Some("probe cancelled".to_owned()),
                 });
             }
-            (count_snapshot, remaining as u64)
+            (count_snapshot, remaining as u64, reservation)
         };
 
         let result = self
             .run_scan_job_owned(&ctx, &library_id, snapshot_at, total, &cancel, &c)
             .await;
-        if result.is_err() || cancel.is_cancelled() {
-            c.cancel_requested.store(true, Ordering::Release);
-        }
-        let _ = c
-            .pending_jobs
-            .try_update(Ordering::Release, Ordering::Relaxed, |v| {
-                Some(v.saturating_sub(1))
-            });
-        probe_maybe_finalize(
-            &self.counters,
-            &library_id,
-            &self.write_actor,
-            self.events.as_ref(),
-        )
-        .await;
+        let cancelled = result.is_err() || cancel.is_cancelled();
+        reservation.finish(cancelled).await;
         result
     }
 

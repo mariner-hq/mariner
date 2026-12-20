@@ -319,6 +319,101 @@ impl Drop for ProbeRunGuard {
     }
 }
 
+/// Owns the bulk scan job's `pending_jobs` reservation for the lifetime of one
+/// `probe_scan` handler. Normal completion calls [`finish`](Self::finish); a
+/// cancelled, timed-out or panicking handler drops the guard, which releases
+/// the reservation and spawns finalization so the run cannot stick at
+/// `running` when the queue abandons the handler future.
+pub(super) struct ProbeScanReservationGuard {
+    probe: ProbeService,
+    counters: Arc<ProbeCounters>,
+    library_id: LibraryId,
+    generation: u64,
+    armed: bool,
+}
+
+impl ProbeScanReservationGuard {
+    pub(super) fn new(
+        probe: &ProbeService,
+        counters: Arc<ProbeCounters>,
+        library_id: LibraryId,
+        generation: u64,
+    ) -> Self {
+        Self {
+            probe: probe.clone(),
+            counters,
+            library_id,
+            generation,
+            armed: true,
+        }
+    }
+
+    fn owns_current_generation(&self) -> bool {
+        self.counters.generation.load(Ordering::Acquire) == self.generation
+    }
+
+    fn release_reservation(&self) {
+        let _ = self
+            .counters
+            .pending_jobs
+            .try_update(Ordering::Release, Ordering::Relaxed, |v| {
+                Some(v.saturating_sub(1))
+            });
+    }
+
+    /// Release the reservation and finalize. `cancelled` records an operator
+    /// cancellation or an error/abandoned handler before the terminal write.
+    pub(super) async fn finish(mut self, cancelled: bool) {
+        self.armed = false;
+        if !self.owns_current_generation() {
+            return;
+        }
+        if cancelled {
+            self.counters
+                .cancel_requested
+                .store(true, Ordering::Release);
+        }
+        self.release_reservation();
+        probe_maybe_finalize(
+            &self.probe.counters,
+            &self.library_id,
+            &self.probe.write_actor,
+            self.probe.events.as_ref(),
+        )
+        .await;
+    }
+}
+
+impl Drop for ProbeScanReservationGuard {
+    fn drop(&mut self) {
+        if !self.armed || !self.owns_current_generation() {
+            return;
+        }
+        self.counters
+            .cancel_requested
+            .store(true, Ordering::Release);
+        self.release_reservation();
+        let probe = self.probe.clone();
+        let library_id = self.library_id.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                probe_maybe_finalize(
+                    &probe.counters,
+                    &library_id,
+                    &probe.write_actor,
+                    probe.events.as_ref(),
+                )
+                .await;
+            });
+        } else {
+            tracing::warn!(
+                library_id = %self.library_id,
+                "probe scan job dropped without a runtime; finalization deferred"
+            );
+        }
+    }
+}
+
 /// Releases a tracked job's reservation on every exit path, including early
 /// errors and panics that never reach the normal completion path.
 pub(super) struct TrackedJobGuard {

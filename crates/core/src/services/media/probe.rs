@@ -3327,6 +3327,81 @@ mod tests {
         );
     }
 
+    /// A bulk scan handler that ignores cancellation is abandoned by the queue
+    /// after CANCEL_UNWIND_GRACE. Its reservation guard must still release
+    /// pending work and finalize the run so the library never sticks at
+    /// `running` or blocks rescans.
+    #[tokio::test]
+    async fn cancelled_bulk_scan_releases_reservation_when_handler_exceeds_unwind_grace() {
+        struct UnresponsiveRunner {
+            started: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait::async_trait]
+        impl ProbeRunner for UnresponsiveRunner {
+            async fn probe(&self, _path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+                self.started.add_permits(1);
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Ok(ProbedTechnicalInfo::default())
+            }
+            // Intentionally use the default probe_managed: it delegates to
+            // probe() and ignores the cancellation token, forcing the queue to
+            // abandon this handler after its cancellation grace.
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib_id, items) = seed_library_items(&pool, &handle, "stuck-cancel-movies", 2).await;
+        let started = Arc::new(tokio::sync::Semaphore::new(0));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(UnresponsiveRunner {
+                started: started.clone(),
+            }));
+        let (svc, queue) = with_queue(&db, svc).await;
+        assert_eq!(start_bulk_run(&svc, &handle, &lib_id, items.len()).await, 1);
+
+        tokio::time::timeout(Duration::from_secs(5), started.acquire())
+            .await
+            .expect("probe should start")
+            .expect("semaphore open")
+            .forget();
+
+        svc.cancel_run(&lib_id).await;
+        let stored = wait_library_probe_status(&pool, &lib_id, PipelineStatus::Cancelled).await;
+        assert!(stored.probe_done < stored.probe_total);
+        assert!(
+            !svc.active(&lib_id),
+            "cancelled bulk handler must not leave the run active"
+        );
+        assert!(
+            svc.scan_candidate_count(&lib_id).await.expect("count") > 0,
+            "unprobed candidates remain pending for a later scan"
+        );
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let (jobs, _) = queue
+                .list(mariner_db::models::job::JobFilter {
+                    kind: Some(SCAN_JOB_KIND.to_owned()),
+                    ..mariner_db::models::job::JobFilter::default()
+                })
+                .await
+                .expect("list scan jobs");
+            if jobs
+                .iter()
+                .any(|job| job.status == crate::JobStatus::Cancelled)
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "bulk probe job never reached Cancelled"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     #[tokio::test]
     async fn bulk_scan_resumes_pending_rows_after_restart_requeue() {
         use mariner_db::models::job as job_repo;
