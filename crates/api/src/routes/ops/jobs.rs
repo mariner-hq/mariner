@@ -328,8 +328,82 @@ mod tests {
     #[tokio::test]
     async fn unknown_status_is_unprocessable() {
         let (state, token, _db) = authenticated_test_state().await;
-        let res = get(app_with(state), "/api/v1/admin/jobs?status=pending", &token).await;
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        for uri in [
+            "/api/v1/admin/jobs?status=pending",
+            "/api/v1/admin/jobs?status=",
+        ] {
+            let res = get(app_with(state.clone()), uri, &token).await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn status_filter_returns_matching_jobs_and_total() {
+        let (state, token, db) = authenticated_test_state().await;
+        let state = state.with_queue_service(
+            QueueService::new(db.pool.clone(), ExecutorRegistry::new())
+                .with_write_actor(db.handle.clone()),
+        );
+        let now = mariner_core::test_support::now_secs();
+        let insert_job = |kind: &str| {
+            let kind = kind.to_owned();
+            let handle = db.handle.clone();
+            async move {
+                mariner_core::models::job::insert(
+                    &handle,
+                    &mariner_core::models::NewJob {
+                        id: mariner_core::JobId::new(),
+                        kind,
+                        subject: None,
+                        config: "{}".to_owned(),
+                        priority: 0,
+                        available_at: now,
+                        max_attempts: 0,
+                        max_interruptions: 2,
+                        dedupe_key: None,
+                        owner_user_id: None,
+                        created_at: now,
+                    },
+                )
+                .await
+                .expect("insert job")
+            }
+        };
+        let queued = insert_job("download_transcode").await;
+        let cancelled = insert_job("download_transcode").await;
+        assert!(
+            mariner_core::models::job::cancel_queued(&db.handle, &cancelled.id, now)
+                .await
+                .expect("cancel job")
+        );
+
+        let res = get(
+            app_with(state.clone()),
+            "/api/v1/admin/jobs?status=queued",
+            &token,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        let jobs = body["jobs"].as_array().expect("jobs array");
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["id"], queued.id.to_string());
+        assert_eq!(jobs[0]["status"], "queued");
+
+        let res = get(
+            app_with(state),
+            "/api/v1/admin/jobs?status=cancelled",
+            &token,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        let jobs = body["jobs"].as_array().expect("jobs array");
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["id"], cancelled.id.to_string());
+        assert_eq!(jobs[0]["status"], "cancelled");
     }
 
     #[tokio::test]

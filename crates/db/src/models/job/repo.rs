@@ -819,18 +819,21 @@ pub async fn prune_runs(
 const MAX_RUNS_LIMIT: i64 = 200;
 
 /// Append the filter clause; `WHERE 1 = 1` keeps every `AND` unconditional.
+///
+/// Every predicate is qualified with `jobs.` because `list` joins
+/// `media_metadata`, which has its own `status` column.
 fn push_filters(query: &mut sqlx::QueryBuilder<Sqlite>, filter: &JobFilter) {
     query.push(" WHERE 1 = 1");
     if let Some(status) = filter.status {
-        query.push(" AND status = ");
+        query.push(" AND jobs.status = ");
         query.push_bind(status.as_str());
     }
     if let Some(kind) = &filter.kind {
-        query.push(" AND kind = ");
+        query.push(" AND jobs.kind = ");
         query.push_bind(kind.clone());
     }
     if let Some(owner) = &filter.owner_user_id {
-        query.push(" AND owner_user_id = ");
+        query.push(" AND jobs.owner_user_id = ");
         query.push_bind(owner.clone());
     }
 }
