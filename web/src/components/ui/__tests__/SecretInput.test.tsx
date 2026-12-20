@@ -31,4 +31,29 @@ describe("SecretInput", () => {
     render(<SecretInput id="s" aria-label="API key" value="" onChange={() => {}} />);
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
+
+  it("hides the clear affordance when allowClear is false", () => {
+    render(
+      <SecretInput id="s" aria-label="API key" value="" onChange={() => {}} isSet allowClear={false} />,
+    );
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "•••••••• (set)");
+  });
+
+  it("uses an explicit placeholder and disables controls when requested", () => {
+    render(
+      <SecretInput
+        id="s"
+        aria-label="API key"
+        value=""
+        onChange={() => {}}
+        disabled
+        placeholder="Checking…"
+      />,
+    );
+    const input = screen.getByLabelText("API key");
+    expect(input).toHaveAttribute("placeholder", "Checking…");
+    expect(input).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Show" })).toBeDisabled();
+  });
 });

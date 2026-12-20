@@ -2245,6 +2245,16 @@ export const esStrings: LocaleBundle = {
       saving: "Guardando…",
       saveFailed: (message: string) => `No se pudo guardar esta clave: ${message}`,
       tvmazeFailed: (message: string) => `No se pudo actualizar TVmaze: ${message}`,
+      sourceEnv: "Definida por variable de entorno",
+      sourceFile: "Definida en mariner.toml",
+      sourceDb: "Definida en Ajustes",
+      overrideEnv:
+        "Guardar una clave nueva sustituye la clave definida actualmente por el entorno. La configuración del entorno no se modifica.",
+      overrideFile:
+        "Guardar una clave nueva sustituye la clave definida actualmente en mariner.toml. La configuración del archivo no se modifica.",
+      checkingKeys: "Comprobando las claves configuradas…",
+      settingsLoadFailed: "No se pudo cargar la configuración de los proveedores.",
+      settingsUnavailable: "No disponible",
     },
     addFolders: "Añade tus carpetas de medios",
     folderPath: "Ruta de la carpeta",

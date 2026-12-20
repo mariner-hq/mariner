@@ -2305,6 +2305,16 @@ export const arStrings: LocaleBundle = {
       saving: "جارٍ الحفظ…",
       saveFailed: (message: string) => `تعذّر حفظ هذا المفتاح: ${message}`,
       tvmazeFailed: (message: string) => `تعذّر تحديث TVmaze: ${message}`,
+      sourceEnv: "محدد عبر متغير البيئة",
+      sourceFile: "محدد في mariner.toml",
+      sourceDb: "محدد في الإعدادات",
+      overrideEnv:
+        "حفظ مفتاح جديد يستبدل المفتاح المحدد حالياً عبر البيئة. لن يتم تغيير إعدادات البيئة.",
+      overrideFile:
+        "حفظ مفتاح جديد يستبدل المفتاح المحدد حالياً في mariner.toml. لن يتم تغيير إعدادات الملف.",
+      checkingKeys: "جارٍ التحقق من المفاتيح المهيأة…",
+      settingsLoadFailed: "تعذّر تحميل إعدادات المزوّدات.",
+      settingsUnavailable: "غير متاح",
     },
     addFolders: "أضف مجلدات وسائطك",
     folderPath: "مسار المجلد",

@@ -14,6 +14,16 @@ export interface ProviderKeyControlProps {
   state: ProviderValidationState;
   onTest: () => void;
   errorMessage?: string;
+  /** Optional informational hint, e.g. that saving overrides an env/file key. */
+  hint?: string;
+  /** Show the Clear control for a stored secret; defaults to true. */
+  allowClear?: boolean;
+  /** Disable the input and Test button, e.g. while settings load. */
+  disabled?: boolean;
+  /** Override the stored/unset placeholder, e.g. for a checking state. */
+  placeholder?: string;
+  /** Optional id of an external source badge to include in aria-describedby. */
+  sourceId?: string;
   /** Recorded outcome of the stored key from the settings snapshot. */
   storedStatus?: "valid" | "unverified" | "rejected";
   className?: string;
@@ -79,6 +89,11 @@ export function ProviderKeyControl({
   state,
   onTest,
   errorMessage,
+  hint,
+  allowClear,
+  disabled = false,
+  placeholder,
+  sourceId,
   storedStatus,
   className,
 }: ProviderKeyControlProps) {
@@ -86,6 +101,7 @@ export function ProviderKeyControl({
   const statusId = `${id}-status`;
   const errorId = `${id}-error`;
   const storedId = `${id}-stored`;
+  const hintId = `${id}-hint`;
   const storedNotice =
     storedStatus === "rejected"
       ? { role: "alert" as const, tone: "text-error", text: strings.providers.storedRejected }
@@ -93,6 +109,8 @@ export function ProviderKeyControl({
         ? { role: "status" as const, tone: "text-warning", text: strings.providers.storedUnverified }
         : null;
   const describedBy = [
+    sourceId !== undefined ? sourceId : null,
+    hint !== undefined ? hintId : null,
     errorMessage !== undefined ? errorId : null,
     storedNotice !== null ? storedId : null,
     hasStatus(state) ? statusId : null,
@@ -115,6 +133,9 @@ export function ProviderKeyControl({
           value={value}
           onChange={onChange}
           isSet={isSet}
+          allowClear={allowClear}
+          disabled={disabled}
+          placeholder={placeholder}
           className="min-w-0 flex-1"
         />
         <Button
@@ -122,12 +143,17 @@ export function ProviderKeyControl({
           variant="outline"
           size="sm"
           onClick={onTest}
-          disabled={value.trim() === "" || testing}
+          disabled={disabled || value.trim() === "" || testing}
           aria-label={strings.providers.testKeyFor(label)}
         >
           {testing ? strings.providers.testing : strings.providers.testKey}
         </Button>
       </div>
+      {hint !== undefined && (
+        <p id={hintId} className="text-xs text-on-surface-variant">
+          {hint}
+        </p>
+      )}
       {storedNotice !== null && (
         <p id={storedId} role={storedNotice.role} className={`text-xs ${storedNotice.tone}`}>
           {storedNotice.text}
