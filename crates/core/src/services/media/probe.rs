@@ -1552,6 +1552,18 @@ mod tests {
         (svc.with_queue(queue.clone()), queue)
     }
 
+    async fn fresh_capped_probe(
+        db: &crate::test_support::TestDb,
+        runner: Arc<dyn ProbeRunner>,
+        max_concurrent: usize,
+        max_queued_jobs: i64,
+    ) -> (ProbeService, crate::services::QueueService) {
+        let svc = ProbeService::new_for_test(db.pool.clone(), max_concurrent, db.handle.clone())
+            .await
+            .with_runner(runner);
+        with_queue_capped(db, svc, max_queued_jobs).await
+    }
+
     async fn setup_library_items(
         handle: &mariner_db::write_actor::WriteActorHandle,
         dir: &TempDir,
@@ -2266,69 +2278,40 @@ mod tests {
         .await;
 
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
-        let svc = ProbeService::new_for_test(pool.clone(), 4, handle.clone())
-            .await
-            .with_runner(Arc::new(GatedOkRunner { gate: gate.clone() }));
-        let (svc, queue) = with_queue_capped(&db, svc, 2).await;
-        queue.start().await.expect("queue starts");
+        let mut remaining = items;
+        for (expected_accepted, expected_remaining) in [(2usize, 3usize), (2, 1), (1, 0)] {
+            // A fresh, not-yet-started queue keeps dispatch out of the enqueue
+            // loop, so the cap check sees a stable queued+running count.
+            let (svc, queue) =
+                fresh_capped_probe(&db, Arc::new(GatedOkRunner { gate: gate.clone() }), 4, 2).await;
+            let run = svc.note_run_started(&lib_id);
+            stamp_probe_running(&handle, &lib_id, remaining.len() as i64).await;
+            let tasks: Vec<ProbeInput> = remaining
+                .iter()
+                .map(|item| probe_input(&lib_id, item))
+                .collect();
+            assert_eq!(svc.enqueue_scan_probes(tasks).await, expected_accepted);
+            run.seal().await;
+            gate.add_permits(expected_accepted);
+            queue.start().await.expect("queue starts");
 
-        // First scan: five candidates, queue cap two -> two accepted.
-        let run = svc.note_run_started(&lib_id);
-        stamp_probe_running(&handle, &lib_id, 5).await;
-        let tasks: Vec<ProbeInput> = items.iter().map(|i| probe_input(&lib_id, i)).collect();
-        assert_eq!(svc.enqueue_scan_probes(tasks).await, 2);
-        run.seal().await;
-        gate.add_permits(2);
+            let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
+            assert_eq!(stored.probe_done, expected_accepted as i64);
+            assert_eq!(stored.probe_total, expected_accepted as i64);
+            assert_eq!(stored.probe_failed, 0);
+            wait_inactive(&svc, &lib_id).await;
+            wait_queue_idle(&queue).await;
+            queue.shutdown().await;
 
-        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
-        assert_eq!(stored.probe_done, 2);
-        assert_eq!(stored.probe_total, 2);
-        assert_eq!(stored.probe_failed, 0);
-        wait_inactive(&svc, &lib_id).await;
-        wait_queue_idle(&queue).await;
-
-        let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
-            .await
-            .expect("probe candidates");
-        assert_eq!(remaining.len(), 3, "unaccepted items stay discoverable");
-
-        // Second scan: three candidates, cap two -> two accepted.
-        let run = svc.note_run_started(&lib_id);
-        stamp_probe_running(&handle, &lib_id, 3).await;
-        let tasks: Vec<ProbeInput> = remaining.iter().map(|i| probe_input(&lib_id, i)).collect();
-        assert_eq!(svc.enqueue_scan_probes(tasks).await, 2);
-        run.seal().await;
-        gate.add_permits(2);
-
-        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
-        assert_eq!(stored.probe_done, 2);
-        assert_eq!(stored.probe_total, 2);
-        assert_eq!(stored.probe_failed, 0);
-        wait_inactive(&svc, &lib_id).await;
-        wait_queue_idle(&queue).await;
-
-        let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
-            .await
-            .expect("probe candidates");
-        assert_eq!(remaining.len(), 1);
-
-        // Third scan: the last candidate fits.
-        let run = svc.note_run_started(&lib_id);
-        stamp_probe_running(&handle, &lib_id, 1).await;
-        let tasks: Vec<ProbeInput> = remaining.iter().map(|i| probe_input(&lib_id, i)).collect();
-        assert_eq!(svc.enqueue_scan_probes(tasks).await, 1);
-        run.seal().await;
-        gate.add_permits(1);
-
-        let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
-        assert_eq!(stored.probe_done, 1);
-        assert_eq!(stored.probe_total, 1);
-        assert_eq!(stored.probe_failed, 0);
-        wait_inactive(&svc, &lib_id).await;
-
-        let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
-            .await
-            .expect("probe candidates");
+            remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
+                .await
+                .expect("probe candidates");
+            assert_eq!(
+                remaining.len(),
+                expected_remaining,
+                "unaccepted items stay discoverable for the next scan"
+            );
+        }
         assert!(remaining.is_empty(), "repeated rescans probe every item");
     }
 
@@ -2343,12 +2326,15 @@ mod tests {
         let (lib_id, items) =
             setup_library_items(&handle, &dir, "zero-accepted", &["a.mkv", "b.mkv"]).await;
 
-        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
-            .await
-            .with_runner(Arc::new(OkProbeRunner {
+        let (svc, queue) = fresh_capped_probe(
+            &db,
+            Arc::new(OkProbeRunner {
                 calls: AtomicUsize::new(0),
-            }));
-        let (svc, queue) = with_queue_capped(&db, svc, 1).await;
+            }),
+            1,
+            1,
+        )
+        .await;
 
         // Fill the only queue slot with unrelated queued work before the run.
         let blocker = queue
@@ -2376,27 +2362,48 @@ mod tests {
         assert_eq!(stored.probe_failed, 0);
         wait_inactive(&svc, &lib_id).await;
 
-        // Drain the blocker and run the next scan against freed capacity.
+        // Drain the blocker and stop that queue before the next scan.
         queue.start().await.expect("queue starts");
         wait_job_status(&queue, "test_blocker", crate::JobStatus::Succeeded).await;
+        queue.shutdown().await;
 
+        let (svc, queue) = fresh_capped_probe(
+            &db,
+            Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }),
+            1,
+            1,
+        )
+        .await;
         let run = svc.note_run_started(&lib_id);
         stamp_probe_running(&handle, &lib_id, 2).await;
         let tasks: Vec<ProbeInput> = items.iter().map(|i| probe_input(&lib_id, i)).collect();
         assert_eq!(svc.enqueue_scan_probes(tasks).await, 1);
         run.seal().await;
+        queue.start().await.expect("queue starts");
 
         let stored = wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
         assert_eq!(stored.probe_done, 1);
         assert_eq!(stored.probe_total, 1);
         wait_inactive(&svc, &lib_id).await;
         wait_queue_idle(&queue).await;
+        queue.shutdown().await;
 
         let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id.clone())
             .await
             .expect("probe candidates");
         assert_eq!(remaining.len(), 1);
 
+        let (svc, queue) = fresh_capped_probe(
+            &db,
+            Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }),
+            1,
+            1,
+        )
+        .await;
         let run = svc.note_run_started(&lib_id);
         stamp_probe_running(&handle, &lib_id, 1).await;
         assert_eq!(
@@ -2405,9 +2412,12 @@ mod tests {
             1
         );
         run.seal().await;
+        queue.start().await.expect("queue starts");
 
         wait_library_status(&pool, &lib_id, PipelineStatus::Done).await;
         wait_inactive(&svc, &lib_id).await;
+        wait_queue_idle(&queue).await;
+        queue.shutdown().await;
         let remaining = media_item::find_probe_needing_by_library_id(&pool, lib_id)
             .await
             .expect("probe candidates");
