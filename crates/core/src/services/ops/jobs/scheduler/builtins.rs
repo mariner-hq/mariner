@@ -365,7 +365,8 @@ pub fn probe_job(probe: ProbeService) -> Arc<dyn JobExecutor> {
 /// Probe width that always leaves one global queue slot free for interactive
 /// work (notably `download_transcode`); otherwise probe's per-kind width can
 /// equal the global cap and an admitted download waits behind the whole backlog.
-fn probe_concurrency(probe_max_concurrent: usize, queue_max_concurrent: usize) -> usize {
+/// Shared by the probe service construction and both probe job policies.
+pub fn probe_concurrency(probe_max_concurrent: usize, queue_max_concurrent: usize) -> usize {
     probe_max_concurrent.min(queue_max_concurrent.saturating_sub(1).max(1))
 }
 

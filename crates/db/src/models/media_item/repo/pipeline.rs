@@ -117,7 +117,9 @@ pub struct ProbeCandidateFilter {
 }
 
 /// Count probe candidates after the retry budget, matching the page query so a
-/// scan's progress total cannot drift from the rows the bulk job visits.
+/// scan's progress total cannot drift from the rows the bulk job visits. The
+/// retry expression mirrors `probe_state::background_retry_due` and
+/// `probe_backoff_seconds` in core.
 pub async fn count_probe_needing_by_library_id(
     pool: &SqlitePool,
     filter: &ProbeCandidateFilter,
@@ -155,7 +157,9 @@ pub async fn count_probe_needing_by_library_id(
 
 /// One keyset page of probe candidates in stable `(path, id)` order. The cursor
 /// advances past rows the bulk job has already visited; removing a row from the
-/// pending set (probed or failed terminally) never shifts the next page.
+/// pending set (probed or failed terminally) never shifts the next page. Uses
+/// the same retry-budget predicate as the count query and the Rust probe-state
+/// rule.
 pub async fn find_probe_needing_page_by_library_id(
     pool: &SqlitePool,
     filter: &ProbeCandidateFilter,

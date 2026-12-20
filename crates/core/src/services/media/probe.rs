@@ -383,7 +383,7 @@ impl ProbeService {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(library_id)
-            .is_some_and(|c| c.run_active.load(Ordering::Relaxed))
+            .is_some_and(|c| c.run_active.load(Ordering::SeqCst))
     }
 
     pub fn reset_counters(&self, library_id: &LibraryId) {
@@ -398,13 +398,6 @@ impl ProbeService {
     /// on-demand single-item probes; scan-fed work goes through the bulk scan job.
     pub async fn enqueue_probes(&self, items: Vec<ProbeInput>) -> usize {
         self.enqueue_probes_inner(items, None).await
-    }
-
-    /// Enqueue scan-fed per-item probe jobs, tagged so cancelling the scan run can
-    /// cancel only this scan's queued work. Retained for compatibility with queued
-    /// jobs and tests; the orchestrator now feeds one bulk scan job per run.
-    pub async fn enqueue_scan_probes(&self, items: Vec<ProbeInput>) -> usize {
-        self.enqueue_probes_inner(items, Some(SCAN_ORIGIN)).await
     }
 
     async fn enqueue_probes_inner(&self, items: Vec<ProbeInput>, origin: Option<&str>) -> usize {
@@ -1703,13 +1696,16 @@ mod tests {
             )
             .await
             .expect("stamp running");
-        svc.enqueue_scan_probes(vec![ProbeInput {
-            library_id: lib_id.clone(),
-            item_id: item.id.clone(),
-            path: item.path.clone(),
-            mtime: item.mtime,
-            size: item.size,
-        }])
+        svc.enqueue_probes_inner(
+            vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }],
+            Some(SCAN_ORIGIN),
+        )
         .await;
         svc.seal_run(&lib_id).await;
 
@@ -2000,13 +1996,16 @@ mod tests {
 
         svc.cancel_run(&lib_id).await;
         assert_eq!(
-            svc.enqueue_scan_probes(vec![ProbeInput {
-                library_id: lib_id.clone(),
-                item_id: item.id.clone(),
-                path: item.path.clone(),
-                mtime: item.mtime,
-                size: item.size,
-            }])
+            svc.enqueue_probes_inner(
+                vec![ProbeInput {
+                    library_id: lib_id.clone(),
+                    item_id: item.id.clone(),
+                    path: item.path.clone(),
+                    mtime: item.mtime,
+                    size: item.size,
+                }],
+                Some(SCAN_ORIGIN)
+            )
             .await,
             0,
             "a cancelled run must not enqueue new probe jobs"
@@ -2079,13 +2078,16 @@ mod tests {
             .await
             .expect("stamp running");
         assert_eq!(
-            svc.enqueue_scan_probes(vec![ProbeInput {
-                library_id: lib_id.clone(),
-                item_id: item.id.clone(),
-                path: item.path.clone(),
-                mtime: item.mtime,
-                size: item.size,
-            }])
+            svc.enqueue_probes_inner(
+                vec![ProbeInput {
+                    library_id: lib_id.clone(),
+                    item_id: item.id.clone(),
+                    path: item.path.clone(),
+                    mtime: item.mtime,
+                    size: item.size,
+                }],
+                Some(SCAN_ORIGIN)
+            )
             .await,
             1
         );
@@ -2186,22 +2188,25 @@ mod tests {
             .await
             .expect("stamp running");
         let accepted = svc
-            .enqueue_scan_probes(vec![
-                ProbeInput {
-                    library_id: lib_id.clone(),
-                    item_id: item_a.id.clone(),
-                    path: item_a.path.clone(),
-                    mtime: item_a.mtime,
-                    size: item_a.size,
-                },
-                ProbeInput {
-                    library_id: lib_id.clone(),
-                    item_id: item_b.id.clone(),
-                    path: item_b.path.clone(),
-                    mtime: item_b.mtime,
-                    size: item_b.size,
-                },
-            ])
+            .enqueue_probes_inner(
+                vec![
+                    ProbeInput {
+                        library_id: lib_id.clone(),
+                        item_id: item_a.id.clone(),
+                        path: item_a.path.clone(),
+                        mtime: item_a.mtime,
+                        size: item_a.size,
+                    },
+                    ProbeInput {
+                        library_id: lib_id.clone(),
+                        item_id: item_b.id.clone(),
+                        path: item_b.path.clone(),
+                        mtime: item_b.mtime,
+                        size: item_b.size,
+                    },
+                ],
+                Some(SCAN_ORIGIN),
+            )
             .await;
         assert_eq!(accepted, 2);
 

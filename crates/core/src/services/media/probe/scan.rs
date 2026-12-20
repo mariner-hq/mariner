@@ -95,7 +95,7 @@ impl ProbeService {
             return 0;
         };
         let c = probe_counters_for(&self.counters, library_id);
-        let generation = {
+        let (generation, prev_pending, prev_total) = {
             let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
             if c.cancel_requested.load(Ordering::SeqCst) || !c.run_active.load(Ordering::SeqCst) {
                 return 0;
@@ -108,7 +108,6 @@ impl ProbeService {
                 prev_total,
             )
         };
-        let (generation, prev_pending, prev_total) = generation;
         let rollback = || {
             let _guard = c.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
             c.pending_jobs.store(prev_pending, Ordering::SeqCst);

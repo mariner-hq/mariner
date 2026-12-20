@@ -127,8 +127,8 @@ pub use remux::{
 };
 pub use schedule::{SCAN_KIND, ScanSchedule, ScheduleError, ScheduleService};
 pub use scheduler::{
-    JobDeps, ScanLibraryExecutor, SchedulerService, builtin_jobs, marker_analysis_job, probe_job,
-    probe_scan_job, trickplay_job,
+    JobDeps, ScanLibraryExecutor, SchedulerService, builtin_jobs, marker_analysis_job,
+    probe_concurrency, probe_job, probe_scan_job, trickplay_job,
 };
 pub use search::{SearchResult, SearchService};
 pub use session_diagnostics::{

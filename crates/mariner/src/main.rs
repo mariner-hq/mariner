@@ -804,10 +804,10 @@ async fn run() {
     // fully populated `events` bus: `state.events` still lacks the SSE subscriber.
     {
         use mariner_core::services::ProbeService;
-        let probe_concurrency = config
-            .enrichment
-            .probe_max_concurrent
-            .min(queue_max_concurrent.saturating_sub(1).max(1));
+        let probe_concurrency = mariner_core::services::probe_concurrency(
+            config.enrichment.probe_max_concurrent,
+            queue_max_concurrent,
+        );
         let probe_svc =
             ProbeService::new(pool.clone(), probe_concurrency, write_actor_handle.clone())
                 .with_events(events.clone())
