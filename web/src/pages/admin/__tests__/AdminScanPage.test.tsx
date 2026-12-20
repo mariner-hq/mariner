@@ -281,6 +281,46 @@ describe("AdminScanPage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each(["done", "cancelled"] as const)(
+    "re-enables Run Now when probe_status is %s",
+    async (status) => {
+      listGetMock.mockResolvedValue(
+        apiOk([
+          makeLibrary({
+            probe_status: status,
+            probe_done: 2,
+            probe_total: 2,
+            probe_failed: 0,
+            last_scan_at: Math.floor(Date.now() / 1000) - 60,
+          }),
+        ]),
+      );
+
+      renderAdminScan();
+
+      const runNow = await screen.findByRole("button", { name: strings.admin.scan.runNow });
+      expect(runNow).not.toBeDisabled();
+    },
+  );
+
+  it("disables Run Now while probe_status is running", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          probe_status: "running",
+          probe_done: 0,
+          probe_total: 4,
+          last_scan_at: Math.floor(Date.now() / 1000) - 60,
+        }),
+      ]),
+    );
+
+    renderAdminScan();
+
+    const button = await screen.findByRole("button", { name: strings.admin.scan.scanning });
+    expect(button).toBeDisabled();
+  });
+
   it("hides the trickplay actions when no library has thumbnails enabled", async () => {
     listGetMock.mockResolvedValue(
       apiOk([

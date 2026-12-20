@@ -1,7 +1,7 @@
 //! Producer and admin surface: enqueue, list, detail, cancel, retry. Shares engine state
 //! through `pub(super)` fields and never touches the dispatcher.
 
-use super::engine::{EnqueueOutcome, EnqueueRequest, MAX_QUEUED_JOBS, QueueError, QueueService};
+use super::engine::{EnqueueOutcome, EnqueueRequest, QueueError, QueueService};
 use super::notify;
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::job::{self, Job as JobRow, JobFilter, JobRun, NewJob};
@@ -47,7 +47,7 @@ impl QueueService {
         }
 
         let queued = job::queued_stats(&self.pool).await?.queued;
-        if queued + self.running_count() as i64 >= MAX_QUEUED_JOBS {
+        if queued + self.running_count() as i64 >= self.max_queued_jobs {
             return Err(QueueError::Full);
         }
 

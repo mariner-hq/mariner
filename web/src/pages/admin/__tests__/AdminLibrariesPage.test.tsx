@@ -366,6 +366,48 @@ describe("AdminLibrariesPage", () => {
     expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
   });
 
+  it.each(["done", "cancelled"] as const)(
+    "re-enables Run Now after a partial probe run marked %s",
+    async (status) => {
+      listGetMock.mockResolvedValue(
+        apiOk([
+          makeLibrary({
+            probe_status: status,
+            probe_done: 2,
+            probe_total: 2,
+            probe_failed: 0,
+            last_scan_at: Math.floor(Date.now() / 1000) - 60,
+          }),
+        ]),
+      );
+
+      renderAdminLibraries();
+      await screen.findByRole("heading", { name: "Movies" });
+      expect(screen.queryByText(strings.scan.probing)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+      expect(screen.getByRole("menuitem", { name: strings.admin.scan.runNow })).not.toBeDisabled();
+    },
+  );
+
+  it("disables Run Now while probe work is running", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          probe_status: "running",
+          probe_done: 1,
+          probe_total: 5,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+    expect(await screen.findByText(strings.scan.probing)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+    expect(screen.getByRole("menuitem", { name: strings.admin.scan.scanning })).toBeDisabled();
+  });
+
   it("confirms deletion before removing a library", async () => {
     listGetMock.mockResolvedValue(apiOk([makeLibrary({ item_count: 3 })]));
     deleteMock.mockResolvedValue(apiOk(undefined));
