@@ -2064,6 +2064,16 @@ export const ptStrings: LocaleBundle = {
       saving: "Salvando…",
       saveFailed: (message: string) => `Não foi possível salvar esta chave: ${message}`,
       tvmazeFailed: (message: string) => `Não foi possível atualizar o TVmaze: ${message}`,
+      sourceEnv: "Definida por variável de ambiente",
+      sourceFile: "Definida em mariner.toml",
+      sourceDb: "Definida nas Configurações",
+      overrideEnv:
+        "Salvar uma nova chave substitui a chave atualmente definida pelo ambiente. A configuração do ambiente não é alterada.",
+      overrideFile:
+        "Salvar uma nova chave substitui a chave atualmente definida em mariner.toml. A configuração do arquivo não é alterada.",
+      checkingKeys: "Verificando as chaves configuradas…",
+      settingsLoadFailed: "Não foi possível carregar as configurações dos provedores.",
+      settingsUnavailable: "Indisponível",
     },
     addFolders: "Adicione suas pastas de mídia",
     folderPath: "Caminho da pasta",

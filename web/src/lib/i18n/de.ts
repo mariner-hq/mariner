@@ -2269,6 +2269,16 @@ export const deStrings: LocaleBundle = {
         `Dieser Schlüssel konnte nicht gespeichert werden: ${message}`,
       tvmazeFailed: (message: string) =>
         `TVmaze konnte nicht aktualisiert werden: ${message}`,
+      sourceEnv: "Durch Umgebungsvariable festgelegt",
+      sourceFile: "In mariner.toml festgelegt",
+      sourceDb: "In den Einstellungen festgelegt",
+      overrideEnv:
+        "Ein neuer Schlüssel überschreibt den aktuell durch die Umgebung festgelegten Schlüssel. Die Umgebungskonfiguration wird nicht geändert.",
+      overrideFile:
+        "Ein neuer Schlüssel überschreibt den aktuell in mariner.toml festgelegten Schlüssel. Die Dateikonfiguration wird nicht geändert.",
+      checkingKeys: "Konfigurierte Schlüssel werden geprüft…",
+      settingsLoadFailed: "Anbietereinstellungen konnten nicht geladen werden.",
+      settingsUnavailable: "Nicht verfügbar",
     },
     addFolders: "Deine Medienordner hinzufügen",
     folderPath: "Ordnerpfad",

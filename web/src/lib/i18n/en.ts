@@ -2096,6 +2096,16 @@ export const enStrings = {
       saving: "Saving…",
       saveFailed: (message: string) => `Couldn't save this key: ${message}`,
       tvmazeFailed: (message: string) => `Couldn't update TVmaze: ${message}`,
+      sourceEnv: "Set by environment variable",
+      sourceFile: "Set in mariner.toml",
+      sourceDb: "Set in Settings",
+      overrideEnv:
+        "Saving a new key overrides the key currently set by the environment. The environment configuration is not changed.",
+      overrideFile:
+        "Saving a new key overrides the key currently set in mariner.toml. The file configuration is not changed.",
+      checkingKeys: "Checking configured keys…",
+      settingsLoadFailed: "Couldn't load provider settings.",
+      settingsUnavailable: "Unavailable",
     },
     addFolders: "Add your media folders",
     folderPath: "Folder Path",

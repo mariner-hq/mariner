@@ -83,6 +83,9 @@ afterEach(() => {
 async function goToProviders() {
   fireEvent.click(await screen.findByRole("button", { name: strings.setup.getStarted }));
   await screen.findByRole("heading", { name: strings.setup.providers.title });
+  await waitFor(() =>
+    expect(screen.queryByText(strings.setup.providers.checkingKeys)).not.toBeInTheDocument(),
+  );
 }
 
 async function goToFolders() {
@@ -203,6 +206,164 @@ describe("SetupWizardPage", () => {
       await screen.findByText(strings.setup.providers.saveFailed("TMDb authentication failed")),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.setup.providers.title })).toBeInTheDocument();
+  });
+
+  it("shows an env backed TMDb key as set, hints on override, and continues without writing", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.list.get").mockResolvedValue(
+      apiOk({
+        editable: [
+          {
+            key: "providers.tmdb.key",
+            value: null,
+            source: "env",
+            restart_required: false,
+            kind: "secret",
+            is_set: true,
+            section: "providers",
+            credential_status: "valid",
+          },
+        ],
+        read_only: [],
+      }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+
+    const input = screen.getByLabelText(strings.setup.providers.tmdbKeyLabel);
+    expect(input).toHaveAttribute("placeholder", strings.settings.secretSetPlaceholder);
+    expect(screen.getByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.settings.secretClear })).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: strings.providers.testKeyFor(strings.setup.providers.tmdbKeyLabel),
+      }),
+    ).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "replacement" } });
+    expect(screen.getByText(strings.setup.providers.overrideEnv)).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "" } });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    expect(await screen.findByRole("heading", { name: strings.setup.addFolders })).toBeInTheDocument();
+    expect(mocks("settings.update.put")).not.toHaveBeenCalled();
+  });
+
+  it("shows a file backed key as set and skips without writing an override", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.list.get").mockResolvedValue(
+      apiOk({
+        editable: [
+          {
+            key: "providers.tvdb.key",
+            value: null,
+            source: "file",
+            restart_required: false,
+            kind: "secret",
+            is_set: true,
+            section: "providers",
+            credential_status: "unverified",
+          },
+        ],
+        read_only: [],
+      }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+
+    expect(screen.getByLabelText(strings.setup.providers.tvdbKeyLabel)).toHaveAttribute(
+      "placeholder",
+      strings.settings.secretSetPlaceholder,
+    );
+    expect(screen.getByText(strings.setup.providers.sourceFile)).toBeInTheDocument();
+    expect(screen.getByText(strings.providers.storedUnverified)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipForNow }));
+    expect(await screen.findByRole("heading", { name: strings.setup.addFolders })).toBeInTheDocument();
+    expect(mocks("settings.update.put")).not.toHaveBeenCalled();
+  });
+
+  it("gates the providers step while the settings snapshot loads", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    let resolveSettings: ((value: unknown) => void) | undefined;
+    const pending = new Promise((resolve) => {
+      resolveSettings = resolve;
+    });
+    mocks("settings.list.get").mockReturnValueOnce(pending);
+
+    view = renderWithProvider(<SetupWizardPage />);
+    fireEvent.click(await screen.findByRole("button", { name: strings.setup.getStarted }));
+    await screen.findByRole("heading", { name: strings.setup.providers.title });
+
+    expect(screen.getByRole("status")).toHaveTextContent(strings.setup.providers.checkingKeys);
+    const input = screen.getByLabelText(strings.setup.providers.tmdbKeyLabel);
+    expect(input).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeEnabled();
+
+    await act(async () => {
+      resolveSettings?.(
+        apiOk({
+          editable: [
+            {
+              key: "providers.tmdb.key",
+              value: null,
+              source: "env",
+              restart_required: false,
+              kind: "secret",
+              is_set: true,
+              section: "providers",
+              credential_status: "valid",
+            },
+          ],
+          read_only: [],
+        }),
+      );
+      await pending;
+    });
+    expect(await screen.findByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
+    expect(input).toBeEnabled();
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeEnabled();
+  });
+
+  it("shows a snapshot error with Retry while keeping Skip available", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.list.get")
+      .mockRejectedValueOnce({ code: "internal_server_error", message: "boom" })
+      .mockResolvedValueOnce(
+        apiOk({
+          editable: [
+            {
+              key: "providers.tmdb.key",
+              value: null,
+              source: "env",
+              restart_required: false,
+              kind: "secret",
+              is_set: true,
+              section: "providers",
+              credential_status: "valid",
+            },
+          ],
+          read_only: [],
+        }),
+      );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      strings.setup.providers.settingsLoadFailed,
+    );
+    expect(screen.getByLabelText(strings.setup.providers.tmdbKeyLabel)).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    expect(await screen.findByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
+    expect(mocks("settings.list.get")).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeEnabled();
   });
 
   it("persists the TVmaze opt-in toggle from the providers step", async () => {

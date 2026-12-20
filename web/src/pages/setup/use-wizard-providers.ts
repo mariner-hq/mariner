@@ -7,6 +7,47 @@ import type {
 } from "@/features/providers/lib/provider-validation";
 import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+type SettingsResponse = components["schemas"]["SettingsResponse"];
+type CredentialDisposition = components["schemas"]["CredentialDispositionResponse"];
+
+export type ProviderKeySource = "default" | "file" | "env" | "db";
+
+export interface ProviderKeySnapshotInfo {
+  isSet: boolean;
+  source: ProviderKeySource;
+  credentialStatus?: CredentialDisposition;
+}
+
+const PROVIDER_KEY_SETTINGS: Record<KeyedProvider, string> = {
+  tmdb: "providers.tmdb.key",
+  tvdb: "providers.tvdb.key",
+};
+
+function parseProviderSource(source: string | undefined): ProviderKeySource {
+  if (source === "file" || source === "env" || source === "db") return source;
+  return "default";
+}
+
+function parseCredentialStatus(
+  status: string | null | undefined,
+): CredentialDisposition | undefined {
+  if (status === "valid" || status === "unverified" || status === "rejected") return status;
+  return undefined;
+}
+
+function providerKeySnapshot(
+  settings: SettingsResponse | undefined,
+  provider: KeyedProvider,
+): ProviderKeySnapshotInfo {
+  const entry = settings?.editable.find((item) => item.key === PROVIDER_KEY_SETTINGS[provider]);
+  return {
+    isSet: entry?.is_set === true,
+    source: parseProviderSource(entry?.source),
+    credentialStatus: parseCredentialStatus(entry?.credential_status),
+  };
+}
 
 export interface UseWizardProvidersResult {
   tmdbKey: string;
@@ -17,6 +58,10 @@ export interface UseWizardProvidersResult {
   testKey: (provider: KeyedProvider) => Promise<void>;
   saving: boolean;
   keyErrors: Partial<Record<KeyedProvider, string>>;
+  providerKeys: Record<KeyedProvider, ProviderKeySnapshotInfo>;
+  settingsLoading: boolean;
+  settingsError: boolean;
+  retrySettings: () => void;
   tvmazeEnabled: boolean;
   tvmazeSaving: boolean;
   tvmazeError: string | null;
@@ -35,9 +80,21 @@ export function useWizardProviders(): UseWizardProvidersResult {
   const settingsQuery = useSettings();
   const keyValidation = useProviderKeyValidation();
 
+  const settingsSnapshot = settingsQuery.data;
   const serverTvmazeEnabled =
-    settingsQuery.data?.editable.find((entry) => entry.key === "providers.tvmaze.enabled")
+    settingsSnapshot?.editable.find((entry) => entry.key === "providers.tvmaze.enabled")
       ?.value === true;
+  const providerKeys: Record<KeyedProvider, ProviderKeySnapshotInfo> = {
+    tmdb: providerKeySnapshot(settingsSnapshot, "tmdb"),
+    tvdb: providerKeySnapshot(settingsSnapshot, "tvdb"),
+  };
+  const settingsLoading =
+    settingsQuery.isPending || (settingsQuery.isFetching && settingsSnapshot === undefined);
+  const settingsError = settingsQuery.isError;
+
+  function retrySettings() {
+    void settingsQuery.refetch();
+  }
 
   const [tmdbKey, setTmdbKeyState] = useState("");
   const [tvdbKey, setTvdbKeyState] = useState("");
@@ -123,6 +180,10 @@ export function useWizardProviders(): UseWizardProvidersResult {
     testKey,
     saving,
     keyErrors,
+    providerKeys,
+    settingsLoading,
+    settingsError,
+    retrySettings,
     tvmazeEnabled,
     tvmazeSaving,
     tvmazeError,

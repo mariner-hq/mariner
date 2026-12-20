@@ -102,4 +102,25 @@ describe("ProviderKeyControl", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.providers.testKeyFor("TMDb token") }));
     expect(props.onTest).toHaveBeenCalledTimes(1);
   });
+
+  it("accepts an optional hint, hidden Clear, and disabled state", () => {
+    renderControl({
+      value: "",
+      isSet: true,
+      storedStatus: "valid",
+      allowClear: false,
+      disabled: true,
+      placeholder: strings.common.loading,
+      hint: "Saving a new key overrides it.",
+    });
+    const input = screen.getByLabelText("TMDb token");
+    expect(input).toBeDisabled();
+    expect(input).toHaveAttribute("placeholder", strings.common.loading);
+    expect(input).toHaveAttribute("aria-describedby", "tmdb-key-hint");
+    expect(screen.getByText("Saving a new key overrides it.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.settings.secretClear })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: strings.providers.testKeyFor("TMDb token") }),
+    ).toBeDisabled();
+  });
 });
