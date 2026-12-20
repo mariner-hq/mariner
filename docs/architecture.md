@@ -1515,7 +1515,10 @@ Cancellation is strictly scoped to that run: later scans treat the library as
 not-fully-completed and catch up still-incomplete work. Progress is published
 as domain events (`scan.started`, `scan.walk_progress` ~ every 100 files,
 `probe.batch_progress`, `enrichment.progress`, `scan.completed`,
-`scan.cancelled`) and streamed to the UI over the SSE endpoint; `last_scan_at`
+`scan.cancelled`) and streamed to the UI over the SSE endpoint. Both pool
+progress events carry an additive terminal `run_complete` marker published only
+after the pool's persisted status write lands; the UI treats persisted status
+and that marker as the completion authority rather than `done == total`. `last_scan_at`
 records the finished time and `scan_status` returns `idle`. Enrichment is
 optional, with no metadata providers configured the pipeline skips it and the
 UI shows the walk-only result. First boot imports `config.libraries` paths as

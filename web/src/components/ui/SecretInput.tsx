@@ -14,6 +14,14 @@ export interface SecretInputProps {
   "aria-invalid"?: boolean;
   /** A secret is already stored server-side (shows a masked "set" hint). */
   isSet?: boolean;
+  /** Show the Clear control when a stored secret exists and the draft is empty.
+   *  Defaults to true; surfaces that cannot clear a stored key (the setup
+   *  wizard) hide it instead of offering a no-op control. */
+  allowClear?: boolean;
+  /** Disable the input and its action buttons, e.g. while server state loads. */
+  disabled?: boolean;
+  /** Override the stored/unset placeholder, e.g. for a checking or error state. */
+  placeholder?: string;
   className?: string;
 }
 
@@ -24,6 +32,9 @@ export function SecretInput({
   value,
   onChange,
   isSet = false,
+  allowClear = true,
+  disabled = false,
+  placeholder,
   className,
   ...rest
 }: SecretInputProps) {
@@ -65,20 +76,25 @@ export function SecretInput({
         type={visible ? "text" : "password"}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={isSet ? strings.settings.secretSetPlaceholder : strings.settings.secretUnsetPlaceholder}
+        placeholder={
+          placeholder ??
+          (isSet ? strings.settings.secretSetPlaceholder : strings.settings.secretUnsetPlaceholder)
+        }
+        disabled={disabled}
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
         className="min-w-0 flex-1 bg-transparent py-2 text-sm text-on-surface outline-none placeholder:text-on-surface-variant"
       />
-      {isSet && value.length === 0 && (
+      {isSet && allowClear && value.length === 0 && (
         <button
           type="button"
           aria-label={strings.settings.secretClear}
           title={strings.settings.secretClear}
           onClick={() => onChange("")}
-          className="rounded px-1.5 py-1 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+          disabled={disabled}
+          className="rounded px-1.5 py-1 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40"
         >
           {strings.settings.secretClear}
         </button>
@@ -88,7 +104,8 @@ export function SecretInput({
         aria-label={visible ? strings.settings.secretHide : strings.settings.secretShow}
         title={visible ? strings.settings.secretHide : strings.settings.secretShow}
         onClick={() => setVisible((v) => !v)}
-        className="rounded p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+        disabled={disabled}
+        className="rounded p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40"
       >
         {visible ? (
           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -101,7 +118,7 @@ export function SecretInput({
         aria-label={copied ? strings.settings.secretCopied : strings.settings.secretCopy}
         title={copied ? strings.settings.secretCopied : strings.settings.secretCopy}
         onClick={copy}
-        disabled={value.length === 0}
+        disabled={disabled || value.length === 0}
         className="rounded p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40"
       >
         {copied ? (

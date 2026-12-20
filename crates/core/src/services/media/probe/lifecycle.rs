@@ -190,15 +190,8 @@ async fn write_terminal_probe_status(
         .await
         .map_err(|e| format!("write send failed: {e}"))?;
     match rx.await {
-        Ok(Ok(rows)) => {
-            if rows == 0 {
-                tracing::warn!(
-                    library_id = %lid,
-                    "probe completion status write matched no running row"
-                );
-            }
-            Ok(())
-        }
+        Ok(Ok(rows)) if rows > 0 => Ok(()),
+        Ok(Ok(_)) => Err("write matched no running library row".to_owned()),
         Ok(Err(e)) => Err(format!("write failed: {e}")),
         Err(_) => Err("write reply dropped".to_owned()),
     }
@@ -270,6 +263,7 @@ pub(super) async fn probe_maybe_finalize(
             probed,
             already_fresh,
             failed,
+            run_complete: true,
         })
         .await;
     }
@@ -333,6 +327,9 @@ pub(super) struct TrackedJobGuard {
     library_id: LibraryId,
     generation: u64,
     armed: bool,
+    /// True once the job outcome counters were recorded, so a later drop only
+    /// releases the reservation instead of double-counting a failure.
+    accounted: bool,
 }
 
 impl TrackedJobGuard {
@@ -348,7 +345,13 @@ impl TrackedJobGuard {
             library_id,
             generation,
             armed: true,
+            accounted: false,
         }
+    }
+
+    /// Mark outcome counters as recorded before awaiting non-accounting work.
+    pub(super) fn mark_accounted(&mut self) {
+        self.accounted = true;
     }
 
     pub(super) async fn finish(mut self) {
@@ -372,11 +375,13 @@ impl Drop for TrackedJobGuard {
             // A newer scan reset the counters; this stale job owns nothing here.
             return;
         }
-        // An early-exit job is a processed failure: keep done/total aligned.
-        self.counters.failed.fetch_add(1, Ordering::Release);
-        self.counters
-            .total_processed
-            .fetch_add(1, Ordering::Release);
+        if !self.accounted {
+            // An early-exit job is a processed failure: keep done/total aligned.
+            self.counters.failed.fetch_add(1, Ordering::Release);
+            self.counters
+                .total_processed
+                .fetch_add(1, Ordering::Release);
+        }
         let _ = self
             .counters
             .pending_jobs

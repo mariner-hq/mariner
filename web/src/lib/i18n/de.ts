@@ -2269,6 +2269,16 @@ export const deStrings: LocaleBundle = {
         `Dieser Schlüssel konnte nicht gespeichert werden: ${message}`,
       tvmazeFailed: (message: string) =>
         `TVmaze konnte nicht aktualisiert werden: ${message}`,
+      sourceEnv: "Durch Umgebungsvariable festgelegt",
+      sourceFile: "In mariner.toml festgelegt",
+      sourceDb: "In den Einstellungen festgelegt",
+      overrideEnv:
+        "Ein neuer Schlüssel überschreibt den aktuell durch die Umgebung festgelegten Schlüssel. Die Umgebungskonfiguration wird nicht geändert.",
+      overrideFile:
+        "Ein neuer Schlüssel überschreibt den aktuell in mariner.toml festgelegten Schlüssel. Die Dateikonfiguration wird nicht geändert.",
+      checkingKeys: "Konfigurierte Schlüssel werden geprüft…",
+      settingsLoadFailed: "Anbietereinstellungen konnten nicht geladen werden.",
+      settingsUnavailable: "Nicht verfügbar",
     },
     addFolders: "Deine Medienordner hinzufügen",
     folderPath: "Ordnerpfad",
@@ -2290,8 +2300,11 @@ export const deStrings: LocaleBundle = {
       `Dieser Ordner konnte nicht hinzugefügt werden: ${message}`,
     phasePreparing: "Deine Mediathek wird vorbereitet…",
     phaseFinding: (found: number) => `Dateien werden gesucht… · ${found} gefunden`,
+    phaseFinishing: "Hintergrundarbeit wird abgeschlossen…",
     phaseComplete: "Scan abgeschlossen",
+    phaseCancelled: "Der Scan wurde abgebrochen",
     scanComplete: "Scan abgeschlossen",
+    scanCancelled: "Scan abgebrochen",
     cancelScan: "Scan abbrechen",
     cancellingScan: "Wird abgebrochen…",
     issuesSummary: (count: number) =>
@@ -2302,23 +2315,27 @@ export const deStrings: LocaleBundle = {
       `Der Scan konnte nicht gestartet werden: ${message}`,
   },
   scan: {
-    bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
+    bgMetadata: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) {
-        let s = `Metadaten · ${done} verarbeitet`;
-        if (failed && failed > 0) s += ` · ${failed} fehlgeschlagen`;
-        s += ` · ✓ Abgeschlossen${tail}`;
-        return s;
-      }
       let s = `Metadaten · ${done} verarbeitet`;
       if (failed && failed > 0) s += ` · ${failed} fehlgeschlagen`;
       s += ` · Poster werden abgerufen…${tail}`;
       return s;
     },
-    bgProbe: (done: number, total: number, elapsed?: string) => {
+    bgMetadataComplete: (done: number, _total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
-      if (done >= total) return `Codec-Infos · ${done} verarbeitet · ✓ Abgeschlossen${tail}`;
+      let s = `Metadaten · ${done} verarbeitet`;
+      if (failed && failed > 0) s += ` · ${failed} fehlgeschlagen`;
+      s += ` · ✓ Abgeschlossen${tail}`;
+      return s;
+    },
+    bgProbe: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       return `Codec-Infos · ${done} verarbeitet · Dateien werden gelesen…${tail}`;
+    },
+    bgProbeComplete: (done: number, _total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      return `Codec-Infos · ${done} verarbeitet · ✓ Abgeschlossen${tail}`;
     },
     bgEpisodes: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";

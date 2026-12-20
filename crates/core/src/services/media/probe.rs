@@ -519,11 +519,14 @@ impl ProbeService {
             let done = c.total_processed.fetch_add(1, Ordering::Release) + 1;
             let total = c.enqueued_total.load(Ordering::Acquire);
             let interval = crate::util::progress_interval(done);
-            // Intermediate ticks never use `done >= total`: while mid-run a
-            // job can transiently match the current total. The terminal tick
-            // is published by finalization after the DB write.
-            if done < total
-                && done.is_multiple_of(interval)
+            if let Some(guard) = tracked_guard.as_mut() {
+                guard.mark_accounted();
+            }
+            // Non-terminal ticks can reach done == total while more enqueueing
+            // or finalization is pending; the UI keys completion off
+            // `run_complete`, and finalization publishes the terminal tick only
+            // after the DB write lands.
+            if (done.is_multiple_of(interval) || done >= total)
                 && let Some(bus) = &self.events
             {
                 bus.publish(&ProbeBatchProgress {
@@ -533,6 +536,7 @@ impl ProbeService {
                     probed: c.probed.load(Ordering::Relaxed),
                     already_fresh: c.already_fresh.load(Ordering::Relaxed),
                     failed: c.failed.load(Ordering::Relaxed),
+                    run_complete: false,
                 })
                 .await;
             }
@@ -640,6 +644,7 @@ impl ProbeService {
                     probed: report.probed as u64,
                     already_fresh: report.already_fresh as u64,
                     failed: report.failed as u64,
+                    run_complete: false,
                 })
                 .await;
             }
@@ -1651,6 +1656,189 @@ mod tests {
                 .map_err(|_| ProbeError::Cancelled)?;
             Ok(ProbedTechnicalInfo::default())
         }
+    }
+
+    /// A tracked run publishes one terminal tick after the persisted status
+    /// write lands; the earlier done==total tick is not terminal.
+    #[tokio::test]
+    async fn queue_run_publishes_terminal_event_after_status_write() {
+        use crate::events::{EventBus, EventSubscriber, ProbeBatchProgress};
+
+        #[derive(Clone)]
+        struct TerminalCapture {
+            pool: SqlitePool,
+            ticks: Arc<Mutex<Vec<ProbeBatchProgress>>>,
+            terminals: Arc<Mutex<Vec<(ProbeBatchProgress, PipelineStatus)>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
+                self.ticks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(progress.clone());
+                if progress.run_complete {
+                    let stored = library::find_by_id(&self.pool, progress.library_id.clone())
+                        .await
+                        .expect("status at terminal event");
+                    self.terminals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((progress.clone(), stored.probe_status));
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let ticks = Arc::new(Mutex::new(Vec::new()));
+        let terminals = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            pool: pool.clone(),
+            ticks: ticks.clone(),
+            terminals: terminals.clone(),
+        });
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, _queue) = with_queue(&db, svc).await;
+
+        let run = svc.note_run_started(&lib_id);
+        stamp_probe_running(&handle, &lib_id, 1).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &item)])
+                .await,
+            1
+        );
+        run.seal().await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if !terminals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "terminal probe event never published"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let terminal_snapshot = terminals.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(terminal_snapshot.len(), 1, "exactly one terminal tick");
+        let (terminal, status_at_event) = &terminal_snapshot[0];
+        assert_eq!(terminal.done, 1);
+        assert_eq!(terminal.total, 1);
+        assert!(terminal.run_complete);
+        assert_eq!(
+            *status_at_event,
+            PipelineStatus::Done,
+            "terminal event must follow the persisted status write"
+        );
+
+        let ticks = ticks.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            ticks
+                .iter()
+                .any(|tick| tick.done == tick.total && !tick.run_complete),
+            "the per-item done==total tick must be non-terminal: {ticks:?}"
+        );
+    }
+
+    /// If the persisted status write matches no row, no terminal marker is
+    /// published: the UI must not be told a run finished when the status is
+    /// still non-running.
+    #[tokio::test]
+    async fn queue_run_suppresses_terminal_event_when_status_write_misses() {
+        use crate::events::{EventBus, EventSubscriber, ProbeBatchProgress};
+
+        #[derive(Clone)]
+        struct TerminalCapture {
+            terminals: Arc<Mutex<Vec<ProbeBatchProgress>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for TerminalCapture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
+                if progress.run_complete {
+                    self.terminals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(progress.clone());
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let terminals = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(TerminalCapture {
+            terminals: terminals.clone(),
+        });
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        // Leave probe_status non-running so the guarded terminal write matches
+        // zero rows.
+        let run = svc.note_run_started(&lib_id);
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![probe_input(&lib_id, &item)])
+                .await,
+            1
+        );
+        run.seal().await;
+        wait_job_status(&queue, JOB_KIND, crate::JobStatus::Succeeded).await;
+
+        assert!(
+            terminals
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty(),
+            "terminal tick must not publish when the persisted write matched no row"
+        );
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find library");
+        assert_eq!(stored.probe_status, PipelineStatus::Idle);
+        assert!(svc.active(&lib_id), "failed write keeps the run active");
     }
 
     /// A tracked run lands on 'done' with its final probe counters.

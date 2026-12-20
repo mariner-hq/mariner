@@ -44,6 +44,28 @@ beforeEach(() => {
   updateMock.mockReset();
 });
 
+const TMDB_SETTING = {
+  key: "providers.tmdb.key",
+  value: null,
+  source: "env",
+  restart_required: false,
+  kind: "secret",
+  is_set: true,
+  section: "providers",
+  credential_status: "valid",
+};
+
+const TVDB_SETTING = {
+  key: "providers.tvdb.key",
+  value: null,
+  source: "file",
+  restart_required: false,
+  kind: "secret",
+  is_set: true,
+  section: "providers",
+  credential_status: "rejected",
+};
+
 describe("useWizardProviders", () => {
   it("seeds the TVmaze toggle from the server settings snapshot", async () => {
     settingsListMock.mockResolvedValue(
@@ -54,6 +76,113 @@ describe("useWizardProviders", () => {
     );
     const { result } = renderHookWithProvider(() => useWizardProviders());
     await waitFor(() => expect(result.current.tvmazeEnabled).toBe(true));
+  });
+
+  it("reads is_set, source, and credential_status for TMDb and TVDb keys", async () => {
+    settingsListMock.mockResolvedValue(
+      apiOk({
+        ...SETTINGS,
+        editable: [...SETTINGS.editable, TMDB_SETTING, TVDB_SETTING],
+      }),
+    );
+    const { result } = renderHookWithProvider(() => useWizardProviders());
+
+    await waitFor(() => expect(result.current.providerKeys.tmdb.isSet).toBe(true));
+    expect(result.current.providerKeys.tmdb).toEqual({
+      isSet: true,
+      source: "env",
+      credentialStatus: "valid",
+    });
+    expect(result.current.providerKeys.tvdb).toEqual({
+      isSet: true,
+      source: "file",
+      credentialStatus: "rejected",
+    });
+    expect(result.current.settingsLoading).toBe(false);
+    expect(result.current.settingsError).toBe(false);
+  });
+
+  it("reports settings loading until the snapshot resolves", async () => {
+    let resolveSettings: ((value: unknown) => void) | undefined;
+    const pending = new Promise((resolve) => {
+      resolveSettings = resolve;
+    });
+    settingsListMock.mockReturnValueOnce(pending);
+    const { result } = renderHookWithProvider(() => useWizardProviders());
+
+    expect(result.current.settingsLoading).toBe(true);
+    expect(result.current.providerKeys.tmdb).toEqual({ isSet: false, source: "default" });
+
+    await act(async () => {
+      resolveSettings?.(apiOk({ ...SETTINGS, editable: [...SETTINGS.editable, TMDB_SETTING] }));
+      await pending;
+    });
+    await waitFor(() => expect(result.current.settingsLoading).toBe(false));
+    expect(result.current.providerKeys.tmdb.isSet).toBe(true);
+  });
+
+  it("reports snapshot errors and recovers when retried", async () => {
+    settingsListMock
+      .mockRejectedValueOnce({ code: "internal_server_error", message: "boom" })
+      .mockResolvedValueOnce(
+        apiOk({ ...SETTINGS, editable: [...SETTINGS.editable, TMDB_SETTING] }),
+      );
+    const { result } = renderHookWithProvider(() => useWizardProviders());
+
+    await waitFor(() => expect(result.current.settingsError).toBe(true));
+    expect(result.current.settingsLoading).toBe(false);
+
+    await act(async () => {
+      await result.current.retrySettings();
+    });
+    await waitFor(() => expect(result.current.settingsError).toBe(false));
+    expect(result.current.providerKeys.tmdb.isSet).toBe(true);
+    expect(settingsListMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the loaded snapshot when a background refetch fails", async () => {
+    settingsListMock
+      .mockResolvedValueOnce(
+        apiOk({ ...SETTINGS, editable: [...SETTINGS.editable, TMDB_SETTING] }),
+      )
+      .mockRejectedValueOnce({ code: "internal_server_error", message: "boom" });
+    const { result } = renderHookWithProvider(() => useWizardProviders());
+    await waitFor(() => expect(result.current.providerKeys.tmdb.isSet).toBe(true));
+    expect(result.current.settingsLoading).toBe(false);
+    expect(result.current.settingsError).toBe(false);
+
+    await act(async () => {
+      await result.current.retrySettings();
+    });
+
+    expect(result.current.providerKeys.tmdb).toEqual({
+      isSet: true,
+      source: "env",
+      credentialStatus: "valid",
+    });
+    expect(result.current.settingsLoading).toBe(false);
+    expect(result.current.settingsError).toBe(false);
+    expect(settingsListMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("writes nothing when continuing with empty drafts beside env and file keys", async () => {
+    settingsListMock.mockResolvedValue(
+      apiOk({
+        ...SETTINGS,
+        editable: [...SETTINGS.editable, TMDB_SETTING, TVDB_SETTING],
+      }),
+    );
+    const { result } = renderHookWithProvider(() => useWizardProviders());
+    await waitFor(() => expect(result.current.providerKeys.tmdb.isSet).toBe(true));
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.saveKeys();
+    });
+    expect(ok).toBe(true);
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(result.current.providerKeys.tmdb.source).toBe("env");
+    expect(result.current.providerKeys.tvdb.source).toBe("file");
   });
 
   it("clears only the successfully saved key and reports the failed one", async () => {

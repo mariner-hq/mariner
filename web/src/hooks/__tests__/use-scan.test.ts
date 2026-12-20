@@ -10,8 +10,10 @@ import {
   aggregateScanProgress,
   formatElapsed,
   isBackgroundProcessing,
+  isLibraryBackgroundActive,
   phaseElapsedSeconds,
   phasesElapsed,
+  resolveScanProgress,
   scanReducer,
 } from "@/hooks/scan-state";
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
@@ -168,6 +170,59 @@ describe("scanReducer", () => {
     expect(state.probeDone).toBe(10);
     expect(state.probeTotal).toBe(15);
     expect(state.probeFailed).toBe(2);
+  });
+
+  it("does not mark probe complete when done===total without run_complete", () => {
+    const running = scanReducer(INITIAL_SCAN_STATE, {
+      event: "probe.batch_progress",
+      done: 1000,
+      total: 1000,
+      failed: 0,
+      run_complete: false,
+    });
+    expect(running.probeRunComplete).toBe(false);
+    expect(isBackgroundProcessing(running)).toBe(true);
+
+    const complete = scanReducer(running, {
+      event: "probe.batch_progress",
+      done: 1000,
+      total: 1000,
+      failed: 0,
+      run_complete: true,
+    });
+    expect(complete.probeRunComplete).toBe(true);
+    expect(isBackgroundProcessing(complete)).toBe(false);
+  });
+
+  it("does not mark enrichment complete when item counters reach total without run_complete", () => {
+    const partial = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 345,
+      total: 345,
+      failed: 0,
+      episodes_written: 2900,
+      run_complete: false,
+    });
+    expect(partial.enrichRunComplete).toBe(false);
+    expect(isBackgroundProcessing(partial)).toBe(true);
+
+    const complete = scanReducer(partial, {
+      event: "enrichment.progress",
+      done: 345,
+      total: 345,
+      failed: 0,
+      episodes_written: 2900,
+      run_complete: true,
+    });
+    expect(complete.enrichRunComplete).toBe(true);
+    expect(isBackgroundProcessing(complete)).toBe(false);
+  });
+
+  it("marks a scan cancelled when scan.cancelled arrives", () => {
+    const state = scanReducer(INITIAL_SCAN_STATE, { event: "scan.cancelled" });
+    expect(state.phase).toBe("complete");
+    expect(state.cancelled).toBe(true);
+    expect(isBackgroundProcessing(state)).toBe(false);
   });
 
   it("captures enrichmentFailedPaths from enrichment.progress", () => {
@@ -337,8 +392,30 @@ describe("isBackgroundProcessing", () => {
     expect(isBackgroundProcessing({ phase: "complete", enrichTotal: 100, enrichDone: 50 })).toBe(true);
   });
 
-  it("is false when all pools are done", () => {
-    expect(isBackgroundProcessing({ phase: "complete", enrichTotal: 100, enrichDone: 100, probeTotal: 50, probeDone: 50 })).toBe(false);
+  it("stays true when counters reach total without a terminal marker", () => {
+    expect(
+      isBackgroundProcessing({
+        phase: "complete",
+        enrichTotal: 100,
+        enrichDone: 100,
+        probeTotal: 50,
+        probeDone: 50,
+      }),
+    ).toBe(true);
+  });
+
+  it("is false when all pools are done with terminal markers", () => {
+    expect(
+      isBackgroundProcessing({
+        phase: "complete",
+        enrichTotal: 100,
+        enrichDone: 100,
+        enrichRunComplete: true,
+        probeTotal: 50,
+        probeDone: 50,
+        probeRunComplete: true,
+      }),
+    ).toBe(false);
   });
 
   it("is false when all pools are complete (triggers localStorage cleanup)", () => {
@@ -347,10 +424,34 @@ describe("isBackgroundProcessing", () => {
         phase: "complete",
         enrichDone: 17,
         enrichTotal: 17,
+        enrichRunComplete: true,
         probeDone: 15,
         probeTotal: 15,
+        probeRunComplete: true,
       }),
     ).toBe(false);
+  });
+
+  it("stays true for enrichment when done===total but run_complete is false", () => {
+    expect(
+      isBackgroundProcessing({
+        phase: "complete",
+        enrichTotal: 17,
+        enrichDone: 17,
+        enrichRunComplete: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("stays true for probe when done===total but run_complete is false", () => {
+    expect(
+      isBackgroundProcessing({
+        phase: "complete",
+        probeTotal: 15,
+        probeDone: 15,
+        probeRunComplete: false,
+      }),
+    ).toBe(true);
   });
 
   it("is true for a show-first (TV) run that has reported episodes written", () => {
@@ -408,13 +509,50 @@ describe("aggregateScanProgress", () => {
     expect(state.phase).toBe("finishing");
   });
 
+  it("shows finishing when counters reach total without terminal markers", () => {
+    const state = aggregateScanProgress([
+      {
+        phase: "complete",
+        enrichTotal: 100,
+        enrichDone: 100,
+        probeTotal: 50,
+        probeDone: 50,
+      },
+    ]);
+    expect(state.phase).toBe("finishing");
+  });
+
   it("is complete only when all libraries are complete and no pools are processing", () => {
     const state = aggregateScanProgress([
-      { phase: "complete", itemsAdded: 100, enrichTotal: 100, enrichDone: 100, probeTotal: 50, probeDone: 50 },
+      {
+        phase: "complete",
+        itemsAdded: 100,
+        enrichTotal: 100,
+        enrichDone: 100,
+        enrichRunComplete: true,
+        probeTotal: 50,
+        probeDone: 50,
+        probeRunComplete: true,
+      },
       { phase: "complete", itemsAdded: 42 },
     ]);
     expect(state.phase).toBe("complete");
     expect(state.itemsAdded).toBe(142);
+  });
+
+  it("propagates cancelled only when every library is terminal", () => {
+    const cancelled = aggregateScanProgress([
+      { phase: "complete", cancelled: true },
+    ]);
+    expect(cancelled.phase).toBe("complete");
+    expect(cancelled.cancelled).toBe(true);
+
+    const walking = aggregateScanProgress([
+      { phase: "complete", cancelled: true },
+      { phase: "walk" },
+    ]);
+    expect(walking.phase).toBe("walk");
+    expect(walking.cancelled).toBe(false);
   });
 
   it("sums enrichment counters across libraries", () => {
@@ -425,6 +563,107 @@ describe("aggregateScanProgress", () => {
     expect(state.enrichDone).toBe(25);
     expect(state.enrichTotal).toBe(120);
     expect(state.enrichFailed).toBe(1);
+  });
+});
+
+describe("resolveScanProgress (persisted snapshot + ticker)", () => {
+  it("keeps a persisted running pool active even without live counters", () => {
+    const resolved = resolveScanProgress(
+      { ...INITIAL_SCAN_STATE, phase: "complete" },
+      {
+        scan_status: "idle",
+        enrichment_status: "running",
+        enrichment_done: 0,
+        enrichment_total: 10,
+        probe_status: "idle",
+        last_scan_at: 100,
+      },
+    );
+    expect(resolved.phase).toBe("complete");
+    expect(isBackgroundProcessing(resolved)).toBe(true);
+    expect(isLibraryBackgroundActive(undefined, {
+      enrichment_status: "running",
+      enrichment_total: 10,
+    })).toBe(true);
+  });
+
+  it("keeps a persisted running probe active when counters are zero", () => {
+    const resolved = resolveScanProgress(
+      { ...INITIAL_SCAN_STATE, phase: "complete" },
+      {
+        scan_status: "idle",
+        enrichment_status: "idle",
+        probe_status: "running",
+        probe_done: 0,
+        probe_total: 0,
+        last_scan_at: 100,
+      },
+    );
+    expect(isBackgroundProcessing(resolved)).toBe(true);
+  });
+
+  it("lets a persisted terminal status win over stale active ticker state", () => {
+    const ticker = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 5,
+      total: 10,
+    });
+    const resolved = resolveScanProgress(ticker, {
+      scan_status: "idle",
+      enrichment_status: "done",
+      enrichment_done: 10,
+      enrichment_total: 10,
+      enrichment_failed: 0,
+      enrichment_episodes_written: 0,
+      probe_status: "done",
+      probe_done: 0,
+      probe_total: 0,
+      probe_failed: 0,
+      last_scan_at: 100,
+    });
+    expect(resolved.enrichDone).toBe(10);
+    expect(isBackgroundProcessing(resolved)).toBe(false);
+    expect(isLibraryBackgroundActive(ticker, {
+      enrichment_status: "done",
+      enrichment_total: 10,
+      enrichment_done: 10,
+    })).toBe(false);
+  });
+
+  it("marks persisted cancelled pools cancelled and terminal", () => {
+    const resolved = resolveScanProgress(
+      { ...INITIAL_SCAN_STATE, phase: "complete" },
+      {
+        scan_status: "idle",
+        enrichment_status: "cancelled",
+        probe_status: "cancelled",
+        probe_total: 5,
+        probe_done: 2,
+      },
+    );
+    expect(resolved.cancelled).toBe(true);
+    expect(resolved.phase).toBe("complete");
+    expect(isBackgroundProcessing(resolved)).toBe(false);
+  });
+
+  it("follows persisted scanning status into the walk phase", () => {
+    const resolved = resolveScanProgress(INITIAL_SCAN_STATE, {
+      scan_status: "scanning",
+      enrichment_status: "idle",
+      probe_status: "idle",
+    });
+    expect(resolved.phase).toBe("walk");
+  });
+
+  it("keeps a live walk tick over a lagging idle snapshot with a prior scan", () => {
+    const walking = scanReducer(INITIAL_SCAN_STATE, { event: "scan.started" });
+    const resolved = resolveScanProgress(walking, {
+      scan_status: "idle",
+      enrichment_status: "idle",
+      probe_status: "idle",
+      last_scan_at: 100,
+    });
+    expect(resolved.phase).toBe("walk");
   });
 });
 
@@ -490,10 +729,47 @@ describe("useScanProgress (API-first ticker, Step 9)", () => {
         done: 17,
         total: 17,
         failed: 4,
+        run_complete: true,
       });
     });
     await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(2));
     expect(result.current?.enrichDone).toBe(17);
+  });
+
+  it("does not invalidate on done===total without run_complete", async () => {
+    const listGetMock = mocks("libraries.list.get");
+    listGetMock.mockReset();
+    listGetMock.mockResolvedValue(apiOk([]));
+
+    renderHookWithProvider(() => {
+      useQuery({ queryKey: libraryKeys.all, queryFn: () => listGetMock() });
+      return useScanProgress("lib-1");
+    });
+
+    await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeEventSource.instances[0].emit("probe.batch_progress", {
+        library_id: "lib-1",
+        done: 1000,
+        total: 1000,
+        failed: 0,
+        run_complete: false,
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(listGetMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      FakeEventSource.instances[0].emit("probe.batch_progress", {
+        library_id: "lib-1",
+        done: 1000,
+        total: 1000,
+        failed: 0,
+        run_complete: true,
+      });
+    });
+    await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(2));
   });
 
   it("refreshes the browse grid of the scanned library on a terminal event", async () => {
@@ -644,18 +920,20 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
     expect(stored.filesFound).toBe(0);
   });
 
-  it("isBackgroundProcessing returns false when all pools complete — triggers localStorage cleanup", () => {
+  it("isBackgroundProcessing returns false when all pools complete with terminal markers — triggers localStorage cleanup", () => {
     const fullyDone = {
       phase: "complete" as const,
       enrichDone: 17,
       enrichTotal: 17,
+      enrichRunComplete: true,
       probeDone: 15,
       probeTotal: 15,
+      probeRunComplete: true,
     };
     expect(isBackgroundProcessing(fullyDone)).toBe(false);
   });
 
-  it("scanReducer produces a state where isBackgroundProcessing returns false after all pools finish", () => {
+  it("scanReducer stays active on done===total and finishes only on terminal markers", () => {
     let state = scanReducer(INITIAL_SCAN_STATE, { event: "scan.started" });
     state = scanReducer(state, {
       event: "scan.completed",
@@ -674,6 +952,23 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
     });
 
     expect(state.phase).toBe("complete");
+    expect(isBackgroundProcessing(state)).toBe(true);
+
+    state = scanReducer(state, {
+      event: "enrichment.progress",
+      done: 17,
+      total: 17,
+      failed: 2,
+      run_complete: true,
+    });
+    expect(isBackgroundProcessing(state)).toBe(true);
+
+    state = scanReducer(state, {
+      event: "probe.batch_progress",
+      done: 15,
+      total: 15,
+      run_complete: true,
+    });
     expect(isBackgroundProcessing(state)).toBe(false);
   });
 
@@ -693,20 +988,23 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
         phase: "complete",
         enrichDone: 17,
         enrichTotal: 17,
+        enrichRunComplete: true,
         probeTotal: 0,
       }),
     ).toBe(false);
   });
 
   it("isBackgroundProcessing returns false when probe runs but finished with no outstanding items", () => {
-    // Probe finished with all already_fresh — nothing left to process.
+    // Probe finished with all already_fresh: only the terminal marker ends it.
     expect(
       isBackgroundProcessing({
         phase: "complete",
         enrichDone: 17,
         enrichTotal: 17,
+        enrichRunComplete: true,
         probeDone: 17,
         probeTotal: 17,
+        probeRunComplete: true,
       }),
     ).toBe(false);
   });
