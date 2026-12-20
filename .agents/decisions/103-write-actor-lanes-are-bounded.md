@@ -28,11 +28,13 @@ enforced_by:
 
 **Amendment (2026-12-20).** A batch never mixes the high and low lanes:
 replies are sent after the batch commits, so mixing would make a user write
-wait behind background work. Long background phases (show-enrichment start
-and bounded episode chunks) run as exclusive low-priority batches; the actor
-re-checks the high lane between chunks, and each chunk stays within the
-configured command timeout. This keeps interactive writes responsive without
-raising the global timeout.
+wait behind background work. Long background phases (show-enrichment start,
+bounded episode chunks and final gap reconciliation) run as exclusive
+low-priority batches; the actor re-checks the high lane after every one of
+them. The 20-episode chunk cap was chosen to keep ordinary shows comfortably
+inside the default 30-second command timeout and give interactive writes
+regular turns; it is not a guarantee for arbitrary metadata payloads or a
+user-configured timeout.
 
 ## Enforcement
 
@@ -40,8 +42,10 @@ raising the global timeout.
   both lanes report finite capacity; `shutdown_stops_the_actor_and_rejects_new_sends`
   proves the send side stops; `high_priority_batch_does_not_wait_for_queued_low_batch`
   proves replies do not wait behind the other lane;
-  `exclusive_background_command_is_held_for_its_own_batch` proves long chunks
-  yield between commands.
+  `exclusive_background_command_is_held_for_its_own_batch` proves exclusive
+  commands are never batched with ordinary low work; and
+  `high_priority_runs_between_exclusive_background_commands` proves a queued
+  high-priority write runs between two exclusive background commands.
 - Review: any new channel on the write path must declare its bound and owner
   (the production-excellence plan §2 item 8).
 

@@ -157,8 +157,10 @@ impl WriteHealth {
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Number of episodes written by one [`WriteCommand::EnrichShowEpisodes`]
-/// chunk. Keep the unit small enough that a show enrichment stays inside the
-/// command timeout and yields to high-priority writes between chunks.
+/// chunk. This is a work-budget heuristic chosen so ordinary shows stay well
+/// inside the default 30-second command timeout and high-priority writes get a
+/// turn between chunks; it is not a guarantee for arbitrary metadata payloads
+/// or a user-configured timeout.
 pub const SHOW_ENRICH_CHUNK_EPISODES: usize = 20;
 
 /// A provider episode within a show-enrichment chunk.
@@ -423,7 +425,6 @@ impl WriteActorHandle {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::EnrichShowStart {
             show_id: show_id.clone(),
-            library_id: library_id.clone(),
             metadata: Arc::clone(&metadata),
             refresh,
             reply: tx,
@@ -459,6 +460,15 @@ impl WriteActorHandle {
                 .write_show_episode_chunk(&show_id, &library_id, &metadata, chunk, refresh)
                 .await?;
         }
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::EnrichShowFinish {
+            show_id,
+            library_id,
+            metadata,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
         Ok(result)
     }
 
@@ -518,7 +528,6 @@ pub enum WriteCommand {
     /// preserving NFO/overrides; returns per-level write counts.
     EnrichShowStart {
         show_id: ShowId,
-        library_id: LibraryId,
         metadata: Arc<ProviderMetadata>,
         /// Refresh mode updates verified rows too (never NFO rows).
         refresh: bool,
@@ -534,6 +543,15 @@ pub enum WriteCommand {
         episodes: Vec<ShowEpisodeRef>,
         /// Refresh mode updates verified rows too (never NFO rows).
         refresh: bool,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Reconcile `show_provider_episode_gaps` for the whole show in one
+    /// transaction after all episode chunks have committed. A failed chunk
+    /// never reaches this command, leaving the previous gap rows intact.
+    EnrichShowFinish {
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: Arc<ProviderMetadata>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     /// Enrich one movie/music item (or a lone episode) with the extended
@@ -815,16 +833,29 @@ pub enum WriteCommand {
         duration_ms: u64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+
+    /// Test-only: an exclusive background command with a start signal so
+    /// scheduling tests can observe high-priority turns between slow chunks.
+    #[cfg(any(test, feature = "test-utils"))]
+    TestSlowExclusive {
+        duration_ms: u64,
+        started: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
 }
 
 impl WriteCommand {
     /// Long background phases that must not share a batch with other writes:
     /// the actor checks the high-priority lane after every one of them.
     fn is_exclusive_background(&self) -> bool {
-        matches!(
-            self,
-            WriteCommand::EnrichShowStart { .. } | WriteCommand::EnrichShowEpisodes { .. }
-        )
+        match self {
+            WriteCommand::EnrichShowStart { .. }
+            | WriteCommand::EnrichShowEpisodes { .. }
+            | WriteCommand::EnrichShowFinish { .. } => true,
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlowExclusive { .. } => true,
+            _ => false,
+        }
     }
 }
 
@@ -1417,17 +1448,11 @@ impl WriteActor {
                 .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::EnrichShowStart {
                 show_id,
-                library_id,
                 metadata,
                 refresh,
                 ..
             } => self
-                .execute_enrich_show_start(
-                    show_id.clone(),
-                    library_id.clone(),
-                    metadata.as_ref(),
-                    *refresh,
-                )
+                .execute_enrich_show_start(show_id.clone(), metadata.as_ref(), *refresh)
                 .await
                 .map(CommandOutcome::EnrichShow),
             WriteCommand::EnrichShowEpisodes {
@@ -1445,6 +1470,15 @@ impl WriteActor {
                     episodes,
                     *refresh,
                 )
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::EnrichShowFinish {
+                show_id,
+                library_id,
+                metadata,
+                ..
+            } => self
+                .execute_enrich_show_finish(show_id.clone(), library_id.clone(), metadata.as_ref())
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::EnrichItemFull {
@@ -1787,6 +1821,18 @@ impl WriteActor {
                 tokio::time::sleep(Duration::from_millis(*duration_ms)).await;
                 Ok(CommandOutcome::Rows(0))
             }
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlowExclusive {
+                duration_ms,
+                started,
+                ..
+            } => {
+                if let Some(started) = started {
+                    let _ = started.send(());
+                }
+                tokio::time::sleep(Duration::from_millis(*duration_ms)).await;
+                Ok(CommandOutcome::Rows(0))
+            }
         }
     }
 
@@ -1889,6 +1935,7 @@ impl WriteActor {
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::EnrichShowEpisodes { reply, .. }
+            | WriteCommand::EnrichShowFinish { reply, .. }
             | WriteCommand::UpsertFallbackTitle { reply, .. }
             | WriteCommand::RecordMetadataRefreshSuccess { reply, .. }
             | WriteCommand::RecordMetadataRefreshFailure { reply, .. }
@@ -1927,6 +1974,8 @@ impl WriteActor {
             WriteCommand::TestPanic { reply, .. } => ReplyChannel::Rows(reply),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestSlow { reply, .. } => ReplyChannel::Rows(reply),
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlowExclusive { reply, .. } => ReplyChannel::Rows(reply),
         }
     }
 }
