@@ -669,8 +669,8 @@ impl ScanOrchestratorService {
                         candidates = count as u64,
                         enrichment = self.enrichment_pool.is_some(),
                         probe = true,
-                        "scan: {} candidates handed to the background worker pool",
-                        count
+                        "scan: {} candidates accepted into the background worker pool",
+                        accepted
                     );
                 }
             }
