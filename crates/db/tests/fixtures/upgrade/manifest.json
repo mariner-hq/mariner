@@ -30,7 +30,8 @@
       "file": "v0.4.0.db",
       "tags": [
         "v0.4.0",
-        "v0.4.1"
+        "v0.4.1",
+        "v0.4.2"
       ],
       "migration_count": 27,
       "migrations_sha256": "279405705c6d097cb176fa71b93eca7a10206aa5401981ec6c6ef764cf55d27f",

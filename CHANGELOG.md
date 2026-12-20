@@ -13,6 +13,28 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.4.2]: 2026-12-20
+
+Patch release: fixes scan probe finalization and queue filtering, keeps large libraries probing without hitting the job cap, and corrects scan completion and setup provider-key state.
+
+### Changed
+
+- Scan-fed probing now runs as one bulk `probe_scan` job per library scan, paging the durable pending set with shared probe concurrency, full progress, cancellation, and restart recovery (MAR-388).
+- Probe runs finalize with accepted-work counters and an explicit enqueue seal; terminal progress publishes after persisted status writes (MAR-386, MAR-387).
+
+### Fixed
+
+- Fixed admin Queue status filtering failing with an ambiguous `status` column when jobs join media metadata (MAR-385).
+- Fixed libraries staying at "Reading codec info" when a probe run could not enqueue all candidates, and re-enabled rescans once work drains (MAR-386).
+- Fixed scan UI showing Complete and checkmarks while background enrichment or probing was still running; setup scan now treats finishing as in progress (MAR-387).
+- Fixed large first scans dropping probe candidates above the 1,000-job queue cap (MAR-388).
+- Fixed setup wizard showing environment-variable, file, or database provider keys as unset; keys now report source and stored credential state, with loading/error handling and override hints (MAR-389).
+- Fixed cancelled bulk probe handlers that exceed the queue unwind grace leaving a library stuck at running; a reservation guard now releases pending work and finalizes cancelled.
+
+### Notes
+
+- No new migrations. Existing 0.4.x databases upgrade forward without data loss.
+
 ## [0.4.1]: 2026-12-20
 
 Patch release: chunked show enrichment keeps the write actor responsive and prevents long show writes from stopping it at the command timeout.
