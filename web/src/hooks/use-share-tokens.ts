@@ -59,7 +59,7 @@ export function useDeleteShareToken() {
  *  bare array while the grid's `libraryKeys.items` holds a paginated page, so a
  *  shared key prefix would corrupt both caches. */
 export function useLibraryShareItems(libraryId: string) {
-  return useQuery<components["schemas"]["ItemResponse"][]>({
+  return useQuery<components["schemas"]["ItemSummaryResponse"][]>({
     queryKey: shareTokenKeys.items(libraryId),
     queryFn: async () => {
       const page = assertOk(await client.libraries.items.get(libraryId, { sort: "title", limit: 100 }));

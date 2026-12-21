@@ -737,7 +737,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List an album's tracks, paginated and fully enriched, ordered by track
+         * List an album's tracks, paginated as summary cards, ordered by track
          *     number.
          */
         get: operations["get_album_items"];
@@ -808,8 +808,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List every track by an artist (across albums), paginated and fully
-         *     enriched, ordered by album title then track number.
+         * List every track by an artist (across albums), paginated as summary cards,
+         *     ordered by album title then track number.
          */
         get: operations["get_artist_items"];
         put?: never;
@@ -1044,8 +1044,8 @@ export interface paths {
         put?: never;
         /**
          * List the viewer's favorited media items for a compound query.
-         * @description Flat `ItemResponse` entries — favorites are file-level, so episodes surface
-         *     directly rather than rolling up into their show.
+         * @description Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes
+         *     surface directly rather than rolling up into their show.
          */
         post: operations["browse_favorites"];
         delete?: never;
@@ -1106,8 +1106,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List a collection's members as a mixed items+shows union, paginated and
-         *     fully enriched — episodes never surface (they collapse into their show),
+         * List a collection's members as a mixed items+shows union of summary cards,
+         *     paginated — episodes never surface (they collapse into their show),
          *     matching search/genre/person.
          */
         get: operations["get_collection_items"];
@@ -1149,7 +1149,8 @@ export interface paths {
         };
         /**
          * List in-progress items (position at or above the 5% floor, not completed),
-         *     most recently updated first, fully enriched.
+         *     most recently updated first, as card summaries with their saved resume
+         *     position.
          */
         get: operations["get_continue_watching"];
         put?: never;
@@ -1318,8 +1319,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the viewer's favorites, most recently added first, paginated
-         *     and fully enriched.
+         * List the viewer's favorites, most recently added first, paginated as
+         *     summary cards.
          */
         get: operations["list_favorites"];
         put?: never;
@@ -2726,8 +2727,8 @@ export interface paths {
         };
         /**
          * Get paginated media items and shows a person is credited in (cast or crew).
-         * @description Each entry is a movie/track with effective metadata, genres, cast, and crew
-         *     or a TV show — episodes never surface directly, they roll up into their
+         * @description Each entry is a movie/track summary card or a TV show summary card with its
+         *     episode count — episodes never surface directly, they roll up into their
          *     show (same semantic as search). Entries are ordered by title across the
          *     combined items+shows union.
          */
@@ -2846,7 +2847,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List a season's episodes, paginated and fully enriched, ordered by episode
+         * List a season's episodes, paginated as summary cards, ordered by episode
          *     number.
          */
         get: operations["get_season_items"];
@@ -3421,8 +3422,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List every episode of a show (across all seasons), paginated and fully
-         *     enriched, ordered by season number then episode number.
+         * List every episode of a show (across all seasons), paginated as summary
+         *     cards, ordered by season number then episode number.
          */
         get: operations["get_show_items"];
         put?: never;
@@ -3496,8 +3497,8 @@ export interface paths {
         };
         /**
          * Evaluate a smart playlist at read time through the shared browse engine:
-         *     run its saved filter against the current library state, paginated and fully
-         *     enriched. Every read re-runs the query — never materialized.
+         *     run its saved filter against the current library state, paginated as card
+         *     summaries. Every read re-runs the query — never materialized.
          */
         get: operations["get_playlist_items"];
         put?: never;
@@ -4736,13 +4737,13 @@ export interface components {
              *     episode → season → show poster fallback is resolved server-side
              *     (`art_chain_resolved`).
              */
-            continue_watching: components["schemas"]["ItemResponse"][];
+            continue_watching: components["schemas"]["ItemSummaryResponse"][];
             /**
              * @description The viewer's favorites, newest first, capped for the home rail. Never
              *     artwork-filtered (user action); the episode → season → show poster
              *     fallback is resolved server-side (`art_chain_resolved`).
              */
-            favorites: components["schemas"]["ItemResponse"][];
+            favorites: components["schemas"]["ItemSummaryResponse"][];
             /**
              * @description Featured (hero) entries — newest first, metadata + poster + backdrop
              *     only (a full-bleed hero needs landscape art).
@@ -4766,7 +4767,7 @@ export interface components {
              *     it; never artwork-filtered (user action), art chain resolved
              *     server-side. Empty when the viewer has finished nothing.
              */
-            up_next: components["schemas"]["ItemResponse"][];
+            up_next: components["schemas"]["ItemSummaryResponse"][];
         };
         /** @description One artwork variant of an item — the art picker's grid. */
         ImageVariantResponse: {
@@ -4936,6 +4937,126 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /**
+         * @description A card/listing-sized media item: scalar effective metadata and viewer state
+         *     only. Detail collections (genres, cast, crew, trailers, companies) live on
+         *     `ItemResponse` for single-item detail endpoints.
+         */
+        ItemSummaryResponse: {
+            /** @description Album this track belongs to; NULL for movies/TV. */
+            album_id?: string | null;
+            /**
+             * @description True when the payload's artwork is final — the server already walked
+             *     the episode → season → show poster chain for this item (the home feed's
+             *     continue-watching and favorites lists). The client renders `poster_url`
+             *     as-is and skips its own fallback lookups; a null `poster_url` here
+             *     means no artwork exists anywhere up the chain. `false` (the default)
+             *     on every other surface, where the client-side walk still applies.
+             */
+            art_chain_resolved: boolean;
+            /** @description Landscape artwork — the poster stays the universal fallback. */
+            backdrop_url?: string | null;
+            /**
+             * Format: int64
+             * @description Movie budget in USD (movies only).
+             */
+            budget?: number | null;
+            /** @description Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown. */
+            content_rating?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: double
+             * @description Item duration in seconds at the time the position was saved — set only
+             *     on playback-list responses; null elsewhere.
+             */
+            duration_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description Episode number within its season; NULL for movies/music.
+             */
+            episode_number?: number | null;
+            /** @description Whether the viewer has favorited this item. */
+            favorited: boolean;
+            has_overrides: boolean;
+            id: string;
+            library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
+            /** Format: int64 */
+            missing_since?: number | null;
+            /** Format: int64 */
+            mtime: number;
+            /**
+             * @description True when the provider match was auto-selected from ambiguous results
+             *     and still needs human review — drives the best-effort badge.
+             */
+            needs_review: boolean;
+            /** @description Country of origin. */
+            original_country?: string | null;
+            /** @description Original language (BCP 47-ish code, e.g. "en"). */
+            original_language?: string | null;
+            overview?: string | null;
+            path: string;
+            /**
+             * Format: double
+             * @description Resume position in seconds — set only on playback-list responses
+             *     (`/continue-watching`); null elsewhere.
+             */
+            position_seconds?: number | null;
+            poster_url?: string | null;
+            provider?: string | null;
+            provider_id?: string | null;
+            release_date?: string | null;
+            /**
+             * Format: int64
+             * @description Movie revenue in USD (movies only).
+             */
+            revenue?: number | null;
+            /** Format: int64 */
+            runtime?: number | null;
+            /** @description TV season this episode belongs to; NULL for movies/music. */
+            season_id?: string | null;
+            /**
+             * Format: int64
+             * @description The episode's season number — set only on the home feed's `up_next`
+             *     list (the `Show · S2E5` context line); null elsewhere.
+             */
+            season_number?: number | null;
+            /**
+             * @description The show's title — set only on the home feed's `up_next` list, where
+             *     the card labels the episode with its show; null elsewhere.
+             */
+            show_title?: string | null;
+            /** Format: int64 */
+            size: number;
+            /** @description Release/broadcast status ("Released", "Returning Series", …). */
+            status?: string | null;
+            /** @description Movie tagline (movies only). */
+            tagline?: string | null;
+            title: string | null;
+            /**
+             * Format: int64
+             * @description Track number within its album; NULL for movies/TV.
+             */
+            track_number?: number | null;
+            /** Format: int64 */
+            updated_at: number;
+            /** Format: double */
+            vote_average?: number | null;
+            /** Format: int64 */
+            vote_count?: number | null;
+            /** Format: int64 */
+            year?: number | null;
+        };
         /** @description One selectable kind in the queue's kind filter. */
         JobKindOptionResponse: {
             kind: string;
@@ -5060,22 +5181,23 @@ export interface components {
         };
         /**
          * @description A structured, type-tagged library entry — the only shape browse/listing
-         *     surfaces return. A TV entry carries its full show → seasons → episodes
-         *     subtree, so a show's episodes never spill into a flat item list.
+         *     surfaces return. A TV entry carries its show summary and total episode
+         *     count, never its season/episode subtree.
          */
         LibraryItemResponse: {
-            item: components["schemas"]["ItemResponse"];
+            item: components["schemas"]["ItemSummaryResponse"];
             /** @enum {string} */
             kind: "movie";
         } | {
-            item: components["schemas"]["ItemResponse"];
+            item: components["schemas"]["ItemSummaryResponse"];
             /** @enum {string} */
             kind: "music";
         } | {
+            /** Format: int64 */
+            episode_count: number;
             /** @enum {string} */
             kind: "tv";
-            seasons: components["schemas"]["TvSeasonEntryResponse"][];
-            show: components["schemas"]["ShowResponse"];
+            show: components["schemas"]["ShowSummaryResponse"];
         };
         /**
          * @description One library's mount circuit-breaker state, for the admin diagnostics page.
@@ -5527,7 +5649,7 @@ export interface components {
         };
         /** @description Paginated wrapper for item lists. */
         PaginatedItemsResponse: {
-            items: components["schemas"]["ItemResponse"][];
+            items: components["schemas"]["ItemSummaryResponse"][];
             /** Format: int64 */
             limit: number;
             /**
@@ -6316,6 +6438,73 @@ export interface components {
             id: string;
             title: string;
         };
+        /**
+         * @description A show card as returned by listing endpoints: scalar show metadata only,
+         *     without episodes or aggregated credits. Detail reads use `ShowResponse`.
+         */
+        ShowSummaryResponse: {
+            /**
+             * Format: int64
+             * @description Average episode runtime in minutes.
+             */
+            average_runtime?: number | null;
+            /** @description Landscape artwork — the poster stays the universal fallback. */
+            backdrop_url?: string | null;
+            content_rating?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description First air date (unix seconds).
+             */
+            first_aired?: number | null;
+            id: string;
+            /**
+             * Format: int64
+             * @description Last air date (unix seconds).
+             */
+            last_aired?: number | null;
+            library_id: string;
+            /**
+             * Format: double
+             * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+             */
+            mariner_popularity?: number | null;
+            /**
+             * Format: double
+             * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+             */
+            mariner_score?: number | null;
+            /** @description True when any present episode still needs human review. */
+            needs_review: boolean;
+            /**
+             * Format: int64
+             * @description Next air date (unix seconds).
+             */
+            next_aired?: number | null;
+            /** @description Country of origin. */
+            original_country?: string | null;
+            /** @description Original language (BCP 47-ish code, e.g. "en"). */
+            original_language?: string | null;
+            /** @description First broadcast network. */
+            original_network?: string | null;
+            overview?: string | null;
+            poster_url?: string | null;
+            provider?: string | null;
+            provider_id?: string | null;
+            /**
+             * Format: double
+             * @description Provider popularity/score signal.
+             */
+            score?: number | null;
+            /** @description Broadcast status ("Ended", "Returning Series", …). */
+            status?: string | null;
+            title: string;
+            /** Format: int64 */
+            updated_at: number;
+            /** Format: int64 */
+            year?: number | null;
+        };
         /** @description Request body for creating (POST) or fully replacing (PUT) a playlist. */
         SmartPlaylistRequest: {
             /** @description Playlist name (must not be empty). */
@@ -6750,11 +6939,6 @@ export interface components {
              * @description Tasks completed since the pool started.
              */
             total_processed: number;
-        };
-        /** @description One season inside a TV library entry, with its episodes. */
-        TvSeasonEntryResponse: {
-            episodes: components["schemas"]["ItemResponse"][];
-            season: components["schemas"]["SeasonResponse"];
         };
         /** @description Body for `POST /admin/duplicates/undo`. */
         UndoDuplicateResolutionRequest: {
@@ -10078,13 +10262,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description In-progress items, most recent first, each with its saved resume position */
+            /** @description In-progress card summaries, most recent first, each with its saved resume position */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemResponse"][];
+                    "application/json": components["schemas"]["ItemSummaryResponse"][];
                 };
             };
             /** @description Internal server error */
@@ -14692,7 +14876,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated episodes with effective metadata */
+            /** @description Paginated episode summaries with effective metadata */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16065,13 +16249,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description List of shows */
+            /** @description Show summary cards */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShowResponse"][];
+                    "application/json": components["schemas"]["ShowSummaryResponse"][];
                 };
             };
             /** @description Internal server error */
@@ -16273,7 +16457,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated episodes with effective metadata */
+            /** @description Paginated episode summaries with effective metadata */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16601,7 +16785,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Structured library entries matching the playlist's filter — a TV hit carries its full seasons */
+            /** @description Structured library summary entries matching the playlist's filter */
             200: {
                 headers: {
                     [name: string]: unknown;

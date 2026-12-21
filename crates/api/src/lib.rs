@@ -11,6 +11,9 @@ pub mod routes;
 #[cfg(test)]
 pub mod test_helpers;
 
+#[cfg(test)]
+mod listing_payload_tests;
+
 use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
 use crate::middleware::ForwardedHeadersLayer;
@@ -487,11 +490,13 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::dto::CrewSummary,
             routes::dto::PersonResponse,
             routes::dto::ItemResponse,
+            routes::dto::ItemSummaryResponse,
             routes::dto::PaginatedItemsResponse,
             routes::dto::PaginatedShowsResponse,
             routes::dto::SmartPlaylistResponse,
             routes::dto::CollectionResponse,
             routes::dto::ShowResponse,
+            routes::dto::ShowSummaryResponse,
             routes::dto::SeasonResponse,
             routes::dto::ShowDetailResponse,
             routes::dto::ShowSummary,

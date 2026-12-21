@@ -12,7 +12,7 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /** Artwork-card surface: the subset of an entry the card renders. Both
- *  `ItemResponse` and `ShowResponse` satisfy it structurally. */
+ *  `ItemSummaryResponse` and `ShowSummaryResponse` satisfy it structurally. */
 export interface PosterCardData {
   id: string;
   title: string | null;

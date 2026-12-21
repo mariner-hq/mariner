@@ -224,8 +224,8 @@ pub async fn delete_collection(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// List a collection's members as a mixed items+shows union, paginated and
-/// fully enriched — episodes never surface (they collapse into their show),
+/// List a collection's members as a mixed items+shows union of summary cards,
+/// paginated — episodes never surface (they collapse into their show),
 /// matching search/genre/person.
 #[utoipa::path(
     get,

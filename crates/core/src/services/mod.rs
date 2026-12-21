@@ -39,8 +39,8 @@ pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::{AuthService, SESSION_TOUCH_INTERVAL_SECONDS, ValidatedSession};
 pub use backup::{BackupError, BackupService, RestoreAccepted, apply_pending_restore};
 pub use browse::{
-    BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem, PaginatedItemsResult,
-    PaginatedLibraryResult, TechnicalInfoDetail, TvSeasonEntry, TvShowEntry,
+    BrowseService, EnrichedItem, EpisodeArtSource, ItemSummary, LibraryItem, PaginatedItemsResult,
+    PaginatedLibraryResult, TechnicalInfoDetail, TvShowSummary,
 };
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};

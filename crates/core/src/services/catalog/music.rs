@@ -3,7 +3,7 @@
 
 use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
-use crate::services::browse::{PaginatedItemsResult, enrich_items};
+use crate::services::browse::{PaginatedItemsResult, enrich_item_summaries};
 use crate::{AlbumId, ArtistId, LibraryId, UserId};
 use mariner_db::models::album::{self, Album};
 use mariner_db::models::artist::{self, Artist};
@@ -91,7 +91,7 @@ impl MusicService {
             allowed,
         )
         .await?;
-        let items = enrich_items(&self.pool, items, viewer).await?;
+        let items = enrich_item_summaries(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -143,7 +143,7 @@ impl MusicService {
             allowed,
         )
         .await?;
-        let items = enrich_items(&self.pool, items, viewer).await?;
+        let items = enrich_item_summaries(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

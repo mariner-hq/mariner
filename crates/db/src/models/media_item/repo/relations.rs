@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_season_id(
@@ -61,37 +62,35 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every episode across a set of shows, ordered by season then episode number.
-/// Hydrates a browse page's season → episode subtree in one round-trip (caller
-/// groups by `season_id`); empty `show_ids` skips the query.
-pub async fn find_episodes_by_show_ids(
+/// Number of episodes per show across all of its seasons. One batched query
+/// serves a whole listing page without loading any episode rows; empty
+/// `show_ids` skips the query.
+pub async fn count_by_show_ids(
     pool: &SqlitePool,
     show_ids: &[ShowId],
-) -> Result<Vec<MediaItem>, ModelError> {
+) -> Result<HashMap<ShowId, i64>, ModelError> {
     if show_ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HashMap::new());
     }
 
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                    mi.missing_since, mi.season_id, mi.episode_number, \
-                    mi.album_id, mi.track_number, \
-                    mi.created_at, mi.updated_at \
-             FROM media_items mi \
-             JOIN tv_seasons ts ON ts.id = mi.season_id \
-             WHERE ts.show_id IN (",
+        "SELECT ts.show_id, COUNT(*) \
+         FROM media_items mi \
+         JOIN tv_seasons ts ON ts.id = mi.season_id \
+         WHERE ts.show_id IN (",
     );
     let mut separated = builder.separated(", ");
     for id in show_ids {
         separated.push_bind(id.clone());
     }
-    separated.push_unseparated(") ORDER BY ts.season_number, mi.episode_number");
+    separated.push_unseparated(") GROUP BY ts.show_id");
 
-    builder
-        .build_query_as::<MediaItem>()
+    let rows: Vec<(ShowId, i64)> = builder
+        .build_query_as()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows.into_iter().collect())
 }
 // Used by tests via the test-utils feature.
 /// Episodes of one season, paginated and ordered by episode number; `restriction`

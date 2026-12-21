@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { usePerson } from "@/hooks/use-people";
-import { entryPosterCard, entryRoute, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
+import { entryPosterCard, entryRoute, type LibraryItemResponse } from "@/lib/library-item";
 import { capitalizeName } from "@/lib/format";
 import type { ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
@@ -54,16 +54,6 @@ export function PersonPage() {
   function goToEntry(entry: LibraryItemResponse) {
     const route = entryRoute(entry);
     void navigate({ to: route.to, params: { id: route.id } });
-  }
-
-  /** The person's role on a media credit — shows carry no per-role credit. */
-  function roleFor(entry: LibraryItemResponse): string | undefined {
-    if (isTvEntry(entry)) return undefined;
-    return (
-      entry.item.cast.find((credit) => credit.person_id === id)?.character_name ??
-      entry.item.crew.find((credit) => credit.person_id === id)?.job ??
-      undefined
-    );
   }
 
   const contentLoading = gridIsLoading(credits.length, { isLoading: creditsLoading, isFetching, total });
@@ -136,7 +126,6 @@ export function PersonPage() {
             entries={credits}
             view={view}
             onSelect={goToEntry}
-            metaForEntry={(entry) => roleFor(entry)}
           />
         ))}
 

@@ -1,7 +1,7 @@
 use super::*;
 
 /// A library as exposed over the API — does not include internal-only fields.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct LibraryResponse {
     pub id: String,
     pub name: String,

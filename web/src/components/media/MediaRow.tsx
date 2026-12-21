@@ -8,13 +8,13 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/features/theming/hooks/use-theme";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type ItemSummaryResponse = components["schemas"]["ItemSummaryResponse"];
 
-/** What a row card can be: a playable `ItemResponse` or a tagged home entry
+/** What a row card can be: a playable item summary or a tagged home entry
  *  (which may be a whole show). */
-export type MediaRowItem = ItemResponse | LibraryItemResponse;
+export type MediaRowItem = ItemSummaryResponse | LibraryItemResponse;
 
-/** Narrow by the `kind` discriminator — `ItemResponse` never carries `kind`. */
+/** Narrow by the `kind` discriminator — an item summary never carries `kind`. */
 function isLibraryEntry(item: MediaRowItem): item is LibraryItemResponse {
   return "kind" in item;
 }
@@ -141,7 +141,7 @@ export function MediaRow({
   // The wide variant is file-level only — every item is a playable item, never a
   // whole-show tag; filter drops a stray tagged entry instead of asserting it.
   if (variant === "wide") {
-    const playable = items.filter((item): item is ItemResponse => !isLibraryEntry(item));
+    const playable = items.filter((item): item is ItemSummaryResponse => !isLibraryEntry(item));
     return (
       <section className={cn("space-y-3", className)}>
         <h2 className="wrap-break-word text-xl font-semibold tracking-tight text-on-surface md:pe-24">{title}</h2>

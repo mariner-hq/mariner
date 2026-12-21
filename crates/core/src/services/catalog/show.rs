@@ -6,7 +6,7 @@
 use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
 use crate::services::access;
-use crate::services::browse::{PaginatedItemsResult, enrich_items};
+use crate::services::browse::{PaginatedItemsResult, enrich_item_summaries};
 use crate::{LibraryId, SeasonId, ShowId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
@@ -305,7 +305,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items, viewer).await?;
+        let items = enrich_item_summaries(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -345,7 +345,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items, viewer).await?;
+        let items = enrich_item_summaries(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

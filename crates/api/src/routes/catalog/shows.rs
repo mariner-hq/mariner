@@ -1,13 +1,13 @@
 //! Show & season endpoints — the show-centric TV browse path.
 //!
-//! Episodes are ordinary `media_items` with `season_id` set, paginated and
-//! fully enriched through the shared batch path.
+//! Episodes are ordinary `media_items` with `season_id` set, paginated as
+//! summary cards through the shared batch path.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
     EnrichmentAcceptedResponse, PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse,
-    ShowDetailResponse, ShowResponse,
+    ShowDetailResponse, ShowSummaryResponse,
 };
 use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
@@ -54,7 +54,7 @@ pub fn router() -> Router<crate::AppState> {
         ("limit" = Option<i64>, Query, description = "Maximum shows to return (1-100). Absent = every matching show"),
     ),
     responses(
-        (status = 200, description = "List of shows", body = Vec<ShowResponse>),
+        (status = 200, description = "Show summary cards", body = Vec<ShowSummaryResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -63,7 +63,7 @@ pub async fn list_shows(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(query): Query<ShowsQuery>,
-) -> Result<Json<Vec<ShowResponse>>, ApiError> {
+) -> Result<Json<Vec<ShowSummaryResponse>>, ApiError> {
     let library_id = query
         .library_id
         .as_deref()
@@ -97,7 +97,7 @@ pub async fn list_shows(
     let result = shows
         .iter()
         .map(|show| {
-            ShowResponse::from_show(show).localized(
+            ShowSummaryResponse::from_show(show).localized(
                 translations.get(&show.id).unwrap_or(&Default::default()),
                 &auth.ui_language,
             )
@@ -170,8 +170,8 @@ pub async fn get_show_seasons(
     Ok(Json(result))
 }
 
-/// List every episode of a show (across all seasons), paginated and fully
-/// enriched, ordered by season number then episode number.
+/// List every episode of a show (across all seasons), paginated as summary
+/// cards, ordered by season number then episode number.
 #[utoipa::path(
     get,
     path = "/api/v1/shows/{id}/items",
@@ -181,7 +181,7 @@ pub async fn get_show_seasons(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
+        (status = 200, description = "Paginated episode summaries with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Show not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -246,7 +246,7 @@ pub async fn get_season(
     )))
 }
 
-/// List a season's episodes, paginated and fully enriched, ordered by episode
+/// List a season's episodes, paginated as summary cards, ordered by episode
 /// number.
 #[utoipa::path(
     get,
@@ -257,7 +257,7 @@ pub async fn get_season(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
+        (status = 200, description = "Paginated episode summaries with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Season not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),

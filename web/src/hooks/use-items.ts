@@ -225,7 +225,7 @@ export function useHomeFeed() {
  *  Reads through `useQueryCacheData` because observers do not re-render on other
  *  keys' cache updates. */
 export function useProgressMap(): Record<string, number> {
-  const continueWatching = useQueryCacheData<components["schemas"]["ItemResponse"][]>(
+  const continueWatching = useQueryCacheData<components["schemas"]["ItemSummaryResponse"][]>(
     itemKeys.continueWatching,
   );
   // Memoized on the cached array reference: a fresh object every render would
@@ -245,7 +245,7 @@ export function useProgressMap(): Record<string, number> {
 
 /** Resume position from the continue-watching cache, used as the player launch hint. */
 export function useResumeRow(itemId: string) {
-  const continueWatching = useQueryCacheData<components["schemas"]["ItemResponse"][]>(
+  const continueWatching = useQueryCacheData<components["schemas"]["ItemSummaryResponse"][]>(
     itemKeys.continueWatching,
   );
   return useMemo(() => {

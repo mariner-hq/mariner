@@ -65,17 +65,11 @@ function renderPersonPage(id = "person-1") {
 }
 
 describe("PersonPage", () => {
-  it("renders the person, credit count, and their credited items with roles", async () => {
+  it("renders the person, credit count, and their credited items", async () => {
     personGetMock.mockResolvedValue(apiOk(PERSON));
     browseListMock.mockResolvedValue(
       apiOk({
-        items: [
-          makeMovieEntry({
-            id: "item-1",
-            title: "Example Title",
-            cast: [{ id: "c-1", person_id: "person-1", name: "Actor One", character_name: "Hero", billing_order: 1, headshot_url: null }],
-          }),
-        ],
+        items: [makeMovieEntry({ id: "item-1", title: "Example Title" })],
         total: 1,
         offset: 0,
         limit: BROWSE_PAGE_SIZE,
@@ -88,7 +82,6 @@ describe("PersonPage", () => {
     expect(screen.getByText(strings.person.credits(1))).toBeInTheDocument();
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
-    expect(screen.getByText("Hero")).toBeInTheDocument();
     expect(browseListMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "person", id: "person-1" } }),
     );

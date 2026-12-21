@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 interface ListenSpotlightProps {
-  item?: components["schemas"]["ItemResponse"];
+  item?: components["schemas"]["ItemSummaryResponse"];
   libraryName: string;
   label: string;
   resume: boolean;

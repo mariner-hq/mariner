@@ -4,12 +4,12 @@ import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type ItemSummaryResponse = components["schemas"]["ItemSummaryResponse"];
 
 export interface ItemActionMenuProps {
   /** Undefined for whole-show cards, which hide play/download (no single
    *  playable file) and only offer container actions. */
-  item?: ItemResponse;
+  item?: ItemSummaryResponse;
   isShow?: boolean;
   onPlay?: () => void;
   onToggleFavorite?: () => void;

@@ -527,11 +527,11 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Example Title");
-        let seasons = items[0]["seasons"].as_array().unwrap();
-        assert_eq!(seasons.len(), 1);
-        let episodes = seasons[0]["episodes"].as_array().unwrap();
-        assert_eq!(episodes.len(), 1);
-        assert_eq!(episodes[0]["title"], "Pilot");
+        assert_eq!(items[0]["episode_count"], 1);
+        assert!(
+            items[0].get("seasons").is_none(),
+            "TV listing entries carry an episode count, never the season/episode subtree"
+        );
     }
 
     #[tokio::test]

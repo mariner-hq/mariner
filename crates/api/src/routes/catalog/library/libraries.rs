@@ -776,119 +776,13 @@ mod tests {
                 item["title"].as_str().is_some(),
                 "item should have a title from merged metadata"
             );
-            assert!(item["genres"].is_array(), "item should have a genres array");
+            for field in ["genres", "cast", "crew", "trailers", "companies"] {
+                assert!(
+                    item.get(field).is_none(),
+                    "listing summaries omit the detail collection `{field}`"
+                );
+            }
         }
-    }
-
-    #[tokio::test]
-    async fn library_items_localize_cast_names_on_every_item_in_the_page() {
-        let db = test_db().await;
-        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
-        let t = now_secs();
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
-
-        for (index, (actor, translated)) in [
-            ("Salloum Haddad", "سلوم حداد"),
-            ("Bassem Yakhour", "باسم ياخور"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let item = seed_item(
-                &db.handle,
-                lib.id.clone(),
-                &format!("/movies/cast_{index}.mkv"),
-                1_000_000 + index as i64,
-            )
-            .await;
-            seed_metadata(
-                &db.handle,
-                item.id.clone(),
-                &format!("Cast Movie {index}"),
-                Some(2020 + index as i64),
-            )
-            .await;
-            let person = mariner_core::test_support::seed_person(&db.handle, actor).await;
-            mariner_core::test_support::credit_as_cast(
-                &db.handle,
-                &mariner_core::NewMediaItemCast {
-                    media_item_id: item.id.clone(),
-                    person_id: person.id.clone(),
-                    character_name: Some("Lead".to_owned()),
-                    billing_order: Some(0),
-                    created_at: t,
-                },
-            )
-            .await
-            .expect("credit cast");
-            db.handle
-                .insert(
-                    WritePriority::Low,
-                    TableName::PersonTranslations,
-                    vec![
-                        "person_id",
-                        "language",
-                        "field",
-                        "value",
-                        "normalized_value",
-                        "source",
-                        "created_at",
-                        "updated_at",
-                    ],
-                    vec![
-                        SqlValue::text(person.id.to_string()),
-                        SqlValue::text("ar"),
-                        SqlValue::text("name"),
-                        SqlValue::text(translated),
-                        SqlValue::text(mariner_core::normalize_name(translated)),
-                        SqlValue::text("tmdb"),
-                        SqlValue::integer(t),
-                        SqlValue::integer(t),
-                    ],
-                )
-                .await
-                .expect("person translation");
-        }
-
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-        let app = router().with_state(state);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri(format!(
-                        "/api/v1/libraries/{}/items?offset=0&limit=10",
-                        lib.id
-                    ))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .header("accept-language", "ar")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = body_json(res).await;
-        let items = body["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
-        let names: Vec<&str> = items
-            .iter()
-            .map(|entry| entry["item"]["cast"][0]["name"].as_str().unwrap())
-            .collect();
-        assert!(
-            names.contains(&"سلوم حداد") && names.contains(&"باسم ياخور"),
-            "every item in the page must carry its localized cast names: {names:?}"
-        );
     }
 
     #[tokio::test]
@@ -1116,7 +1010,7 @@ mod tests {
         assert!((item["vote_average"].as_f64().unwrap() - 7.5).abs() < 0.001);
         assert_eq!(item["vote_count"], 100);
         assert_eq!(item["content_rating"], "R");
-        assert!(item["genres"].is_array());
+        assert!(item.get("genres").is_none());
     }
 
     #[tokio::test]

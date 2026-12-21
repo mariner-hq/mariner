@@ -2,18 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProvider } from "@/test/render-page";
 import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
-import { makeItem, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
+import { makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
 import { entryId } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 
-/** A TV entry with 6 episodes across two seasons — the meta line reads the seasons subtree. */
+/** A TV entry with 6 episodes — the meta line reads the listing episode count. */
 function makeShowEntry() {
   return makeTvEntry({
     show: makeShow({ id: "show-1", title: "Example Show", library_id: "lib-tv" }),
-    seasons: [
-      { season: { season_number: 1 }, episodes: [makeItem({ id: "e1" }), makeItem({ id: "e2" }), makeItem({ id: "e3" })] },
-      { season: { season_number: 2 }, episodes: [makeItem({ id: "e4" }), makeItem({ id: "e5" }), makeItem({ id: "e6" })] },
-    ],
+    episode_count: 6,
   });
 }
 

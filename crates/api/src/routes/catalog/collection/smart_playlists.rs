@@ -211,8 +211,8 @@ pub async fn delete_playlist(
 }
 
 /// Evaluate a smart playlist at read time through the shared browse engine:
-/// run its saved filter against the current library state, paginated and fully
-/// enriched. Every read re-runs the query — never materialized.
+/// run its saved filter against the current library state, paginated as card
+/// summaries. Every read re-runs the query — never materialized.
 #[utoipa::path(
     get,
     path = "/api/v1/smart-playlists/{id}/items",
@@ -222,7 +222,7 @@ pub async fn delete_playlist(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Structured library entries matching the playlist's filter — a TV hit carries its full seasons", body = PaginatedLibraryItemsResponse),
+        (status = 200, description = "Structured library summary entries matching the playlist's filter", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Playlist not found", body = ErrorBody),
         (status = 422, description = "Stored rules or sorts are corrupt", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),

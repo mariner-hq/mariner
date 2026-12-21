@@ -1,7 +1,7 @@
 //! Favorite service — the user's watchlist: idempotent toggles, enriched listing.
 
 use crate::services::access::assert_item_visible;
-use crate::services::browse::{PaginatedItemsResult, enrich_items};
+use crate::services::browse::{PaginatedItemsResult, enrich_item_summaries};
 use crate::services::{ServiceError, Viewer};
 use crate::{ItemId, UserId};
 use mariner_db::models::favorite;
@@ -80,7 +80,7 @@ impl FavoriteService {
             .filter_map(|f| by_id.remove(&f.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, ordered, Some(user_id)).await?;
+        let items = enrich_item_summaries(&self.pool, ordered, Some(user_id)).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

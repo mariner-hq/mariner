@@ -207,8 +207,8 @@ impl CollectionService {
         Ok(())
     }
 
-    /// Paginated, fully enriched entries; a show member never surfaces its
-    /// episodes, matching search/genre/person. A missing or foreign collection
+    /// Paginated summary entries; a show member never surfaces its episodes,
+    /// matching search/genre/person. A missing or foreign collection
     /// is 404, and `viewer` scopes the entries at the query layer.
     pub async fn list_items(
         &self,

@@ -713,9 +713,12 @@ mod tests {
         assert!((result["vote_average"].as_f64().unwrap() - 8.369).abs() < 0.001);
         assert_eq!(result["vote_count"], 35678);
         assert!(!result["has_overrides"].as_bool().unwrap());
-        assert!(result["genres"].is_array());
-        assert!(result["cast"].is_array());
-        assert!(result["crew"].is_array());
+        for field in ["genres", "cast", "crew", "trailers", "companies"] {
+            assert!(
+                result.get(field).is_none(),
+                "listing summaries omit the detail collection `{field}`"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1152,13 +1155,11 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Example Title");
-        // The episode rolls up into the show's season subtree, with no flat
-        // episode item.
-        let seasons = items[0]["seasons"].as_array().unwrap();
-        assert_eq!(seasons.len(), 1);
-        let episodes = seasons[0]["episodes"].as_array().unwrap();
-        assert_eq!(episodes.len(), 1);
-        assert_eq!(episodes[0]["title"], "Pilot");
+        assert_eq!(items[0]["episode_count"], 1);
+        assert!(
+            items[0].get("seasons").is_none(),
+            "the episode rolls up into the show's count, with no subtree or flat item"
+        );
         assert_eq!(body["people"][0]["name"], "Ahmed Hassan");
     }
 
@@ -1251,9 +1252,8 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Example Title");
-        let seasons = items[0]["seasons"].as_array().unwrap();
-        assert_eq!(seasons.len(), 1);
-        assert_eq!(seasons[0]["episodes"].as_array().unwrap().len(), 1);
+        assert_eq!(items[0]["episode_count"], 1);
+        assert!(items[0].get("seasons").is_none());
     }
 
     #[tokio::test]
@@ -1332,8 +1332,8 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "The Alpha Show");
-        let seasons = items[0]["seasons"].as_array().unwrap();
-        assert_eq!(seasons.len(), 0, "seeded show has no episodes");
+        assert_eq!(items[0]["episode_count"], 0, "seeded show has no episodes");
+        assert!(items[0].get("seasons").is_none());
         assert_eq!(items[1]["kind"], "tv");
         assert_eq!(items[1]["show"]["title"], "The Beta Show");
 
