@@ -13,6 +13,30 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.4.3]: 2026-12-21
+
+Patch release: listing payloads shrink to summary cards, genres consolidate into a canonical localized taxonomy, and the release SBOM upload avoids filename collisions.
+
+### Changed
+
+- Listing and home responses now use summary card DTOs instead of embedding full TV season and episode subtrees and per-item cast/crew arrays; TV entries carry `episode_count` (MAR-398).
+- Full metadata, credits, seasons, and episodes remain on item, show, and season detail endpoints. Listing endpoints keep their list-specific context fields and favorited/playback state (MAR-398).
+- The web client now consumes the generated summary card shapes; person-credit role lines no longer depend on listing cast/crew arrays (MAR-398).
+- Genres now use a compiled canonical taxonomy with stable ASCII keys and canonical English names, seeded at boot; provider genres resolve through persisted provider bindings and canonical keys, with open-tail keys for provider-specific labels (MAR-399).
+- Genre API responses expose the stable key, and the web UI localizes genre labels in all six shipped languages with canonical English fallback (MAR-399).
+- MusicBrainz genre tags map through curated genre MBIDs (MAR-399).
+
+### Fixed
+
+- Fixed oversized listing payloads and retained memory by removing full episode hydration, deep cloning, and credit serialization from listing paths (MAR-398).
+- Fixed duplicate and mixed-language genres by consolidating provider and language variants into one canonical genre concept with merged counts (MAR-399).
+- Fixed release SBOM artifact upload filename collisions in the publish workflow.
+
+### Notes
+
+- New migration `20261221000001_genre_taxonomy.sql` rebuilds the genre tables. Existing genre tags and genre provider bindings are cleared on upgrade; the compiled catalog is seeded at boot and re-enrichment repopulates item genre tags. Other user data, playback state, favorites, collections, and metadata are preserved.
+- Listing DTOs changed shape from full nested entries to summary cards; regenerate API clients from `openapi/spec.json`.
+
 ## [0.4.2]: 2026-12-20
 
 Patch release: fixes scan probe finalization and queue filtering, keeps large libraries probing without hitting the job cap, and corrects scan completion and setup provider-key state.

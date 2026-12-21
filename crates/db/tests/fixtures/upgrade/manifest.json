@@ -38,6 +38,17 @@
       "seed_version": 1,
       "source": "working tree migrations (pre-tag)",
       "note": "Synthetic data only; never derived from a production database."
+    },
+    {
+      "file": "v0.4.3.db",
+      "tags": [
+        "v0.4.3"
+      ],
+      "migration_count": 28,
+      "migrations_sha256": "41f5d73adfd790d1d99ab8d5ead14837334765d41b6c4ac6cb21f694fb54dfe4",
+      "seed_version": 1,
+      "source": "working tree migrations (pre-tag)",
+      "note": "Synthetic data only; never derived from a production database."
     }
   ]
 }
