@@ -42,10 +42,33 @@ impl EnrichedItem {
     /// fallback, or a title override), so user-action rails never surface an
     /// untitled item.
     pub fn has_presentable_title(&self) -> bool {
-        self.metadata
-            .as_ref()
-            .is_some_and(|metadata| !metadata.title.trim().is_empty())
+        has_presentable_title(self.metadata.as_ref())
     }
+}
+
+/// A listing/card-sized item: effective metadata and viewer state only. Cast,
+/// crew, genres, trailers, companies and person translations stay on
+/// [`EnrichedItem`] for detail reads.
+#[derive(Debug, Clone)]
+pub struct ItemSummary {
+    pub item: MediaItem,
+    /// Effective metadata (provider values with manual overrides layered on top).
+    pub metadata: Option<metadata_override::EffectiveMetadata>,
+    /// `None` viewers (guest share tokens, which have no account) always see `false`.
+    pub favorited: bool,
+}
+
+impl ItemSummary {
+    /// Presentable = a usable effective title (provider metadata, a filename
+    /// fallback, or a title override), so user-action rails never surface an
+    /// untitled item.
+    pub fn has_presentable_title(&self) -> bool {
+        has_presentable_title(self.metadata.as_ref())
+    }
+}
+
+fn has_presentable_title(metadata: Option<&metadata_override::EffectiveMetadata>) -> bool {
+    metadata.is_some_and(|metadata| !metadata.title.trim().is_empty())
 }
 
 /// Where an art-less episode's poster lives after the episode → season → show
@@ -145,8 +168,8 @@ impl ItemService {
         &self,
         item_ids: Vec<ItemId>,
         viewer: Option<UserId>,
-    ) -> Result<Vec<EnrichedItem>, ServiceError> {
-        enrich_items_in_order(&self.pool, item_ids, viewer).await
+    ) -> Result<Vec<ItemSummary>, ServiceError> {
+        enrich_item_summaries_in_order(&self.pool, item_ids, viewer).await
     }
 
     /// Resolve an art-less episode's poster by walking season → show, so flat
@@ -160,9 +183,9 @@ impl ItemService {
         items: I,
     ) -> Result<HashMap<ItemId, EpisodeArtSource>, ServiceError>
     where
-        I: IntoIterator<Item = &'a EnrichedItem>,
+        I: IntoIterator<Item = &'a ItemSummary>,
     {
-        let items: Vec<&EnrichedItem> = items.into_iter().collect();
+        let items: Vec<&ItemSummary> = items.into_iter().collect();
         // Episodes with no poster of their own, deduplicated so each season is
         // walked once.
         let mut season_ids: Vec<SeasonId> = Vec::new();
@@ -243,9 +266,9 @@ impl ItemService {
         items: I,
     ) -> Result<HashMap<ItemId, (String, i64)>, ServiceError>
     where
-        I: IntoIterator<Item = &'a EnrichedItem>,
+        I: IntoIterator<Item = &'a ItemSummary>,
     {
-        let items: Vec<&EnrichedItem> = items.into_iter().collect();
+        let items: Vec<&ItemSummary> = items.into_iter().collect();
         let mut season_ids: Vec<SeasonId> = Vec::new();
         let mut seen: HashSet<SeasonId> = HashSet::new();
         for item in &items {
@@ -358,9 +381,49 @@ impl ItemService {
     }
 }
 
+/// Attach metadata and favorites in batch round-trips for listing summaries;
+/// credits, genres, and person translations are detail-only. `viewer` `None`
+/// (guest share tokens — no account) yields `favorited: false`.
+pub(crate) async fn enrich_item_summaries(
+    pool: &SqlitePool,
+    items: Vec<MediaItem>,
+    viewer: Option<UserId>,
+) -> Result<Vec<ItemSummary>, ServiceError> {
+    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
+    let mut metadata_map = metadata_override::effective_metadata_batch(pool, &item_ids).await?;
+    let favorited: HashSet<ItemId> = match viewer {
+        Some(viewer) => favorite::find_favorited_item_ids(pool, viewer, &item_ids).await?,
+        None => HashSet::new(),
+    };
+
+    Ok(items
+        .into_iter()
+        .map(|item| ItemSummary {
+            metadata: metadata_map.remove(&item.id),
+            favorited: favorited.contains(&item.id),
+            item,
+        })
+        .collect())
+}
+
+/// Load and enrich listing summaries by id, preserving the given id order.
+/// Missing ids are skipped.
+pub(crate) async fn enrich_item_summaries_in_order(
+    pool: &SqlitePool,
+    item_ids: Vec<ItemId>,
+    viewer: Option<UserId>,
+) -> Result<Vec<ItemSummary>, ServiceError> {
+    let items = media_item::find_by_ids(pool, &item_ids).await?;
+    let mut by_id: HashMap<ItemId, MediaItem> =
+        items.into_iter().map(|i| (i.id.clone(), i)).collect();
+    let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
+    enrich_item_summaries(pool, ordered, viewer).await
+}
+
 /// Attach metadata, genres, cast, crew, and favorites in batch round-trips (no
-/// N+1), shared with every listing service that hydrates the same item shape.
-/// `viewer` `None` (guest share tokens — no account) yields `favorited: false`.
+/// N+1) for single-item detail reads. Listings use [`enrich_item_summaries`]
+/// instead. `viewer` `None` (guest share tokens — no account) yields
+/// `favorited: false`.
 pub(crate) async fn enrich_items(
     pool: &SqlitePool,
     items: Vec<MediaItem>,
@@ -420,20 +483,6 @@ pub(crate) async fn enrich_items(
             }
         })
         .collect())
-}
-
-/// Load and enrich items by id, preserving the given id order. The order comes
-/// from another table, not a `media_item` column; missing ids are skipped.
-pub(crate) async fn enrich_items_in_order(
-    pool: &SqlitePool,
-    item_ids: Vec<ItemId>,
-    viewer: Option<UserId>,
-) -> Result<Vec<EnrichedItem>, ServiceError> {
-    let items = media_item::find_by_ids(pool, &item_ids).await?;
-    let mut by_id: HashMap<ItemId, MediaItem> =
-        items.into_iter().map(|i| (i.id.clone(), i)).collect();
-    let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
-    enrich_items(pool, ordered, viewer).await
 }
 
 #[cfg(test)]

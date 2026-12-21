@@ -13,7 +13,7 @@ use crate::UserId;
 use crate::services::browse::{BrowseService, LibraryItem};
 use crate::services::error::ServiceError;
 use crate::services::favorite::FavoriteService;
-use crate::services::item::{EnrichedItem, EpisodeArtSource, ItemService};
+use crate::services::item::{EpisodeArtSource, ItemService, ItemSummary};
 use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
@@ -47,13 +47,13 @@ pub struct HomeFeed {
     pub featured: Vec<LibraryItem>,
     /// In-progress items in resume order; never artwork-filtered. Pairs with
     /// [`HomeFeed::continue_states`] by item id.
-    pub continue_watching: Vec<EnrichedItem>,
+    pub continue_watching: Vec<ItemSummary>,
     /// Saved resume state per item id, never by position.
     pub continue_states: HashMap<ItemId, PlaybackState>,
     /// (show title, season) per continue-watching episode, so its card shows the show name.
     pub continue_context: HashMap<ItemId, (String, i64)>,
     /// The viewer's favorites, newest first, capped at [`FAVORITES_LIMIT`]; never artwork-filtered.
-    pub favorites: Vec<EnrichedItem>,
+    pub favorites: Vec<ItemSummary>,
     /// Next episode per show the viewer has finished at least one of, most recently
     /// progressed first; never artwork-filtered.
     pub up_next: Vec<UpNextEntry>,
@@ -68,7 +68,7 @@ pub struct HomeArtwork {
 }
 
 pub struct UpNextEntry {
-    pub item: EnrichedItem,
+    pub item: ItemSummary,
     pub show_title: String,
     pub season_number: i64,
 }
@@ -242,7 +242,7 @@ impl HomeService {
             .continue_watching(user_id.clone(), is_admin, restriction)
             .await?;
         let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
-        let continue_watching: Vec<EnrichedItem> = self
+        let continue_watching: Vec<ItemSummary> = self
             .item
             .get_items_in_order(item_ids, Some(user_id.clone()))
             .await?
@@ -269,7 +269,7 @@ impl HomeService {
             .iter()
             .map(|entry| entry.item_id.clone())
             .collect();
-        let mut enriched: HashMap<ItemId, EnrichedItem> = self
+        let mut enriched: HashMap<ItemId, ItemSummary> = self
             .item
             .get_items_in_order(recommendation_ids, Some(user_id.clone()))
             .await?

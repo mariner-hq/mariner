@@ -140,15 +140,15 @@ pub use profile::{ProfileError, ProfileKind};
 pub use services::{
     ActivityFeedError, ActivityFeedService, BrowseService, ByteRange, EnrichedItem,
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
-    GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryItem,
-    LibraryService, LibraryWithCount, MarkerAnalysisService, MarkerPoolStatus, MarkerService,
-    MarkerServiceError, MarkerTimes, PaginatedItemsResult, PaginatedLibraryResult,
+    GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, ItemSummary,
+    LibraryItem, LibraryService, LibraryWithCount, MarkerAnalysisService, MarkerPoolStatus,
+    MarkerService, MarkerServiceError, MarkerTimes, PaginatedItemsResult, PaginatedLibraryResult,
     ParseRangeResult, PartyActor, PartyControl, PartyError, PartyRegistry, PartyService,
     PartyState, PartySummary, PartyTransportView, PartyView, PersonService, PersonWithCount,
     PlaybackService, PositionUpdate, ScanSchedule, SearchService, ServiceError, StreamError,
     StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
-    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TvSeasonEntry,
-    TvShowEntry, Viewer, WebhookError, WebhookService,
+    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TvShowSummary,
+    Viewer, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs`, etc.

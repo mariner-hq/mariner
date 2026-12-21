@@ -85,8 +85,8 @@ pub async fn browse_entries(
 
 /// List the viewer's favorited media items for a compound query.
 ///
-/// Flat `ItemResponse` entries — favorites are file-level, so episodes surface
-/// directly rather than rolling up into their show.
+/// Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes
+/// surface directly rather than rolling up into their show.
 #[utoipa::path(
     post,
     path = "/api/v1/browse/favorites",

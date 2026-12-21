@@ -2735,3 +2735,42 @@ async fn probe_candidate_count_and_page_match_retry_budget() {
     assert!(seen.contains(&inserted[3].id));
     assert!(seen.contains(&inserted[4].id));
 }
+
+#[tokio::test]
+async fn count_by_show_ids_batches_episode_counts_per_show() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV Counts", LibraryType::Tv, "").await;
+    let show_one = test_support::seed_tv_show(&db.handle, &lib.id, "Show One", None).await;
+    let show_two = test_support::seed_tv_show(&db.handle, &lib.id, "Show Two", None).await;
+    let season_one = test_support::seed_tv_season(&db.handle, &show_one.id, 1).await;
+    let season_two = test_support::seed_tv_season(&db.handle, &show_two.id, 1).await;
+
+    for (season, path) in [
+        (&season_one, "/tv/show-one/s01e01.mkv"),
+        (&season_one, "/tv/show-one/s01e02.mkv"),
+        (&season_two, "/tv/show-two/s01e01.mkv"),
+    ] {
+        test_support::seed_media_item_with(
+            &db.handle,
+            &lib.id,
+            path,
+            test_support::SeedMediaItemOptions {
+                season_id: Some(season.id.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    let counts = count_by_show_ids(&db.pool, &[show_one.id.clone(), show_two.id.clone()])
+        .await
+        .expect("batch count");
+    assert_eq!(counts.get(&show_one.id), Some(&2));
+    assert_eq!(counts.get(&show_two.id), Some(&1));
+    assert!(
+        count_by_show_ids(&db.pool, &[])
+            .await
+            .expect("empty batch skips query")
+            .is_empty()
+    );
+}

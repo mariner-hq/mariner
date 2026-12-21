@@ -34,8 +34,8 @@ function browseRequest(
   };
 }
 
-/** Structured entries (movies/music/TV with their subtrees) for a scope,
- *  server-sorted and filtered with local offset accumulation. */
+/** Structured summary entries (movies/music/TV with episode counts) for a
+ *  scope, server-sorted and filtered with local offset accumulation. */
 export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filters: FilterParams) {
   const scopeId = scope.id ?? "";
   return usePaginatedQuery<LibraryItemResponse>({
@@ -52,10 +52,10 @@ export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filter
   });
 }
 
-/** The viewer's favorited items — flat `ItemResponse` entries (episodes
- *  included), server-sorted and filtered. */
+/** The viewer's favorited items — flat summary entries (episodes included),
+ *  server-sorted and filtered. */
 export function useBrowseFavorites(sort: string, filters: FilterParams) {
-  return usePaginatedQuery<components["schemas"]["ItemResponse"]>({
+  return usePaginatedQuery<components["schemas"]["ItemSummaryResponse"]>({
     queryKey: browseKeys.favorites(sort, filters),
     enabled: true,
     pageSize: BROWSE_PAGE_SIZE,

@@ -6,7 +6,7 @@ import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
-type Track = components["schemas"]["ItemResponse"];
+type Track = components["schemas"]["ItemSummaryResponse"];
 
 export function MusicTrackList({
   tracks,

@@ -34,7 +34,7 @@ import { filterParams, type FilterParams } from "@/lib/browse-model";
 import { LibrarySwitcher } from "./components/LibrarySwitcher";
 import { LibraryGrid } from "./components/LibraryGrid";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type ItemSummaryResponse = components["schemas"]["ItemSummaryResponse"];
 
 export function LibraryPage() {
   const navigate = useNavigate();
@@ -42,7 +42,7 @@ export function LibraryPage() {
   const { library, sort, view } = search;
   const section = "section" in search && (search.section === "movie" || search.section === "tv") ? search.section : undefined;
   const filters = filterParams(search);
-  const [downloadItem, setDownloadItem] = useState<ItemResponse | null>(null);
+  const [downloadItem, setDownloadItem] = useState<ItemSummaryResponse | null>(null);
   const closeDownloadDialog = useCallback(() => setDownloadItem(null), []);
   const [pickerTarget, setPickerTarget] = useState<{ kind: "item" | "show"; id: string } | null>(null);
 

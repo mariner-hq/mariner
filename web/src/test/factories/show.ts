@@ -1,11 +1,9 @@
 import type { components } from "@/types/api";
 
-type ShowResponse = components["schemas"]["ShowResponse"];
+type ShowSummaryResponse = components["schemas"]["ShowSummaryResponse"];
 type LibraryItemResponse = components["schemas"]["LibraryItemResponse"];
-type SeasonResponse = components["schemas"]["SeasonResponse"];
-type ItemResponse = components["schemas"]["ItemResponse"];
 
-const defaults: ShowResponse = {
+const defaults: ShowSummaryResponse = {
   id: "show-1",
   library_id: "lib-1",
   title: "Test Show",
@@ -14,36 +12,21 @@ const defaults: ShowResponse = {
   updated_at: 0,
 };
 
-export function makeShow(overrides: Partial<ShowResponse> = {}): ShowResponse {
+export function makeShow(overrides: Partial<ShowSummaryResponse> = {}): ShowSummaryResponse {
   return { ...defaults, ...overrides };
 }
 
-const seasonDefaults: SeasonResponse = {
-  id: "season-1",
-  show_id: "show-1",
-  season_number: 1,
-  needs_review: false,
-  created_at: 0,
-  updated_at: 0,
-};
-
-/** Build a TV library entry carrying its show → seasons → episodes subtree (the episode count is derived, not stored on the show). */
+/** Build a TV listing entry carrying the show summary and total episode count. */
 export function makeTvEntry(
   overrides: Partial<{
-    show: ShowResponse;
-    seasons: {
-      season?: Partial<SeasonResponse>;
-      episodes: ItemResponse[];
-    }[];
+    show: Partial<ShowSummaryResponse>;
+    episode_count: number;
   }> = {},
 ): Extract<LibraryItemResponse, { kind: "tv" }> {
-  const { show = makeShow(), seasons = [] } = overrides;
+  const { show = {}, episode_count = 0 } = overrides;
   return {
     kind: "tv",
-    show,
-    seasons: seasons.map(({ season = {}, episodes = [] }) => ({
-      season: { ...seasonDefaults, show_id: show.id, ...season },
-      episodes,
-    })),
+    show: makeShow(show),
+    episode_count,
   };
 }

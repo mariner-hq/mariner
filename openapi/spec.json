@@ -1988,7 +1988,7 @@
         "tags": [
           "music"
         ],
-        "summary": "List an album's tracks, paginated and fully enriched, ordered by track\nnumber.",
+        "summary": "List an album's tracks, paginated as summary cards, ordered by track\nnumber.",
         "operationId": "get_album_items",
         "parameters": [
           {
@@ -2231,7 +2231,7 @@
         "tags": [
           "music"
         ],
-        "summary": "List every track by an artist (across albums), paginated and fully\nenriched, ordered by album title then track number.",
+        "summary": "List every track by an artist (across albums), paginated as summary cards,\nordered by album title then track number.",
         "operationId": "get_artist_items",
         "parameters": [
           {
@@ -2856,7 +2856,7 @@
           "browse"
         ],
         "summary": "List the viewer's favorited media items for a compound query.",
-        "description": "Flat `ItemResponse` entries — favorites are file-level, so episodes surface\ndirectly rather than rolling up into their show.",
+        "description": "Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes\nsurface directly rather than rolling up into their show.",
         "operationId": "browse_favorites",
         "requestBody": {
           "content": {
@@ -3195,7 +3195,7 @@
         "tags": [
           "collections"
         ],
-        "summary": "List a collection's members as a mixed items+shows union, paginated and\nfully enriched — episodes never surface (they collapse into their show),\nmatching search/genre/person.",
+        "summary": "List a collection's members as a mixed items+shows union of summary cards,\npaginated — episodes never surface (they collapse into their show),\nmatching search/genre/person.",
         "operationId": "get_collection_items",
         "parameters": [
           {
@@ -3404,17 +3404,17 @@
         "tags": [
           "playback"
         ],
-        "summary": "List in-progress items (position at or above the 5% floor, not completed),\nmost recently updated first, fully enriched.",
+        "summary": "List in-progress items (position at or above the 5% floor, not completed),\nmost recently updated first, as card summaries with their saved resume\nposition.",
         "operationId": "get_continue_watching",
         "responses": {
           "200": {
-            "description": "In-progress items, most recent first, each with its saved resume position",
+            "description": "In-progress card summaries, most recent first, each with its saved resume position",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/ItemResponse"
+                    "$ref": "#/components/schemas/ItemSummaryResponse"
                   }
                 }
               }
@@ -3760,7 +3760,7 @@
         "tags": [
           "favorites"
         ],
-        "summary": "List the viewer's favorites, most recently added first, paginated\nand fully enriched.",
+        "summary": "List the viewer's favorites, most recently added first, paginated as\nsummary cards.",
         "operationId": "list_favorites",
         "parameters": [
           {
@@ -8581,7 +8581,7 @@
           "people"
         ],
         "summary": "Get paginated media items and shows a person is credited in (cast or crew).",
-        "description": "Each entry is a movie/track with effective metadata, genres, cast, and crew\nor a TV show — episodes never surface directly, they roll up into their\nshow (same semantic as search). Entries are ordered by title across the\ncombined items+shows union.",
+        "description": "Each entry is a movie/track summary card or a TV show summary card with its\nepisode count — episodes never surface directly, they roll up into their\nshow (same semantic as search). Entries are ordered by title across the\ncombined items+shows union.",
         "operationId": "get_person_credits",
         "parameters": [
           {
@@ -8965,7 +8965,7 @@
         "tags": [
           "shows"
         ],
-        "summary": "List a season's episodes, paginated and fully enriched, ordered by episode\nnumber.",
+        "summary": "List a season's episodes, paginated as summary cards, ordered by episode\nnumber.",
         "operationId": "get_season_items",
         "parameters": [
           {
@@ -9000,7 +9000,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated episodes with effective metadata",
+            "description": "Paginated episode summaries with effective metadata",
             "content": {
               "application/json": {
                 "schema": {
@@ -10480,13 +10480,13 @@
         ],
         "responses": {
           "200": {
-            "description": "List of shows",
+            "description": "Show summary cards",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/ShowResponse"
+                    "$ref": "#/components/schemas/ShowSummaryResponse"
                   }
                 }
               }
@@ -10707,7 +10707,7 @@
         "tags": [
           "shows"
         ],
-        "summary": "List every episode of a show (across all seasons), paginated and fully\nenriched, ordered by season number then episode number.",
+        "summary": "List every episode of a show (across all seasons), paginated as summary\ncards, ordered by season number then episode number.",
         "operationId": "get_show_items",
         "parameters": [
           {
@@ -10742,7 +10742,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Paginated episodes with effective metadata",
+            "description": "Paginated episode summaries with effective metadata",
             "content": {
               "application/json": {
                 "schema": {
@@ -11122,7 +11122,7 @@
         "tags": [
           "smart-playlists"
         ],
-        "summary": "Evaluate a smart playlist at read time through the shared browse engine:\nrun its saved filter against the current library state, paginated and fully\nenriched. Every read re-runs the query — never materialized.",
+        "summary": "Evaluate a smart playlist at read time through the shared browse engine:\nrun its saved filter against the current library state, paginated as card\nsummaries. Every read re-runs the query — never materialized.",
         "operationId": "get_playlist_items",
         "parameters": [
           {
@@ -11157,7 +11157,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Structured library entries matching the playlist's filter — a TV hit carries its full seasons",
+            "description": "Structured library summary entries matching the playlist's filter",
             "content": {
               "application/json": {
                 "schema": {
@@ -14580,14 +14580,14 @@
           "continue_watching": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ItemResponse"
+              "$ref": "#/components/schemas/ItemSummaryResponse"
             },
             "description": "Continue-watching — in-progress items, most recent first, each with\nits saved resume position. Never artwork-filtered (user action); the\nepisode → season → show poster fallback is resolved server-side\n(`art_chain_resolved`)."
           },
           "favorites": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ItemResponse"
+              "$ref": "#/components/schemas/ItemSummaryResponse"
             },
             "description": "The viewer's favorites, newest first, capped for the home rail. Never\nartwork-filtered (user action); the episode → season → show poster\nfallback is resolved server-side (`art_chain_resolved`)."
           },
@@ -14615,7 +14615,7 @@
           "up_next": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ItemResponse"
+              "$ref": "#/components/schemas/ItemSummaryResponse"
             },
             "description": "Up next — the episode to play next for shows the viewer has finished\nat least one episode of, most recently progressed show first. Each\nentry carries its show's title and season number so the card can label\nit; never artwork-filtered (user action), art chain resolved\nserver-side. Empty when the viewer has finished nothing."
           }
@@ -15008,6 +15008,272 @@
           }
         }
       },
+      "ItemSummaryResponse": {
+        "type": "object",
+        "description": "A card/listing-sized media item: scalar effective metadata and viewer state\nonly. Detail collections (genres, cast, crew, trailers, companies) live on\n`ItemResponse` for single-item detail endpoints.",
+        "required": [
+          "id",
+          "library_id",
+          "path",
+          "size",
+          "mtime",
+          "created_at",
+          "updated_at",
+          "title",
+          "art_chain_resolved",
+          "needs_review",
+          "has_overrides",
+          "favorited"
+        ],
+        "properties": {
+          "album_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Album this track belongs to; NULL for movies/TV."
+          },
+          "art_chain_resolved": {
+            "type": "boolean",
+            "description": "True when the payload's artwork is final — the server already walked\nthe episode → season → show poster chain for this item (the home feed's\ncontinue-watching and favorites lists). The client renders `poster_url`\nas-is and skips its own fallback lookups; a null `poster_url` here\nmeans no artwork exists anywhere up the chain. `false` (the default)\non every other surface, where the client-side walk still applies."
+          },
+          "backdrop_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Landscape artwork — the poster stays the universal fallback."
+          },
+          "budget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Movie budget in USD (movies only)."
+          },
+          "content_rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Content rating (e.g. \"PG-13\", \"TV-MA\"); NULL when unknown."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Item duration in seconds at the time the position was saved — set only\non playback-list responses; null elsewhere."
+          },
+          "episode_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Episode number within its season; NULL for movies/music."
+          },
+          "favorited": {
+            "type": "boolean",
+            "description": "Whether the viewer has favorited this item."
+          },
+          "has_overrides": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "mariner_popularity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+          },
+          "mariner_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
+          },
+          "missing_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "mtime": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when the provider match was auto-selected from ambiguous results\nand still needs human review — drives the best-effort badge."
+          },
+          "original_country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Country of origin."
+          },
+          "original_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Original language (BCP 47-ish code, e.g. \"en\")."
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "position_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Resume position in seconds — set only on playback-list responses\n(`/continue-watching`); null elsewhere."
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revenue": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Movie revenue in USD (movies only)."
+          },
+          "runtime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "season_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "TV season this episode belongs to; NULL for movies/music."
+          },
+          "season_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The episode's season number — set only on the home feed's `up_next`\nlist (the `Show · S2E5` context line); null elsewhere."
+          },
+          "show_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show's title — set only on the home feed's `up_next` list, where\nthe card labels the episode with its show; null elsewhere."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release/broadcast status (\"Released\", \"Returning Series\", …)."
+          },
+          "tagline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Movie tagline (movies only)."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "track_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Track number within its album; NULL for movies/TV."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "vote_average": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "vote_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "JobKindOptionResponse": {
         "type": "object",
         "description": "One selectable kind in the queue's kind filter.",
@@ -15359,7 +15625,7 @@
             ],
             "properties": {
               "item": {
-                "$ref": "#/components/schemas/ItemResponse"
+                "$ref": "#/components/schemas/ItemSummaryResponse"
               },
               "kind": {
                 "type": "string",
@@ -15378,7 +15644,7 @@
             ],
             "properties": {
               "item": {
-                "$ref": "#/components/schemas/ItemResponse"
+                "$ref": "#/components/schemas/ItemSummaryResponse"
               },
               "kind": {
                 "type": "string",
@@ -15393,29 +15659,27 @@
             "title": "TvLibraryItem",
             "required": [
               "show",
-              "seasons",
+              "episode_count",
               "kind"
             ],
             "properties": {
+              "episode_count": {
+                "type": "integer",
+                "format": "int64"
+              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "tv"
                 ]
               },
-              "seasons": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TvSeasonEntryResponse"
-                }
-              },
               "show": {
-                "$ref": "#/components/schemas/ShowResponse"
+                "$ref": "#/components/schemas/ShowSummaryResponse"
               }
             }
           }
         ],
-        "description": "A structured, type-tagged library entry — the only shape browse/listing\nsurfaces return. A TV entry carries its full show → seasons → episodes\nsubtree, so a show's episodes never spill into a flat item list."
+        "description": "A structured, type-tagged library entry — the only shape browse/listing\nsurfaces return. A TV entry carries its show summary and total episode\ncount, never its season/episode subtree."
       },
       "LibraryMountResponse": {
         "type": "object",
@@ -16359,7 +16623,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ItemResponse"
+              "$ref": "#/components/schemas/ItemSummaryResponse"
             }
           },
           "limit": {
@@ -18442,6 +18706,169 @@
           }
         }
       },
+      "ShowSummaryResponse": {
+        "type": "object",
+        "description": "A show card as returned by listing endpoints: scalar show metadata only,\nwithout episodes or aggregated credits. Detail reads use `ShowResponse`.",
+        "required": [
+          "id",
+          "library_id",
+          "title",
+          "needs_review",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "average_runtime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Average episode runtime in minutes."
+          },
+          "backdrop_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Landscape artwork — the poster stays the universal fallback."
+          },
+          "content_rating": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_aired": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "First air date (unix seconds)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_aired": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Last air date (unix seconds)."
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "mariner_popularity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+          },
+          "mariner_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
+          },
+          "needs_review": {
+            "type": "boolean",
+            "description": "True when any present episode still needs human review."
+          },
+          "next_aired": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Next air date (unix seconds)."
+          },
+          "original_country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Country of origin."
+          },
+          "original_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Original language (BCP 47-ish code, e.g. \"en\")."
+          },
+          "original_network": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First broadcast network."
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Provider popularity/score signal."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Broadcast status (\"Ended\", \"Returning Series\", …)."
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "SmartPlaylistRequest": {
         "type": "object",
         "description": "Request body for creating (POST) or fully replacing (PUT) a playlist.",
@@ -19450,25 +19877,6 @@
             "format": "int64",
             "description": "Tasks completed since the pool started.",
             "minimum": 0
-          }
-        }
-      },
-      "TvSeasonEntryResponse": {
-        "type": "object",
-        "description": "One season inside a TV library entry, with its episodes.",
-        "required": [
-          "season",
-          "episodes"
-        ],
-        "properties": {
-          "episodes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ItemResponse"
-            }
-          },
-          "season": {
-            "$ref": "#/components/schemas/SeasonResponse"
           }
         }
       },

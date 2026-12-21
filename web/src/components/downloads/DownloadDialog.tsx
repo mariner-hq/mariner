@@ -14,11 +14,11 @@ import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type ItemSummaryResponse = components["schemas"]["ItemSummaryResponse"];
 
 export interface DownloadDialogProps {
   /** The target item — required, so the dialog can never render title-less. */
-  item: ItemResponse;
+  item: ItemSummaryResponse;
   onClose: () => void;
   onStarted?: () => void;
 }

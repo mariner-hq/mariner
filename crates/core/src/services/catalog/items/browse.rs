@@ -7,7 +7,7 @@ use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::mount_health::MountHealth;
 use crate::services::viewer::Viewer;
-use crate::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
+use crate::{GenreId, ItemId, LibraryId, PersonId, ShowId, UserId};
 use mariner_db::models::SearchMatch;
 use mariner_db::models::browse_query::{
     self, BrowseParams, BrowseQuery, BrowseScope, FilterNode, SortKey,
@@ -17,20 +17,19 @@ use mariner_db::models::genre;
 use mariner_db::models::library;
 use mariner_db::models::media_item;
 use mariner_db::models::person;
-use mariner_db::models::tv_season::{self, TvSeason};
 use mariner_db::models::tv_show::{self, TvShow};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-pub use super::item::{EnrichedItem, EpisodeArtSource};
+pub use super::item::{EnrichedItem, EpisodeArtSource, ItemSummary};
 pub use super::technical_info::TechnicalInfoDetail;
 
 // Re-exported so the listing services keep their historical import path.
-pub(crate) use crate::services::item::{enrich_items, enrich_items_in_order};
+pub(crate) use crate::services::item::{enrich_item_summaries, enrich_item_summaries_in_order};
 
 #[derive(Debug, Clone)]
 pub struct PaginatedItemsResult {
-    pub items: Vec<EnrichedItem>,
+    pub items: Vec<ItemSummary>,
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
@@ -38,28 +37,19 @@ pub struct PaginatedItemsResult {
     pub next_cursor: Option<String>,
 }
 
-/// One browsable library entry. A TV entry carries its full show → seasons →
-/// episodes subtree, so its episodes never spill into a movie/music listing.
+/// One browsable library entry: movie/music carry a summary item, TV carries
+/// the show summary plus its total episode count — never its episode subtree.
 #[derive(Debug, Clone)]
 pub enum LibraryItem {
-    Movie(EnrichedItem),
-    Music(EnrichedItem),
-    Tv(TvShowEntry),
+    Movie(ItemSummary),
+    Music(ItemSummary),
+    Tv(TvShowSummary),
 }
 
 #[derive(Debug, Clone)]
-pub struct TvShowEntry {
+pub struct TvShowSummary {
     pub show: TvShow,
-    pub seasons: Vec<TvSeasonEntry>,
-    pub translations: mariner_db::models::metadata_translation::TranslationMap,
-    pub season_translations:
-        HashMap<SeasonId, mariner_db::models::metadata_translation::TranslationMap>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TvSeasonEntry {
-    pub season: TvSeason,
-    pub episodes: Vec<EnrichedItem>,
+    pub episode_count: i64,
     pub translations: mariner_db::models::metadata_translation::TranslationMap,
 }
 
@@ -194,7 +184,7 @@ impl BrowseService {
     }
 
     /// Items a person is credited in (cast or crew); TV hits surface as their
-    /// full show entry. A missing person is a 404.
+    /// show summary entry. A missing person is a 404.
     pub async fn list_person_items(
         &self,
         person_id: PersonId,
@@ -293,7 +283,7 @@ impl BrowseService {
                 ))),
             })
             .collect::<Result<Vec<ItemId>, ModelError>>()?;
-        let items = enrich_items_in_order(&self.pool, ids, viewer.user_id.clone()).await?;
+        let items = enrich_item_summaries_in_order(&self.pool, ids, viewer.user_id.clone()).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -304,10 +294,10 @@ impl BrowseService {
     }
 }
 
-/// Hydrate a union page into ordered [`LibraryItem`] entries, preserving title
-/// order: items become Movie/Music, shows become `Tv` with their season →
-/// episode subtree attached (never flattened). `viewer` stamps `favorited`;
-/// `None` (a guest share token) yields false.
+/// Hydrate a union page into ordered [`LibraryItem`] summaries, preserving
+/// title order: items become Movie/Music summaries, shows become `Tv` with
+/// their episode count attached (never their episode subtree). `viewer` stamps
+/// `favorited`; `None` (a guest share token) yields false.
 pub(crate) async fn hydrate_union_entries(
     pool: &SqlitePool,
     matches: Vec<media_item::SearchMatch>,
@@ -325,16 +315,16 @@ pub(crate) async fn hydrate_union_entries(
     let (items, show_entries) = tokio::try_join!(
         async {
             let raw = media_item::find_by_ids(pool, &item_ids).await?;
-            enrich_items(pool, raw, viewer.clone()).await
+            enrich_item_summaries(pool, raw, viewer.clone()).await
         },
-        hydrate_shows_shim(pool, &show_ids, viewer.clone()),
+        hydrate_show_summaries_for_ids(pool, &show_ids),
     )?;
 
-    let mut item_map: HashMap<ItemId, EnrichedItem> = items
+    let mut item_map: HashMap<ItemId, ItemSummary> = items
         .into_iter()
         .map(|item| (item.item.id.clone(), item))
         .collect();
-    let mut show_map: HashMap<ShowId, TvShowEntry> = show_entries
+    let mut show_map: HashMap<ShowId, TvShowSummary> = show_entries
         .into_iter()
         .map(|entry| (entry.show.id.clone(), entry))
         .collect();
@@ -344,7 +334,7 @@ pub(crate) async fn hydrate_union_entries(
         match m {
             SearchMatch::Item(id) => {
                 if let Some(item) = item_map.remove(id) {
-                    ordered.push(library_item_from_enriched(item));
+                    ordered.push(library_item_from_summary(item));
                 }
             }
             SearchMatch::Show(id) => {
@@ -358,65 +348,32 @@ pub(crate) async fn hydrate_union_entries(
     Ok(ordered)
 }
 
-/// Tie show hydration into `try_join!` while keeping the episode batch shared.
-async fn hydrate_shows_shim(
+async fn hydrate_show_summaries_for_ids(
     pool: &SqlitePool,
     show_ids: &[ShowId],
-    viewer: Option<UserId>,
-) -> Result<Vec<TvShowEntry>, ServiceError> {
+) -> Result<Vec<TvShowSummary>, ServiceError> {
     let shows = tv_show::find_by_ids(pool, show_ids).await?;
-    hydrate_shows(pool, shows, viewer).await
+    hydrate_show_summaries(pool, shows).await
 }
 
-/// Attach the full season → episode subtree in two round-trips, enriching the
-/// episodes once and grouping by season. Preserves the input show order.
-pub(crate) async fn hydrate_shows(
+/// Attach each show's batched episode count and display translations without
+/// loading any season or episode rows. Preserves the input show order.
+pub(crate) async fn hydrate_show_summaries(
     pool: &SqlitePool,
     shows: Vec<TvShow>,
-    viewer: Option<UserId>,
-) -> Result<Vec<TvShowEntry>, ServiceError> {
+) -> Result<Vec<TvShowSummary>, ServiceError> {
     let show_ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
     if show_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let (seasons_by_show, episodes) = tokio::try_join!(
-        async { Ok::<_, ServiceError>(tv_season::find_by_show_ids(pool, &show_ids).await?) },
-        async {
-            Ok::<_, ServiceError>(media_item::find_episodes_by_show_ids(pool, &show_ids).await?)
-        },
-    )?;
-
-    let enriched_episodes = enrich_items(pool, episodes, viewer).await?;
+    let episode_counts = media_item::count_by_show_ids(pool, &show_ids).await?;
     let show_id_strings: Vec<String> = show_ids.iter().map(|id| id.to_string()).collect();
     let mut show_translations: HashMap<
         String,
         mariner_db::models::metadata_translation::TranslationMap,
     > = mariner_db::models::metadata_translation::find_for_entities(pool, "show", &show_id_strings)
         .await?;
-    let season_id_strings: Vec<String> = seasons_by_show
-        .values()
-        .flatten()
-        .map(|season| season.id.to_string())
-        .collect();
-    let mut season_translations: HashMap<
-        String,
-        mariner_db::models::metadata_translation::TranslationMap,
-    > = mariner_db::models::metadata_translation::find_for_entities(
-        pool,
-        "season",
-        &season_id_strings,
-    )
-    .await?;
-    let mut episodes_by_season: HashMap<SeasonId, Vec<EnrichedItem>> = HashMap::new();
-    for ep in enriched_episodes {
-        if let Some(season_id) = &ep.item.season_id {
-            episodes_by_season
-                .entry(season_id.clone())
-                .or_default()
-                .push(ep);
-        }
-    }
 
     Ok(shows
         .into_iter()
@@ -424,38 +381,18 @@ pub(crate) async fn hydrate_shows(
             let translations = show_translations
                 .remove(&show.id.to_string())
                 .unwrap_or_default();
-            let seasons: Vec<TvSeasonEntry> = seasons_by_show
-                .get(&show.id)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|season| {
-                    let translations = season_translations
-                        .remove(&season.id.to_string())
-                        .unwrap_or_default();
-                    TvSeasonEntry {
-                        episodes: episodes_by_season.remove(&season.id).unwrap_or_default(),
-                        season,
-                        translations,
-                    }
-                })
-                .collect();
-            let mut season_translations = HashMap::new();
-            for entry in &seasons {
-                season_translations.insert(entry.season.id.clone(), entry.translations.clone());
-            }
-            TvShowEntry {
-                seasons,
+            let episode_count = episode_counts.get(&show.id).copied().unwrap_or(0);
+            TvShowSummary {
                 show,
+                episode_count,
                 translations,
-                season_translations,
             }
         })
         .collect())
 }
 
 /// Classify by album linkage; episodes never reach this path (excluded at SQL).
-fn library_item_from_enriched(item: EnrichedItem) -> LibraryItem {
+fn library_item_from_summary(item: ItemSummary) -> LibraryItem {
     if item.item.album_id.is_some() {
         LibraryItem::Music(item)
     } else {

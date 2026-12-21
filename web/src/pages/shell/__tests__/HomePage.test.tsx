@@ -319,8 +319,8 @@ describe("HomePage", () => {
     homeGetMock.mockResolvedValue(
       apiOk({
         libraries: [LIBRARY],
-        // A TV library entry is a whole show with seasons — the hero shows the
-        // show itself, never one of its episodes.
+        // A TV library entry is a whole show summary — the hero shows the show
+        // itself, never one of its episodes.
         featured: [
           makeTvEntry({
             show: makeShow({
@@ -330,7 +330,7 @@ describe("HomePage", () => {
               poster_url: "https://art.example/show-1-poster.jpg",
               backdrop_url: "https://art.example/show-1-backdrop.jpg",
             }),
-            seasons: [{ episodes: [makeItem({ id: "ep-1", title: "S01E01" })] }],
+            episode_count: 1,
           }),
         ],
         continue_watching: [],

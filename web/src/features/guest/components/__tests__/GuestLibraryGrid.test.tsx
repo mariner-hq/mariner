@@ -52,7 +52,7 @@ describe("GuestLibraryGrid", () => {
       apiOk({
         items: [
           { kind: "movie", item: { id: "m-1", title: "A Movie", title_sort: null } },
-          { kind: "tv", show: { id: "s-1", title: "A Show" }, seasons: [] },
+          { kind: "tv", show: { id: "s-1", title: "A Show" }, episode_count: 0 },
         ],
         total: 2,
         offset: 0,

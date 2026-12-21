@@ -46,7 +46,7 @@ export function useMusicAlbum(id: string) {
 }
 
 export function useAlbumTracks(id: string) {
-  return usePaginatedQuery<components["schemas"]["ItemResponse"]>({
+  return usePaginatedQuery<components["schemas"]["ItemSummaryResponse"]>({
     queryKey: musicKeys.tracks(id),
     enabled: Boolean(id),
     pageSize: TRACKS_PER_PAGE,

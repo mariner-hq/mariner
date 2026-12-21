@@ -166,12 +166,12 @@ describe("LibraryPage", () => {
     );
   });
 
-  it("switches to TV library and shows shows with derived episode counts", async () => {
+  it("switches to TV library and shows shows with listing episode counts", async () => {
     browseListMock.mockResolvedValue(apiOk({
       items: [
         makeTvEntry({
           show: makeShow({ id: "show-1", title: "Example Title", library_id: "lib-tv" }),
-          seasons: [{ season: { season_number: 1 }, episodes: [makeMovieEntry({ id: "e1" }).item, makeMovieEntry({ id: "e2" }).item, makeMovieEntry({ id: "e3" }).item, makeMovieEntry({ id: "e4" }).item, makeMovieEntry({ id: "e5" }).item, makeMovieEntry({ id: "e6" }).item] }],
+          episode_count: 6,
         }),
       ],
       total: 1,

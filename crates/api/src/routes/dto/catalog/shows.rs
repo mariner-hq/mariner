@@ -52,31 +52,96 @@ impl PaginatedShowsResponse {
     }
 }
 
-/// One season inside a TV library entry, with its episodes.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct TvSeasonEntryResponse {
-    #[schema(required)]
-    pub season: SeasonResponse,
-    #[schema(required)]
-    pub episodes: Vec<ItemResponse>,
+/// A show card as returned by listing endpoints: scalar show metadata only,
+/// without episodes or aggregated credits. Detail reads use `ShowResponse`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ShowSummaryResponse {
+    pub id: String,
+    pub library_id: String,
+    pub title: String,
+    pub provider_id: Option<String>,
+    pub provider: Option<String>,
+    /// True when any present episode still needs human review.
+    pub needs_review: bool,
+    pub poster_url: Option<String>,
+    /// Landscape artwork — the poster stays the universal fallback.
+    pub backdrop_url: Option<String>,
+    pub overview: Option<String>,
+    pub year: Option<i64>,
+    pub content_rating: Option<String>,
+    /// Broadcast status ("Ended", "Returning Series", …).
+    pub status: Option<String>,
+    /// Original language (BCP 47-ish code, e.g. "en").
+    pub original_language: Option<String>,
+    /// Country of origin.
+    pub original_country: Option<String>,
+    /// First broadcast network.
+    pub original_network: Option<String>,
+    /// Provider popularity/score signal.
+    pub score: Option<f64>,
+    /// Normalized Mariner quality score (0–100) aggregated across all sources.
+    pub mariner_score: Option<f64>,
+    /// Normalized Mariner attention score (0–100) aggregated across all sources.
+    pub mariner_popularity: Option<f64>,
+    /// First air date (unix seconds).
+    pub first_aired: Option<i64>,
+    /// Last air date (unix seconds).
+    pub last_aired: Option<i64>,
+    /// Next air date (unix seconds).
+    pub next_aired: Option<i64>,
+    /// Average episode runtime in minutes.
+    pub average_runtime: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
-impl TvSeasonEntryResponse {
-    /// Build from a service-level season entry.
-    pub fn from_entry(entry: &TvSeasonEntry) -> Self {
-        Self::from_entry_localized(entry, "en")
+impl ShowSummaryResponse {
+    /// Build a show summary card from a domain show.
+    pub fn from_show(show: &TvShow) -> Self {
+        ShowSummaryResponse {
+            id: show.id.to_string(),
+            library_id: show.library_id.to_string(),
+            title: show.title.clone(),
+            provider_id: show.provider_id.clone(),
+            provider: show.provider.clone(),
+            needs_review: false,
+            poster_url: show
+                .poster_url
+                .clone()
+                .map(|_| format!("/api/v1/shows/{}/images/poster", show.id)),
+            backdrop_url: show
+                .backdrop_url
+                .clone()
+                .map(|_| format!("/api/v1/shows/{}/images/backdrop", show.id)),
+            overview: show.overview.clone(),
+            year: show.year,
+            content_rating: show.content_rating.clone(),
+            status: show.status.clone(),
+            original_language: show.original_language.clone(),
+            original_country: show.original_country.clone(),
+            original_network: show.original_network.clone(),
+            score: show.score,
+            mariner_score: show.mariner_score,
+            mariner_popularity: show.mariner_popularity,
+            first_aired: show.first_aired,
+            last_aired: show.last_aired,
+            next_aired: show.next_aired,
+            average_runtime: show.average_runtime,
+            created_at: show.created_at,
+            updated_at: show.updated_at,
+        }
     }
 
-    pub fn from_entry_localized(entry: &TvSeasonEntry, locale: &str) -> Self {
-        TvSeasonEntryResponse {
-            season: SeasonResponse::from_season(&entry.season)
-                .localized(&entry.translations, locale),
-            episodes: entry
-                .episodes
-                .iter()
-                .map(|episode| ItemResponse::from_enriched_localized(episode, locale))
-                .collect(),
+    /// Apply localized display fields for the viewer's UI language.
+    pub fn localized(mut self, translations: &mariner_core::TranslationMap, locale: &str) -> Self {
+        use mariner_core::localized_value;
+        if let Some(value) = localized_value(translations, "title", locale) {
+            self.title = value.to_owned();
         }
+        if let Some(value) = localized_value(translations, "overview", locale) {
+            self.overview = Some(value.to_owned());
+        }
+        self
     }
 }
 

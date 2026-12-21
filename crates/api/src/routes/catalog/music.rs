@@ -1,7 +1,7 @@
 //! Artist & album endpoints — the music browse path: artists → albums → tracks.
 //!
 //! Tracks are ordinary `media_items` with `album_id` set; listings are paginated
-//! and fully enriched through the shared batch path.
+//! and paginated as summary cards through the shared batch path.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -146,8 +146,8 @@ pub async fn get_artist_albums(
     Ok(Json(result))
 }
 
-/// List every track by an artist (across albums), paginated and fully
-/// enriched, ordered by album title then track number.
+/// List every track by an artist (across albums), paginated as summary cards,
+/// ordered by album title then track number.
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}/items",
@@ -237,7 +237,7 @@ pub async fn get_album(
     )))
 }
 
-/// List an album's tracks, paginated and fully enriched, ordered by track
+/// List an album's tracks, paginated as summary cards, ordered by track
 /// number.
 #[utoipa::path(
     get,

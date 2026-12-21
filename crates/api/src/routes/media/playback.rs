@@ -3,7 +3,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{ItemResponse, PlaybackStateResponse};
+use crate::routes::dto::{ItemResponse, ItemSummaryResponse, PlaybackStateResponse};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -117,12 +117,13 @@ pub async fn get_playback_state(
 }
 
 /// List in-progress items (position at or above the 5% floor, not completed),
-/// most recently updated first, fully enriched.
+/// most recently updated first, as card summaries with their saved resume
+/// position.
 #[utoipa::path(
     get,
     path = "/api/v1/continue-watching",
     responses(
-        (status = 200, description = "In-progress items, most recent first, each with its saved resume position", body = Vec<ItemResponse>),
+        (status = 200, description = "In-progress card summaries, most recent first, each with its saved resume position", body = Vec<ItemSummaryResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "playback"
@@ -131,7 +132,7 @@ pub async fn get_continue_watching(
     State(playback): State<PlaybackService>,
     State(item_service): State<ItemService>,
     auth: AuthUser,
-) -> Result<Json<Vec<ItemResponse>>, ApiError> {
+) -> Result<Json<Vec<ItemSummaryResponse>>, ApiError> {
     let restriction = restriction(&auth);
     let states = playback
         .continue_watching(auth.id(), auth.is_admin(), restriction.as_ref())
@@ -146,13 +147,13 @@ pub async fn get_continue_watching(
     let items = item_service
         .get_items_in_order(item_ids, Some(auth.id()))
         .await?;
-    let result: Vec<ItemResponse> = items
+    let result: Vec<ItemSummaryResponse> = items
         .iter()
         .filter(|item| item.has_presentable_title())
         .filter_map(|item| {
             let state = state_by_id.get(&item.item.id)?;
             Some(
-                ItemResponse::from_enriched_localized(item, &auth.ui_language)
+                ItemSummaryResponse::from_summary_localized(item, &auth.ui_language)
                     .with_playback_position(state.position_seconds, state.duration_seconds),
             )
         })

@@ -10,8 +10,8 @@ import { strings } from "@/lib/strings";
 import { cssVars } from "@/lib/utils";
 import type { components } from "@/types/api";
 
-type Item = components["schemas"]["ItemResponse"];
-type Show = components["schemas"]["ShowResponse"];
+type Item = components["schemas"]["ItemSummaryResponse"];
+type Show = components["schemas"]["ShowSummaryResponse"];
 
 interface WatchSpotlightProps {
   media: Item | Show;

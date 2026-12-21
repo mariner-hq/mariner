@@ -27,8 +27,8 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-/// List the viewer's favorites, most recently added first, paginated
-/// and fully enriched.
+/// List the viewer's favorites, most recently added first, paginated as
+/// summary cards.
 #[utoipa::path(
     get,
     path = "/api/v1/favorites",

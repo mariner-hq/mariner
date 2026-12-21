@@ -14,7 +14,7 @@ import type { ViewMode } from "@/lib/constants";
 import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type ItemSummaryResponse = components["schemas"]["ItemSummaryResponse"];
 
 export type LibraryEntry = LibraryItemResponse;
 
@@ -24,12 +24,10 @@ export interface LibraryGridProps {
   progressMap?: Record<string, number>;
   onSelect: (entry: LibraryEntry) => void;
   /** Hover play affordance; shows open their detail page instead. */
-  onPlay?: (item: ItemResponse) => void;
-  onFavorite?: (item: ItemResponse) => void;
+  onPlay?: (item: ItemSummaryResponse) => void;
+  onFavorite?: (item: ItemSummaryResponse) => void;
   /** Overflow-menu content for both movies and shows; the caller decides what each kind may do. */
   menuContent?: (entry: LibraryEntry) => ReactNode;
-  /** Per-entry meta line override (e.g. a person's role on a credits page). */
-  metaForEntry?: (entry: LibraryEntry) => string | undefined;
   /** Corner action rendered over each card in grid view; omitted in list view. */
   overlayAction?: (entry: LibraryEntry) => ReactNode;
   /** Empty-state CTA — the page owns what it does (e.g. start a scan). */
@@ -44,7 +42,6 @@ export function LibraryGrid({
   onPlay,
   onFavorite,
   menuContent,
-  metaForEntry,
   overlayAction,
   emptyAction,
 }: LibraryGridProps) {
@@ -72,8 +69,7 @@ export function LibraryGrid({
           ]
             .filter(Boolean)
             .join(" · ");
-          const metaLine =
-            metaForEntry?.(entry) ?? (show ? strings.detail.episodes(episodeCount) : mediaMeta);
+          const metaLine = show ? strings.detail.episodes(episodeCount) : mediaMeta;
           return (
             <li key={entryId(entry)}>
               <button
@@ -107,7 +103,7 @@ export function LibraryGrid({
         const show = isTvEntry(entry);
         const item = show ? null : entry.item;
         const episodeCount = show ? tvEpisodeCount(entry) : 0;
-        const meta = metaForEntry?.(entry) ?? (show ? strings.detail.episodes(episodeCount) : undefined);
+        const meta = show ? strings.detail.episodes(episodeCount) : undefined;
         const card = (
           <PosterCard
             item={entryPosterCard(entry)}

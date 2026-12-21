@@ -153,8 +153,8 @@ pub async fn get_person(
 
 /// Get paginated media items and shows a person is credited in (cast or crew).
 ///
-/// Each entry is a movie/track with effective metadata, genres, cast, and crew
-/// or a TV show — episodes never surface directly, they roll up into their
+/// Each entry is a movie/track summary card or a TV show summary card with its
+/// episode count — episodes never surface directly, they roll up into their
 /// show (same semantic as search). Entries are ordered by title across the
 /// combined items+shows union.
 #[utoipa::path(
@@ -682,10 +682,8 @@ mod tests {
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["item"]["title"], "Example Title");
-        let crew = items[0]["item"]["crew"].as_array().unwrap();
-        assert_eq!(crew.len(), 1);
-        assert_eq!(crew[0]["job"], "Director");
-        assert_eq!(crew[0]["name"], "Christopher Nolan");
+        assert!(items[0]["item"].get("crew").is_none());
+        assert!(items[0]["item"].get("cast").is_none());
     }
 
     #[tokio::test]
@@ -742,12 +740,8 @@ mod tests {
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["item"]["title"], "Example Title");
-        let cast = items[0]["item"]["cast"].as_array().unwrap();
-        assert_eq!(cast.len(), 1);
-        assert_eq!(cast[0]["name"], "Keanu Reeves");
-        let crew = items[0]["item"]["crew"].as_array().unwrap();
-        assert_eq!(crew.len(), 1);
-        assert_eq!(crew[0]["job"], "Producer");
+        assert!(items[0]["item"].get("cast").is_none());
+        assert!(items[0]["item"].get("crew").is_none());
     }
 
     #[tokio::test]
@@ -805,13 +799,8 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Example Title");
-        // The episode rolls up into the show's season subtree — no flat episode
-        // item and no episode_count on the show.
-        let seasons = items[0]["seasons"].as_array().unwrap();
-        assert_eq!(seasons.len(), 1);
-        let episodes = seasons[0]["episodes"].as_array().unwrap();
-        assert_eq!(episodes.len(), 1);
-        assert_eq!(episodes[0]["title"], "Pilot");
+        assert_eq!(items[0]["episode_count"], 1);
+        assert!(items[0].get("seasons").is_none());
     }
 
     #[tokio::test]

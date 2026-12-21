@@ -2,7 +2,7 @@ import { isTvEntry } from "@/lib/library-item";
 import type { components } from "@/types/api";
 
 type Feed = components["schemas"]["HomeResponse"];
-type Item = components["schemas"]["ItemResponse"];
+type Item = components["schemas"]["ItemSummaryResponse"];
 type Party = components["schemas"]["PartySummaryResponse"];
 
 export function watchProgress(item: Item) {
