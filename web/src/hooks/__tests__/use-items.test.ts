@@ -190,7 +190,7 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
   });
 
   it("useRelatedItems returns same-genre items excluding the item itself", async () => {
-    const item = makeItem({ id: "item-1", genres: [{ id: "g-1", name: "action" }] });
+    const item = makeItem({ id: "item-1", genres: [{ id: "g-1", key: "action", name: "action" }] });
     const others = [
       makeMovieEntry({ id: "item-2", title: "Related" }),
       makeMovieEntry({ id: "item-1", title: "Self" }),

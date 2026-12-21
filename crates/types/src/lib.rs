@@ -10,6 +10,7 @@ pub mod content_restriction;
 mod domain;
 mod enums;
 pub mod event_names;
+pub mod genre_catalog;
 pub mod helpers;
 pub mod jobs;
 pub mod language;
@@ -29,6 +30,10 @@ pub use enums::{
     DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
 };
 pub use event_names::{DomainEventName, PartyEventName, PresenceEventName};
+pub use genre_catalog::{
+    GENRE_CONCEPTS, GenreConcept, ResolvedGenre, canonical_key_for_name, concept_by_key,
+    genre_key_from_name, normalize_genre_name, resolve_genre, tmdb_genre_key,
+};
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
 pub use language::{

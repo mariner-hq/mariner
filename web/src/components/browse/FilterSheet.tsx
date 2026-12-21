@@ -201,7 +201,7 @@ export function FilterSheet({ filters, section, onChange }: FilterSheetProps) {
                 active={genreIds.includes(genre.id)}
                 onClick={() => toggleGenre(genre.id)}
               >
-                {genreLabel(genre.name)}
+                {genreLabel(genre.key, genre.name)}
               </ToggleChip>
             ))
           )}

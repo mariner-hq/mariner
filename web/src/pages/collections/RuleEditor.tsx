@@ -176,7 +176,7 @@ function ValueControl({
       clause.field === "kind"
         ? LIBRARY_TYPES.filter((kind) => surfaces.music || kind !== "music").map((kind) => ({ value: kind, label: LIBRARY_TYPE_LABELS[kind] }))
         : clause.field === "genre"
-          ? genres.map((genre) => ({ value: genre.id, label: genreLabel(genre.name) }))
+          ? genres.map((genre) => ({ value: genre.id, label: genreLabel(genre.key, genre.name) }))
           : clause.field === "library"
             ? libraries.filter((library) => surfaces.music || library.type !== "music").map((library) => ({ value: library.id, label: library.name }))
             : CONTENT_RATINGS.map((rating) => ({ value: rating, label: rating }));

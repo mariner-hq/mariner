@@ -4614,6 +4614,9 @@ export interface components {
             image_url?: string | null;
             /** Format: int64 */
             item_count: number;
+            /** @description Stable canonical taxonomy key (e.g. `science_fiction`). */
+            key: string;
+            /** @description Canonical English display name; clients localize by `key`. */
             name: string;
             /** Format: int64 */
             updated_at: number;
@@ -4621,6 +4624,11 @@ export interface components {
         /** @description Lightweight genre reference for embedding in item responses. */
         GenreSummary: {
             id: string;
+            /**
+             * @description Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it
+             *     to select their localized label; `name` is the canonical English name.
+             */
+            key: string;
             name: string;
         };
         /**

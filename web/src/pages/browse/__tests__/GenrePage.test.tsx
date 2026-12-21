@@ -33,7 +33,7 @@ const genreGetMock = mocks("genres.getById.get");
 const browseListMock = mocks("browse.list.post");
 const genresListMock = mocks("genres.list.get");
 
-const GENRE = { id: "g-1", name: "science fiction", item_count: 1, created_at: 1, updated_at: 1 };
+const GENRE = { id: "g-1", key: "science_fiction", name: "Science Fiction", item_count: 1, created_at: 1, updated_at: 1 };
 const PAGE_SIZE = BROWSE_PAGE_SIZE;
 
 beforeEach(() => {

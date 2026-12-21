@@ -9,6 +9,10 @@ use crate::{GenreId, ItemId, MediaItemGenreId};
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Genre {
     pub id: GenreId,
+    /// Stable canonical concept key (e.g. `action`, `science_fiction`).
+    pub key: String,
+    /// Canonical English display name; localized names live in
+    /// `genre_translations`.
     pub name: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -42,6 +46,7 @@ impl GenreArtwork {
 
 #[derive(Debug, Clone)]
 pub struct NewGenre {
+    pub key: String,
     pub name: String,
     pub created_at: i64,
     pub updated_at: i64,

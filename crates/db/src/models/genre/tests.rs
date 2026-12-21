@@ -70,6 +70,42 @@ async fn insert_and_find_genre() {
 }
 
 #[tokio::test]
+async fn sync_catalog_is_idempotent_and_keeps_stable_ids() {
+    let pool = test_support::test_pool().await;
+    crate::write_actor::sync_genre_catalog(&pool)
+        .await
+        .expect("first sync");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM genres")
+        .fetch_one(&pool)
+        .await
+        .expect("count genres");
+    assert_eq!(
+        count as usize,
+        mariner_types::GENRE_CONCEPTS.len(),
+        "every catalog concept materialized"
+    );
+    let action = find_by_key(&pool, "action")
+        .await
+        .expect("find action")
+        .expect("action exists");
+    assert_eq!(action.name, "Action");
+
+    crate::write_actor::sync_genre_catalog(&pool)
+        .await
+        .expect("second sync");
+    let count_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM genres")
+        .fetch_one(&pool)
+        .await
+        .expect("count genres after resync");
+    assert_eq!(count_after, count, "resync does not duplicate rows");
+    let action_after = find_by_key(&pool, "action")
+        .await
+        .expect("find action after resync")
+        .expect("action exists after resync");
+    assert_eq!(action_after.id, action.id, "resync preserves the UUID");
+}
+
+#[tokio::test]
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
 
@@ -106,7 +142,7 @@ async fn find_by_name_returns_none_when_not_found() {
 }
 
 #[tokio::test]
-async fn insert_duplicate_genre_name_rejected() {
+async fn insert_duplicate_genre_key_rejected() {
     let db = test_support::test_db().await;
     let _pool = db.pool.clone();
     let t = now();
@@ -116,13 +152,14 @@ async fn insert_duplicate_genre_name_rejected() {
     let err = test_support::insert_genre(
         &db.handle,
         &NewGenre {
-            name: "Drama".to_owned(),
+            key: "drama".to_owned(),
+            name: "Drama Duplicate".to_owned(),
             created_at: t,
             updated_at: t,
         },
     )
     .await
-    .expect_err("duplicate should fail");
+    .expect_err("duplicate key should fail");
 
     let msg = err.to_string().to_lowercase();
     assert!(
@@ -651,6 +688,7 @@ async fn find_by_names_returns_existing_genres() {
     let _g1 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
+            key: mariner_types::genre_key_from_name("action"),
             name: "action".into(),
             created_at: t,
             updated_at: t,
@@ -662,6 +700,7 @@ async fn find_by_names_returns_existing_genres() {
     let _g2 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
+            key: mariner_types::genre_key_from_name("drama"),
             name: "drama".into(),
             created_at: t,
             updated_at: t,
@@ -695,11 +734,13 @@ async fn insert_batch_creates_multiple_genres() {
 
     let genres = vec![
         NewGenre {
+            key: mariner_types::genre_key_from_name("sci-fi"),
             name: "sci-fi".into(),
             created_at: t,
             updated_at: t,
         },
         NewGenre {
+            key: mariner_types::genre_key_from_name("horror"),
             name: "horror".into(),
             created_at: t,
             updated_at: t,
@@ -741,6 +782,7 @@ async fn tag_items_batch_tags_multiple_genres() {
     let g1 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
+            key: mariner_types::genre_key_from_name("tag-a"),
             name: "tag-a".into(),
             created_at: t,
             updated_at: t,
@@ -751,6 +793,7 @@ async fn tag_items_batch_tags_multiple_genres() {
     let g2 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
+            key: mariner_types::genre_key_from_name("tag-b"),
             name: "tag-b".into(),
             created_at: t,
             updated_at: t,
@@ -803,6 +846,7 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     let stale = test_support::insert_genre(
         &db.handle,
         &NewGenre {
+            key: mariner_types::genre_key_from_name("stale"),
             name: "stale".into(),
             created_at: t,
             updated_at: t,
@@ -838,6 +882,7 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     let new_genres: Vec<NewGenre> = names
         .iter()
         .map(|n| NewGenre {
+            key: mariner_types::genre_key_from_name(n),
             name: n.clone(),
             created_at: t,
             updated_at: t,

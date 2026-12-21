@@ -53,7 +53,7 @@ export const mockItems: ItemResponse[] = [
     poster_url: poster("example_title"),
     vote_average: 8.2,
     vote_count: 4_102,
-    genres: [{ id: "g-sci-fi", name: "Science Fiction" }, { id: "g-drama", name: "Drama" }],
+    genres: [{ id: "g-sci-fi", key: "science_fiction", name: "Science Fiction" }, { id: "g-drama", key: "drama", name: "Drama" }],
     cast: [
       { id: "c1", person_id: "p1", name: "Vera Lindqvist", character_name: "Dr. Annika Søre", billing_order: 0 },
       { id: "c2", person_id: "p2", name: "Theo Marchetti", character_name: "Command Elio Vann", billing_order: 1 },
@@ -75,7 +75,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "A mathematician obsessed with perfect shapes discovers a glowing geometry beneath the harbor, and it is growing.",
     poster_url: poster("submerged"),
-    genres: [{ id: "g-sci-fi", name: "Science Fiction" }, { id: "g-mystery", name: "Mystery" }],
+    genres: [{ id: "g-sci-fi", key: "science_fiction", name: "Science Fiction" }, { id: "g-mystery", key: "mystery", name: "Mystery" }],
     cast: [
       { id: "c4", person_id: "p6", name: "Ada Belmont", character_name: "Dr. Iris Fontaine", billing_order: 0 },
     ],
@@ -92,7 +92,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "In a city that never dries, a retired fixer takes one last job: deliver a girl to the only district the rain can't reach.",
     poster_url: poster("example_title"),
-    genres: [{ id: "g-noir", name: "Neo-noir" }, { id: "g-thriller", name: "Thriller" }],
+    genres: [{ id: "g-noir", key: "neo_noir", name: "Neo-noir" }, { id: "g-thriller", key: "thriller", name: "Thriller" }],
     cast: [
       { id: "c5", person_id: "p8", name: "Marcus Webb", character_name: "Cal Draper", billing_order: 0 },
       { id: "c6", person_id: "p9", name: "Lena Ortiz", character_name: "Nova", billing_order: 1 },
@@ -110,7 +110,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "Two estranged siblings inherit their grandfather's compass shop and one last expedition: find the place every compass points to.",
     poster_url: poster("example_title"),
-    genres: [{ id: "g-adventure", name: "Adventure" }, { id: "g-family", name: "Family" }],
+    genres: [{ id: "g-adventure", key: "adventure", name: "Adventure" }, { id: "g-family", key: "family", name: "Family" }],
     cast: [
       { id: "c7", person_id: "p11", name: "Felix Osei", character_name: "Jonas Hale", billing_order: 0 },
     ],
@@ -127,7 +127,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "A sound archivist begins hearing yesterday in today's recordings. The closer she listens, the further back the echoes reach.",
     poster_url: poster("echoes"),
-    genres: [{ id: "g-horror", name: "Horror" }, { id: "g-mystery", name: "Mystery" }],
+    genres: [{ id: "g-horror", key: "horror", name: "Horror" }, { id: "g-mystery", key: "mystery", name: "Mystery" }],
     cast: [{ id: "c8", person_id: "p13", name: "Priya Nair", character_name: "Elle Voss", billing_order: 0 }],
     crew: [{ id: "cr6", person_id: "p14", name: "Jonas Feld", job: "Director" }],
     favorited: false,
@@ -142,7 +142,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "A coastal rescue crew's calm season ends when a tide nobody predicted brings something ashore.",
     poster_url: poster("tidal"),
-    genres: [{ id: "g-drama", name: "Drama" }, { id: "g-thriller", name: "Thriller" }],
+    genres: [{ id: "g-drama", key: "drama", name: "Drama" }, { id: "g-thriller", key: "thriller", name: "Thriller" }],
     cast: [{ id: "c9", person_id: "p15", name: "Sofia Arden", character_name: "Chief Mara Kest", billing_order: 0 }],
     crew: [{ id: "cr7", person_id: "p16", name: "Elias North", job: "Director" }],
     favorited: false,
@@ -157,7 +157,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "After her father's disappearance, a keeper's daughter must keep the light, and the secret it guards, burning through one long winter.",
     poster_url: poster("lighthouse"),
-    genres: [{ id: "g-drama", name: "Drama" }, { id: "g-mystery", name: "Mystery" }],
+    genres: [{ id: "g-drama", key: "drama", name: "Drama" }, { id: "g-mystery", key: "mystery", name: "Mystery" }],
     cast: [{ id: "c10", person_id: "p17", name: "Céleste Moreau", character_name: "Marguerite", billing_order: 0 }],
     crew: [{ id: "cr8", person_id: "p18", name: "A. R. Vane", job: "Director" }],
     favorited: false,
@@ -172,7 +172,7 @@ export const mockItems: ItemResponse[] = [
     overview:
       "The first crew to cross the Kuiper Belt sends home a picture that changes what the word “empty” means.",
     poster_url: poster("deep-field"),
-    genres: [{ id: "g-sci-fi", name: "Science Fiction" }],
+    genres: [{ id: "g-sci-fi", key: "science_fiction", name: "Science Fiction" }],
     cast: [{ id: "c11", person_id: "p19", name: "Owen Kall", character_name: "Cmdr. Silas Rook", billing_order: 0 }],
     crew: [{ id: "cr9", person_id: "p20", name: "Nadia Quinn", job: "Director" }],
     favorited: true,
@@ -188,7 +188,7 @@ export const mockItems: ItemResponse[] = [
     content_rating: "TV-14",
     overview: "The crew of the freighter returns to a station that isn't where they left it.",
     poster_url: poster("example_title-s3e1"),
-    genres: [{ id: "g-sci-fi", name: "Science Fiction" }],
+    genres: [{ id: "g-sci-fi", key: "science_fiction", name: "Science Fiction" }],
     cast: [],
     crew: [],
     favorited: false,
@@ -204,7 +204,7 @@ export const mockItems: ItemResponse[] = [
     content_rating: "TV-14",
     overview: "Two factions both claim the artifact. Neither is right.",
     poster_url: poster("example_title-s3e2"),
-    genres: [{ id: "g-sci-fi", name: "Science Fiction" }],
+    genres: [{ id: "g-sci-fi", key: "science_fiction", name: "Science Fiction" }],
     cast: [],
     crew: [],
     favorited: false,
@@ -220,7 +220,7 @@ export const mockItems: ItemResponse[] = [
     content_rating: "TV-MA",
     overview: "A detective returns to the harbor town she left twenty years ago, for a case with her own name on it.",
     poster_url: poster("example_title-s1e1"),
-    genres: [{ id: "g-noir", name: "Neo-noir" }],
+    genres: [{ id: "g-noir", key: "neo_noir", name: "Neo-noir" }],
     cast: [],
     crew: [],
     favorited: false,
@@ -236,7 +236,7 @@ export const mockItems: ItemResponse[] = [
     content_rating: "TV-MA",
     overview: "The tide brings in the first body and the first witness who won't talk.",
     poster_url: poster("example_title-s1e2"),
-    genres: [{ id: "g-noir", name: "Neo-noir" }],
+    genres: [{ id: "g-noir", key: "neo_noir", name: "Neo-noir" }],
     cast: [],
     crew: [],
     favorited: false,

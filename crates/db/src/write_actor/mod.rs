@@ -17,7 +17,6 @@ use crate::models::{
     tv_show::{self, TvShow},
     user::NewUser,
 };
-use crate::util::normalize_genre_name;
 use crate::{
     AlbumId, ArtistId, CompanyId, DeviceId, DuplicateResolutionId, GenreId, ImageId, ItemId,
     LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId,
@@ -1985,6 +1984,7 @@ mod batch;
 mod devices;
 mod enrich;
 mod generic;
+mod genre_catalog;
 mod linkage;
 mod localized;
 mod maintenance;
@@ -1994,6 +1994,8 @@ mod probe;
 mod refresh_state;
 mod scores;
 mod sessions;
+
+pub use genre_catalog::sync_genre_catalog;
 
 #[cfg(test)]
 mod tests;

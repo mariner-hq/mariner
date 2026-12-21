@@ -3,13 +3,15 @@ use super::*;
 pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Genre {
     let now = now_secs();
     let id = GenreId::new();
+    let key = mariner_types::genre_key_from_name(name);
     handle
         .insert(
             WritePriority::Low,
             TableName::Genres,
-            vec!["id", "name", "created_at", "updated_at"],
+            vec!["id", "key", "name", "created_at", "updated_at"],
             vec![
                 SqlValue::text(id.to_string()),
+                SqlValue::text(key.clone()),
                 SqlValue::text(name),
                 SqlValue::integer(now),
                 SqlValue::integer(now),
@@ -19,6 +21,7 @@ pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &st
         .expect("seed_genre: insert must succeed");
     Genre {
         id,
+        key,
         name: name.to_owned(),
         created_at: now,
         updated_at: now,

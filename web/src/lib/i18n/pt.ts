@@ -82,11 +82,11 @@ export const ptStrings: LocaleBundle = {
     action: "Ação", adventure: "Aventura", animation: "Animação", comedy: "Comédia",
     crime: "Crime", documentary: "Documentário", drama: "Drama", family: "Família",
     fantasy: "Fantasia", history: "História", horror: "Terror", music: "Música",
-    mystery: "Mistério", romance: "Romance", "science fiction": "Ficção científica",
-    "tv movie": "Filme de TV", thriller: "Suspense", war: "Guerra", western: "Faroeste",
-    "action & adventure": "Ação e aventura", kids: "Infantil", news: "Notícias",
-    reality: "Reality show", "sci-fi & fantasy": "Ficção científica e fantasia", soap: "Novela",
-    talk: "Talk shows", "war & politics": "Guerra e política",
+    mystery: "Mistério", romance: "Romance", science_fiction: "Ficção científica", tv_movie: "Filme de TV",
+    thriller: "Suspense", war: "Guerra", western: "Faroeste", action_adventure: "Ação e aventura",
+    kids: "Infantil", news: "Notícias", reality: "Reality show", sci_fi_fantasy: "Ficção científica e fantasia",
+    soap: "Novela", talk: "Talk shows", war_politics: "Guerra e política", suspense: "Tensão",
+    mini_series: "Minissérie", anime: "Anime", children: "Conteúdo infantil", game_show: "Programa de competição"
   },
   crewRoles: {
     director: "Diretor", writer: "Roteirista", producer: "Produtor",

@@ -87,10 +87,10 @@ export function formatRemaining(runtimeMinutes: number, progress: number): strin
   return formatHoursMinutes(hours, minutes);
 }
 
-export function genreLabel(name: string): string {
-  const key = name.trim().toLowerCase();
-  if (key === "sci-fi") return activeLocale === "en" ? name : strings.genreNames["science fiction"];
-  return localizedLabel(strings.genreNames, key, name === key ? titleCase(name) : name);
+/** Localized genre label from the server's canonical key, falling back to the
+ *  canonical English name for open-tail genres with no translation yet. */
+export function genreLabel(key: string, name: string): string {
+  return localizedLabel(strings.genreNames, key, name);
 }
 
 export function crewRole(job: string): string {

@@ -7,8 +7,11 @@ import {
   formatRelativeTime,
   formatRemaining,
   formatTime,
+  genreLabel,
   titleCase,
 } from "@/lib/format";
+import { localizedLabel, stringsForLocale } from "@/lib/strings";
+import type { LocaleCode } from "@/lib/i18n/locales";
 
 describe("formatRemaining", () => {
   it("formats minutes left", () => {
@@ -104,6 +107,34 @@ describe("titleCase", () => {
   it("handles empty and whitespace-only input", () => {
     expect(titleCase("")).toBe("");
     expect(titleCase("   ")).toBe("");
+  });
+});
+
+describe("genreLabel", () => {
+  it("selects the localized label by canonical key and falls back to the server name", () => {
+    expect(genreLabel("science_fiction", "Science Fiction")).toBe("Science Fiction");
+    expect(genreLabel("shoegaze", "Shoegaze")).toBe("Shoegaze");
+  });
+
+  it("has a label for every canonical key in every shipped locale", () => {
+    const keys = [
+      "action", "adventure", "animation", "comedy", "crime", "documentary",
+      "drama", "family", "fantasy", "history", "horror", "music", "mystery",
+      "romance", "science_fiction", "tv_movie", "thriller", "war", "western",
+      "action_adventure", "kids", "news", "reality", "sci_fi_fantasy", "soap",
+      "talk", "war_politics", "suspense", "mini_series", "anime", "children",
+      "game_show",
+    ];
+    const locales: LocaleCode[] = ["en", "ar", "de", "es", "fr", "pt"];
+    for (const locale of locales) {
+      const labels = stringsForLocale(locale).genreNames;
+      for (const key of keys) {
+        expect(localizedLabel(labels, key, ""), `${locale} missing ${key}`).not.toBe("");
+      }
+    }
+    expect(stringsForLocale("ar").genreNames.action).toBe("أكشن");
+    expect(stringsForLocale("ar").genreNames.thriller).toBe("إثارة");
+    expect(stringsForLocale("ar").genreNames.horror).toBe("رعب");
   });
 });
 

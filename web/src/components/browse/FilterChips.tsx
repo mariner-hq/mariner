@@ -33,7 +33,7 @@ export function FilterChips({
   const lookups = {
     genreName: (id: string) => {
       const match = genres.find((genre) => genre.id === id);
-      return match && genreLabel(match.name);
+      return match && genreLabel(match.key, match.name);
     },
     libraryName: (id: string) => libraries.find((library) => library.id === id)?.name,
     personName: (id: string) => personNames.get(id),

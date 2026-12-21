@@ -529,6 +529,102 @@ async fn write_genres_dedups_cross_provider_spellings() {
     assert_eq!(keys, 2, "both provider ids recorded on the single row");
 }
 
+/// Order and enrichment language do not create duplicate genre rows: TMDb's
+/// localized Arabic names resolve by its language-independent genre ids, TVDb
+/// resolves by canonical name, and both land on the same canonical row.
+#[tokio::test]
+async fn write_genres_mixed_provider_language_order_yields_one_canonical_row() {
+    let (mut actor, _handle) = new_test_actor().await;
+
+    let first_item = ItemId::new();
+    let second_item = ItemId::new();
+    for item in [&first_item, &second_item] {
+        sqlx::query(
+            "INSERT INTO media_items (id, library_id, path, created_at, updated_at) \
+             VALUES (?1, 'lib-tv', '/tv/show/order.mkv', 1, 1)",
+        )
+        .bind(item.to_string())
+        .execute(&mut actor.conn)
+        .await
+        .expect("insert media item for genre order test");
+    }
+
+    let tmdb = vec![
+        ProviderGenre {
+            provider_id: Some("28".to_owned()),
+            name: "حركة".to_owned(),
+            remote_ids: vec![],
+        },
+        ProviderGenre {
+            provider_id: Some("53".to_owned()),
+            name: "إثارة".to_owned(),
+            remote_ids: vec![],
+        },
+    ];
+    let tvdb = vec![
+        ProviderGenre {
+            provider_id: Some("19".to_owned()),
+            name: "Action".to_owned(),
+            remote_ids: vec![],
+        },
+        ProviderGenre {
+            provider_id: Some("20".to_owned()),
+            name: "Thriller".to_owned(),
+            remote_ids: vec![],
+        },
+    ];
+
+    // Arabic TMDb first, then English TVDb — and the reverse on the second item.
+    actor
+        .write_genres(first_item.clone(), "tmdb", &tmdb)
+        .await
+        .expect("write tmdb genres first");
+    actor
+        .write_genres(first_item.clone(), "tvdb", &tvdb)
+        .await
+        .expect("write tvdb genres second");
+    actor
+        .write_genres(second_item.clone(), "tvdb", &tvdb)
+        .await
+        .expect("write tvdb genres first");
+    actor
+        .write_genres(second_item.clone(), "tmdb", &tmdb)
+        .await
+        .expect("write tmdb genres second");
+
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, name FROM genres ORDER BY key")
+        .fetch_all(&mut actor.conn)
+        .await
+        .expect("read genres");
+    assert_eq!(
+        rows,
+        vec![
+            ("action".to_owned(), "Action".to_owned()),
+            ("thriller".to_owned(), "Thriller".to_owned()),
+        ],
+        "one canonical row per concept across providers and languages"
+    );
+
+    let action_tags: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM media_item_genres mig JOIN genres g ON g.id = mig.genre_id \
+         WHERE g.key = 'action'",
+    )
+    .fetch_one(&mut actor.conn)
+    .await
+    .expect("count action tags");
+    assert_eq!(action_tags, 2, "both items share the canonical Action row");
+
+    let bindings: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM provider_ids WHERE entity_type = 'genre'")
+            .fetch_one(&mut actor.conn)
+            .await
+            .expect("count provider bindings");
+    assert_eq!(
+        bindings, 4,
+        "each provider flavour bound to its canonical row"
+    );
+}
+
 async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     let conn = crate::db::sqlite_memory_options()
         .connect()
@@ -600,7 +696,8 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS genres (
                 id TEXT PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE,
+                key TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             )",

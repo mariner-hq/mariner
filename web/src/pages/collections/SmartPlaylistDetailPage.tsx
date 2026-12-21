@@ -108,7 +108,7 @@ export function SmartPlaylistDetailPage() {
             {summarizeFilterNode(playlist.rules, {
               genreName: (genreId) => {
                 const match = genres.find((genre) => genre.id === genreId);
-                return match && genreLabel(match.name);
+                return match && genreLabel(match.key, match.name);
               },
               libraryName: (libraryId) => libraries.find((library) => library.id === libraryId)?.name,
               personName: (personId) => personNames.get(personId),

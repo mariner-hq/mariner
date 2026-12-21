@@ -610,11 +610,10 @@ impl WriteActor {
         qb.build().execute(&mut self.conn).await?;
         Ok(())
     }
-    /// Reconcile genres by provider id (see [`Self::reconcile_people`]),
-    /// falling back to the unique genre name only when the id misses. People and
-    /// movies can legitimately share a name, but `genres.name` is UNIQUE, so name
-    /// reuse is safe here — and the match is normalized because TMDb and TVDb
-    /// spell the same genre differently, which would otherwise duplicate rows.
+    /// Reconcile each provider genre to a canonical `genres` row by resolving
+    /// its compiled taxonomy key (provider-native id first for TMDb, then the
+    /// canonical name, with an open-tail normalized key for freeform genres).
+    /// Every provider binding is recorded in `provider_ids`.
     pub(super) async fn reconcile_genres(
         &mut self,
         provider: &str,
@@ -623,114 +622,48 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        let mut all_candidates: Vec<(String, String)> = Vec::new();
-        for (_, gid, remote_ids) in genres {
-            if let Some(g) = gid {
-                all_candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
-            }
-            for r in *remote_ids {
-                all_candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
-            }
-        }
-        let claimed = crate::models::provider_id::find_entity_ids_with_keys_on(
-            &mut self.conn,
-            crate::models::provider_id::ProviderIdEntity::Genre,
-            &all_candidates,
-        )
-        .await?;
-
-        let mut genre_ids: Vec<GenreId> = Vec::with_capacity(genres.len());
+        // One full read per batch (the table is small).
         let mut id_by_key: std::collections::HashMap<String, GenreId> =
             std::collections::HashMap::new();
-        // Resolved so far in this batch, by normalized name.
-        let mut id_by_norm: std::collections::HashMap<String, GenreId> =
-            std::collections::HashMap::new();
-        // One full read per batch beats N exact-name queries (the table is small)
-        // and lets the normalized match run in Rust.
-        let mut db_norm: Option<std::collections::HashMap<String, GenreId>> = None;
-        let mut new_rows: Vec<(GenreId, String)> = Vec::new();
+        for (id, key) in sqlx::query_as::<_, (String, String)>("SELECT id, key FROM genres")
+            .fetch_all(&mut self.conn)
+            .await?
+        {
+            id_by_key.insert(key, GenreId::parse_str(&id)?);
+        }
+
+        let mut genre_ids: Vec<GenreId> = Vec::with_capacity(genres.len());
+        let mut new_rows: Vec<(GenreId, String, String)> = Vec::new();
 
         for (name, gid, remote_ids) in genres {
-            let key: String = match gid {
-                Some(g) => (*g).to_owned(),
-                None => (*name).to_owned(),
-            };
-            let resolved = if let Some(existing) = id_by_key.get(&key) {
-                existing.clone()
-            } else {
-                let mut candidates: Vec<(String, String)> = Vec::new();
-                if let Some(g) = gid {
-                    candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
+            let resolved = mariner_types::resolve_genre(provider, *gid, name);
+            let resolved_id = match id_by_key.get(&resolved.key) {
+                Some(existing) => existing.clone(),
+                None => {
+                    let new = GenreId::new();
+                    id_by_key.insert(resolved.key.clone(), new.clone());
+                    new_rows.push((new.clone(), resolved.key, resolved.name));
+                    new
                 }
-                for r in *remote_ids {
-                    candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
-                }
-                let existing_id = candidates
-                    .iter()
-                    .find_map(|(p, k)| claimed.get(&(p.clone(), k.clone())).cloned());
-                let resolved = match existing_id {
-                    Some(id) => GenreId::parse_str(&id)?,
-                    None => {
-                        // Id-first missed: reuse by normalized name — either one
-                        // seen earlier in this batch or already in the DB. TMDb and
-                        // TVDb spell the same genre differently, so exact-name
-                        // reuse alone would duplicate rows.
-                        let norm = normalize_genre_name(name);
-                        let by_norm = match id_by_norm.get(&norm) {
-                            Some(g) => Some(g.clone()),
-                            None => {
-                                if db_norm.is_none() {
-                                    let mut map = std::collections::HashMap::new();
-                                    for (id, n) in sqlx::query_as::<_, (String, String)>(
-                                        "SELECT id, name FROM genres",
-                                    )
-                                    .fetch_all(&mut self.conn)
-                                    .await?
-                                    {
-                                        map.insert(
-                                            normalize_genre_name(&n),
-                                            GenreId::parse_str(&id)?,
-                                        );
-                                    }
-                                    db_norm = Some(map);
-                                }
-                                db_norm.as_ref().and_then(|m| m.get(&norm)).cloned()
-                            }
-                        };
-                        match by_norm {
-                            Some(genre_id) => {
-                                id_by_norm.insert(norm.clone(), genre_id.clone());
-                                genre_id
-                            }
-                            None => {
-                                let new = GenreId::new();
-                                id_by_norm.insert(norm.clone(), new.clone());
-                                new_rows.push((new.clone(), (*name).to_owned()));
-                                new
-                            }
-                        }
-                    }
-                };
-                self.insert_entity_provider_ids(
-                    "genre",
-                    resolved.as_str(),
-                    provider,
-                    *gid,
-                    remote_ids,
-                )
-                .await?;
-                id_by_key.insert(key, resolved.clone());
-                resolved
             };
-            genre_ids.push(resolved);
+            self.insert_entity_provider_ids(
+                "genre",
+                resolved_id.as_str(),
+                provider,
+                *gid,
+                remote_ids,
+            )
+            .await?;
+            genre_ids.push(resolved_id);
         }
 
         if !new_rows.is_empty() {
             let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "INSERT INTO genres (id, name, created_at, updated_at) ",
+                "INSERT INTO genres (id, key, name, created_at, updated_at) ",
             );
-            qb.push_values(new_rows.iter(), |mut b, (id, name)| {
+            qb.push_values(new_rows.iter(), |mut b, (id, key, name)| {
                 b.push_bind(id.clone())
+                    .push_bind(key.clone())
                     .push_bind(name.clone())
                     .push_bind(now)
                     .push_bind(now);

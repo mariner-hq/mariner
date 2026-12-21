@@ -28,8 +28,8 @@ const mocks = createClientMocks(clientRef.current!);
 const genresMock = mocks("genres.list.get");
 
 const GENRES = [
-  { id: "g-1", name: "science fiction", item_count: 5, created_at: 1, updated_at: 1 },
-  { id: "g-2", name: "action", item_count: 3, created_at: 1, updated_at: 1 },
+  { id: "g-1", key: "science_fiction", name: "Science Fiction", item_count: 5, created_at: 1, updated_at: 1 },
+  { id: "g-2", key: "action", name: "Action", item_count: 3, created_at: 1, updated_at: 1 },
 ];
 
 function renderGenresPage() {

@@ -4,6 +4,9 @@ use super::*;
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct GenreSummary {
     pub id: String,
+    /// Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it
+    /// to select their localized label; `name` is the canonical English name.
+    pub key: String,
     pub name: String,
 }
 
@@ -12,6 +15,7 @@ impl GenreSummary {
     pub fn from_genre(genre: &Genre) -> Self {
         GenreSummary {
             id: genre.id.to_string(),
+            key: genre.key.clone(),
             name: genre.name.clone(),
         }
     }
@@ -22,6 +26,9 @@ impl GenreSummary {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GenreResponse {
     pub id: String,
+    /// Stable canonical taxonomy key (e.g. `science_fiction`).
+    pub key: String,
+    /// Canonical English display name; clients localize by `key`.
     pub name: String,
     pub item_count: i64,
     pub image_url: Option<String>,
@@ -35,6 +42,7 @@ impl GenreResponse {
     pub fn from_genre(genre: &Genre, item_count: i64, artwork: Option<&GenreArtwork>) -> Self {
         GenreResponse {
             id: genre.id.to_string(),
+            key: genre.key.clone(),
             name: genre.name.clone(),
             item_count,
             image_url: artwork.map(|art| match art {
