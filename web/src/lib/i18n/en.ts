@@ -82,11 +82,11 @@ export const enStrings = {
     action: "Action", adventure: "Adventure", animation: "Animation", comedy: "Comedy",
     crime: "Crime", documentary: "Documentary", drama: "Drama", family: "Family",
     fantasy: "Fantasy", history: "History", horror: "Horror", music: "Music",
-    mystery: "Mystery", romance: "Romance", "science fiction": "Science Fiction",
-    "tv movie": "TV Movie", thriller: "Thriller", war: "War", western: "Western",
-    "action & adventure": "Action & Adventure", kids: "Kids", news: "News",
-    reality: "Reality", "sci-fi & fantasy": "Sci-Fi & Fantasy", soap: "Soap Opera",
-    talk: "Talk Shows", "war & politics": "War & Politics",
+    mystery: "Mystery", romance: "Romance", science_fiction: "Science Fiction", tv_movie: "TV Movie",
+    thriller: "Thriller", war: "War", western: "Western", action_adventure: "Action & Adventure",
+    kids: "Kids", news: "News", reality: "Reality", sci_fi_fantasy: "Sci-Fi & Fantasy",
+    soap: "Soap Opera", talk: "Talk Shows", war_politics: "War & Politics", suspense: "Suspense",
+    mini_series: "Mini-Series", anime: "Anime", children: "Children", game_show: "Game Show"
   },
   crewRoles: {
     director: "Director", writer: "Writer", producer: "Producer",

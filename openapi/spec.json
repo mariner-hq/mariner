@@ -14276,6 +14276,7 @@
         "description": "A genre as exposed over the API — includes item count for UI badges and a\nrepresentative poster for the genre card.",
         "required": [
           "id",
+          "key",
           "name",
           "item_count",
           "created_at",
@@ -14299,8 +14300,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "key": {
+            "type": "string",
+            "description": "Stable canonical taxonomy key (e.g. `science_fiction`); open-tail\ngenres use a deterministic ASCII `open_*` key."
+          },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Canonical English display name for catalog concepts (provider label\nfallback for open-tail); clients localize by `key`."
           },
           "updated_at": {
             "type": "integer",
@@ -14313,14 +14319,20 @@
         "description": "Lightweight genre reference for embedding in item responses.",
         "required": [
           "id",
+          "key",
           "name"
         ],
         "properties": {
           "id": {
             "type": "string"
           },
+          "key": {
+            "type": "string",
+            "description": "Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it\nto select their localized label; open-tail genres use an `open_*` key."
+          },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Canonical English display name for catalog concepts; for open-tail\ngenres, the provider's display label used as the English fallback."
           }
         }
       },

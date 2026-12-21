@@ -377,9 +377,10 @@ pub async fn insert_genre(
         .insert(
             WritePriority::Low,
             TableName::Genres,
-            vec!["id", "name", "created_at", "updated_at"],
+            vec!["id", "key", "name", "created_at", "updated_at"],
             vec![
                 SqlValue::text(id.to_string()),
+                SqlValue::text(&new.key),
                 SqlValue::text(&new.name),
                 SqlValue::integer(new.created_at),
                 SqlValue::integer(new.updated_at),
@@ -389,6 +390,7 @@ pub async fn insert_genre(
         .map_err(ModelError::from)?;
     Ok(Genre {
         id,
+        key: new.key.clone(),
         name: new.name.clone(),
         created_at: new.created_at,
         updated_at: new.updated_at,

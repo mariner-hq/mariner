@@ -111,11 +111,13 @@ impl StubProvider {
                             provider_id: Some("28".into()),
                             name: "Action".into(),
                             remote_ids: vec![],
+                            canonical_key: None,
                         },
                         crate::ProviderGenre {
                             provider_id: Some("12".into()),
                             name: "Adventure".into(),
                             remote_ids: vec![],
+                            canonical_key: None,
                         },
                     ],
                     cast: vec![crate::ProviderCastMember {
@@ -159,6 +161,7 @@ impl StubProvider {
                         provider_id: Some("18".into()),
                         name: "Drama".into(),
                         remote_ids: vec![],
+                        canonical_key: None,
                     }],
                     companies: vec![crate::ProviderCompany {
                         name: "Test Studios".into(),

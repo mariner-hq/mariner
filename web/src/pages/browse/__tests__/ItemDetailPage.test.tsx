@@ -270,8 +270,8 @@ describe("ItemDetailPage", () => {
       content_rating: "PG-13",
       overview: "A test overview.",
       genres: [
-        { id: "g-1", name: "Action" },
-        { id: "g-2", name: "Drama" },
+        { id: "g-1", key: "action", name: "Action" },
+        { id: "g-2", key: "drama", name: "Drama" },
       ],
       cast: [
         { id: "c-1", person_id: "p-1", name: "Actor One", character_name: "Hero", billing_order: 1, headshot_url: null },
@@ -453,7 +453,7 @@ describe("ItemDetailPage", () => {
   });
 
   it("renders genre chips title-cased and links to the genre page", async () => {
-    const item = makeItem({ id: "item-1", title: "Genred", genres: [{ id: "g-1", name: "science fiction" }] });
+    const item = makeItem({ id: "item-1", title: "Genred", genres: [{ id: "g-1", key: "science_fiction", name: "science fiction" }] });
     itemGetMock.mockResolvedValue(apiOk(item));
 
     renderItemDetailPage();
@@ -517,7 +517,7 @@ describe("ItemDetailPage", () => {
   });
 
   it("renders a More like this row from the first genre, excluding the item itself and other kinds", async () => {
-    const item = makeItem({ id: "item-1", title: "Starred", genres: [{ id: "g-1", name: "action" }] });
+    const item = makeItem({ id: "item-1", title: "Starred", genres: [{ id: "g-1", key: "action", name: "action" }] });
     itemGetMock.mockResolvedValue(apiOk(item));
     genreItemsMock.mockResolvedValue(
       apiOk({

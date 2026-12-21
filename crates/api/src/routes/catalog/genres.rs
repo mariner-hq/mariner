@@ -330,6 +330,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_genres_reports_canonical_key_and_merged_counts() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle).await;
+        let item_a = seed_item_at(&db.handle, lib.id.clone(), "/movies/merged_a.mkv").await;
+        let item_b = seed_item_at(&db.handle, lib.id, "/movies/merged_b.mkv").await;
+        let action = seed_genre(&db.handle, "Action").await;
+        let t = now_secs();
+        for item_id in [item_a, item_b] {
+            mariner_core::test_support::tag_genre(
+                &db.handle,
+                &NewMediaItemGenre {
+                    media_item_id: item_id,
+                    genre_id: action.id.clone(),
+                    created_at: t,
+                },
+            )
+            .await
+            .expect("tag item");
+        }
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/genres")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let genres = body.as_array().unwrap();
+        assert_eq!(genres.len(), 1);
+        assert_eq!(genres[0]["key"], "action");
+        assert_eq!(genres[0]["name"], "Action");
+        assert_eq!(
+            genres[0]["item_count"], 2,
+            "counts merge on one canonical row"
+        );
+    }
+
+    #[tokio::test]
     async fn get_genre_returns_genre_by_id() {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
@@ -363,7 +406,8 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["id"], genre.id.to_string());
-        assert_eq!(body["name"], "Sci-Fi");
+        assert_eq!(body["name"], "Science Fiction");
+        assert_eq!(body["key"], "science_fiction");
         assert_eq!(body["item_count"], 1);
     }
 

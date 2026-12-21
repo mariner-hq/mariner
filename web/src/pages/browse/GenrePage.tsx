@@ -72,7 +72,7 @@ export function GenrePage() {
         heading={
           <div>
             <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
-              {genreLabel(genre.name)}
+              {genreLabel(genre.key, genre.name)}
             </h1>
             <p className="mt-2 text-numeral-data text-on-surface-variant">
               {strings.genre.items(total > 0 ? total : items.length)}

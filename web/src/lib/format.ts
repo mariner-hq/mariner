@@ -87,10 +87,12 @@ export function formatRemaining(runtimeMinutes: number, progress: number): strin
   return formatHoursMinutes(hours, minutes);
 }
 
-export function genreLabel(name: string): string {
-  const key = name.trim().toLowerCase();
-  if (key === "sci-fi") return activeLocale === "en" ? name : strings.genreNames["science fiction"];
-  return localizedLabel(strings.genreNames, key, name === key ? titleCase(name) : name);
+/** Localized genre label from the server's canonical key, falling back to the
+ *  English label for open-tail genres with no translation yet. All-lowercase
+ *  provider labels (e.g. "neo-noir") are title-cased for display. */
+export function genreLabel(key: string, name: string): string {
+  const fallback = name === name.toLowerCase() ? titleCase(name) : name;
+  return localizedLabel(strings.genreNames, key, fallback);
 }
 
 export function crewRole(job: string): string {

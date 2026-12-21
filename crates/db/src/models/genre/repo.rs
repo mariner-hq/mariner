@@ -7,7 +7,7 @@ use crate::models::media_metadata::{
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use mariner_types::ContentRestriction;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 /// One representative artwork subject per genre: items are preferred over shows,
 /// and the pick orders by the entity id's random tail — stable across reloads,
@@ -92,10 +92,32 @@ fn push_genre_id_list(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId])
     }
 }
 
+/// Row shape for the write path's one-shot genre key index.
+#[derive(Debug, sqlx::FromRow)]
+pub struct GenreIdKey {
+    pub id: GenreId,
+    pub key: String,
+}
+
+/// All genre ids and keys on the WriteActor connection, for canonical
+/// reconciliation without a per-genre query.
+pub async fn find_all_id_keys_on(
+    conn: &mut SqliteConnection,
+) -> Result<Vec<GenreIdKey>, ModelError> {
+    sqlx::query_as!(
+        GenreIdKey,
+        "SELECT id AS \"id!: GenreId\", key AS \"key!: String\" FROM genres"
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {
     sqlx::query_as!(
         Genre,
         "SELECT id AS \"id!: GenreId\", \
+                key AS \"key!: String\", \
                 name AS \"name!: String\", \
                 created_at AS \"created_at!: i64\", \
                 updated_at AS \"updated_at!: i64\" \
@@ -108,10 +130,27 @@ pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelEr
     .ok_or_else(|| ModelError::GenreNotFound(id.to_string()))
 }
 
+pub async fn find_by_key(pool: &SqlitePool, key: &str) -> Result<Option<Genre>, ModelError> {
+    sqlx::query_as!(
+        Genre,
+        "SELECT id AS \"id!: GenreId\", \
+                key AS \"key!: String\", \
+                name AS \"name!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+             FROM genres WHERE key = ?1",
+        key
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Genre>, ModelError> {
     sqlx::query_as!(
         Genre,
         "SELECT id AS \"id!: GenreId\", \
+                key AS \"key!: String\", \
                 name AS \"name!: String\", \
                 created_at AS \"created_at!: i64\", \
                 updated_at AS \"updated_at!: i64\" \
@@ -129,6 +168,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>
     sqlx::query_as!(
         Genre,
         "SELECT id AS \"id!: GenreId\", \
+                key AS \"key!: String\", \
                 name AS \"name!: String\", \
                 created_at AS \"created_at!: i64\", \
                 updated_at AS \"updated_at!: i64\" \
@@ -152,7 +192,7 @@ pub async fn find_by_names(
     }
     use sqlx::QueryBuilder;
     let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT id, name, created_at, updated_at FROM genres WHERE name IN (",
+        "SELECT id, key, name, created_at, updated_at FROM genres WHERE name IN (",
     );
     let mut separated = qb.separated(",");
     for name in names {
@@ -174,6 +214,7 @@ pub async fn find_genres_for_item(
     sqlx::query_as!(
         Genre,
         "SELECT g.id AS \"id!: GenreId\", \
+                g.key AS \"key!: String\", \
                 g.name AS \"name!: String\", \
                 g.created_at AS \"created_at!: i64\", \
                 g.updated_at AS \"updated_at!: i64\" \
@@ -197,6 +238,7 @@ pub async fn find_genres_for_show(
     sqlx::query_as!(
         Genre,
         "SELECT DISTINCT g.id AS \"id!: GenreId\", \
+                g.key AS \"key!: String\", \
                 g.name AS \"name!: String\", \
                 g.created_at AS \"created_at!: i64\", \
                 g.updated_at AS \"updated_at!: i64\" \
@@ -221,6 +263,7 @@ pub async fn find_genres_for_season(
     sqlx::query_as!(
         Genre,
         "SELECT DISTINCT g.id AS \"id!: GenreId\", \
+                g.key AS \"key!: String\", \
                 g.name AS \"name!: String\", \
                 g.created_at AS \"created_at!: i64\", \
                 g.updated_at AS \"updated_at!: i64\" \
@@ -249,7 +292,7 @@ pub async fn find_genres_for_items_batch(
     use sqlx::QueryBuilder;
 
     let mut builder = QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT mig.media_item_id, g.id, g.name, g.created_at, g.updated_at \
+        "SELECT mig.media_item_id, g.id, g.key, g.name, g.created_at, g.updated_at \
              FROM genres g \
              JOIN media_item_genres mig ON mig.genre_id = g.id \
              WHERE mig.media_item_id IN (",
@@ -264,6 +307,7 @@ pub async fn find_genres_for_items_batch(
     struct GenreJoin {
         media_item_id: ItemId,
         id: GenreId,
+        key: String,
         name: String,
         created_at: i64,
         updated_at: i64,
@@ -279,6 +323,7 @@ pub async fn find_genres_for_items_batch(
     for row in rows {
         map.entry(row.media_item_id).or_default().push(Genre {
             id: row.id,
+            key: row.key,
             name: row.name,
             created_at: row.created_at,
             updated_at: row.updated_at,

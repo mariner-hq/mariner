@@ -58,7 +58,11 @@ struct MbArtistCredit {
     name: Option<String>,
 }
 
-/// Detail response from `GET /ws/2/release-group/{mbid}?fmt=json&inc=artist-credits+ratings`.
+/// Detail response from `GET /ws/2/release-group/{mbid}?fmt=json&inc=artist-credits+ratings+genres`.
+///
+/// Source: <https://musicbrainz.org/doc/MusicBrainz_API> and
+/// <https://musicbrainz.org/doc/Genre> (`inc=genres` returns curated genre
+/// entries with an MBID, name, and vote count).
 #[derive(Debug, Deserialize)]
 struct MbReleaseGroupDetail {
     #[allow(dead_code)]
@@ -74,9 +78,9 @@ struct MbReleaseGroupDetail {
     artist_credit: Vec<MbArtistCredit>,
     #[serde(default)]
     rating: Option<MbRating>,
-    /// User-contributed freeform tags, used as genre labels.
+    /// Curated genre entries (`inc=genres`), with their MBIDs.
     #[serde(default)]
-    tags: Vec<MbTag>,
+    genres: Vec<MbGenre>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,7 +93,9 @@ struct MbRating {
 }
 
 #[derive(Debug, Deserialize)]
-struct MbTag {
+struct MbGenre {
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     name: Option<String>,
 }
@@ -313,7 +319,7 @@ impl MatchProvider for MusicBrainzProvider {
         let detail: MbReleaseGroupDetail = self
             .get_json(
                 &format!("release-group/{mbid}"),
-                &[("inc", "artist-credits+ratings+tags")],
+                &[("inc", "artist-credits+ratings+genres")],
             )
             .await
             .map_err(|e| match e {
@@ -345,13 +351,14 @@ impl MatchProvider for MusicBrainzProvider {
             .collect();
 
         let genres: Vec<ProviderGenre> = detail
-            .tags
+            .genres
             .into_iter()
-            .filter_map(|t| {
-                t.name.map(|name| ProviderGenre {
-                    provider_id: None,
+            .filter_map(|g| {
+                g.name.map(|name| ProviderGenre {
+                    provider_id: g.id,
                     name,
                     remote_ids: vec![],
+                    canonical_key: None,
                 })
             })
             .collect();
@@ -463,7 +470,14 @@ mod tests {
             "rating": {
                 "value": 4.5,
                 "votes-count": 1234
-            }
+            },
+            "genres": [
+                {
+                    "id": "0f7b6f0f-9e3f-4c74-9f3a-2c1a1b7d9f10",
+                    "name": "Alternative Rock",
+                    "count": 8
+                }
+            ]
         })
     }
 
@@ -724,6 +738,12 @@ mod tests {
         assert_eq!(metadata.release_date.as_deref(), Some("1991-09-24"));
         assert_eq!(metadata.vote_average, Some(4.5));
         assert_eq!(metadata.vote_count, Some(1234));
+        assert_eq!(metadata.genres.len(), 1);
+        assert_eq!(metadata.genres[0].name, "Alternative Rock");
+        assert_eq!(
+            metadata.genres[0].provider_id.as_deref(),
+            Some("0f7b6f0f-9e3f-4c74-9f3a-2c1a1b7d9f10")
+        );
     }
 
     #[tokio::test]

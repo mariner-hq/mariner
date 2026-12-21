@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: GenreId\", name AS \"name!: String\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM genres ORDER BY name",
+  "query": "SELECT g.id AS \"id!: GenreId\", g.key AS \"key!: String\", g.name AS \"name!: String\", g.created_at AS \"created_at!: i64\", g.updated_at AS \"updated_at!: i64\" FROM genres g JOIN media_item_genres mig ON mig.genre_id = g.id WHERE mig.media_item_id = ?1 ORDER BY g.name",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,19 @@
         }
       },
       {
-        "name": "name!: String",
+        "name": "key!: String",
         "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "genres",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "created_at!: i64",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "updated_at!: i64",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,14 +60,15 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "02c742dffe6540990c3bc22b585a34be08bcfb96c6098b676940d53fce91b1aa"
+  "hash": "e4130234267196cadc8bf0dbc3efe7f4af451301ed075c534391cfb2909a3304"
 }

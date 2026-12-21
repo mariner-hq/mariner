@@ -185,6 +185,9 @@ pub struct ProviderGenre {
     /// Cross-provider ids for this genre, usually empty because TMDb and TVDb
     /// use different genre numberings.
     pub remote_ids: Vec<ProviderRemoteId>,
+    /// Canonical key resolved by a provider that owns a stable native genre-id
+    /// map (e.g. TMDb). Other providers leave it `None` and resolve by name.
+    pub canonical_key: Option<String>,
 }
 
 /// A cast member credit returned by a provider.
@@ -412,11 +415,13 @@ mod tests {
             provider_id: Some("28".into()),
             name: "Action".into(),
             remote_ids: vec![],
+            canonical_key: None,
         };
         let b = ProviderGenre {
             provider_id: Some("28".into()),
             name: "Action".into(),
             remote_ids: vec![],
+            canonical_key: None,
         };
         assert_eq!(a, b);
     }

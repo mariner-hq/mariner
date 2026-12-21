@@ -314,6 +314,7 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
             provider_id: Some("28".into()),
             name: "Action".into(),
             remote_ids: vec![],
+            canonical_key: None,
         }],
         cast: vec![mariner_providers::ProviderCastMember {
             provider_id: Some("42".into()),
@@ -696,6 +697,7 @@ impl MatchProvider for ScriptedProvider {
                 provider_id: Some("g".into()),
                 name: "Drama".into(),
                 remote_ids: vec![],
+                canonical_key: None,
             }],
             ..Default::default()
         })

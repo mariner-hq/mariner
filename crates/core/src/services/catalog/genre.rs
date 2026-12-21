@@ -94,3 +94,60 @@ impl GenreService {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::UserId;
+    use crate::test_support;
+
+    /// Boot-synced catalog rows with no visible tags stay hidden from the list,
+    /// and a tagged catalog genre appears with its canonical key.
+    #[tokio::test]
+    async fn list_all_hides_zero_count_catalog_rows_until_tagged() {
+        let db = test_support::test_db().await;
+        mariner_db::write_actor::sync_genre_catalog(&db.pool)
+            .await
+            .expect("sync catalog");
+        let service = GenreService::new(db.pool.clone());
+        let viewer = Viewer::admin(UserId::new());
+
+        assert!(
+            service
+                .list_all(&viewer)
+                .await
+                .expect("empty list")
+                .is_empty(),
+            "zero-count catalog rows are not listed"
+        );
+
+        let lib = test_support::seed_library(
+            &db.handle,
+            "genre-list-test",
+            crate::LibraryType::Movie,
+            "",
+        )
+        .await;
+        let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/listed.mkv").await;
+        let action = mariner_db::models::genre::find_by_key(&db.pool, "action")
+            .await
+            .expect("find action")
+            .expect("action synced");
+        test_support::tag_genre(
+            &db.handle,
+            &mariner_db::models::genre::NewMediaItemGenre {
+                media_item_id: item.id,
+                genre_id: action.id,
+                created_at: test_support::now_secs(),
+            },
+        )
+        .await
+        .expect("tag action");
+
+        let list = service.list_all(&viewer).await.expect("list after tag");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].genre.key, "action");
+        assert_eq!(list[0].genre.name, "Action");
+        assert_eq!(list[0].item_count, 1);
+    }
+}
