@@ -229,6 +229,7 @@ impl MatchProvider for TvmazeProvider {
                     name,
                     provider_id: None,
                     remote_ids: vec![],
+                    canonical_key: None,
                 })
                 .collect(),
             remote_ids,

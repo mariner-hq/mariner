@@ -113,7 +113,8 @@ describe("titleCase", () => {
 describe("genreLabel", () => {
   it("selects the localized label by canonical key and falls back to the server name", () => {
     expect(genreLabel("science_fiction", "Science Fiction")).toBe("Science Fiction");
-    expect(genreLabel("shoegaze", "Shoegaze")).toBe("Shoegaze");
+    expect(genreLabel("open_shoegaze", "Shoegaze")).toBe("Shoegaze");
+    expect(genreLabel("open_neo_noir", "neo-noir")).toBe("Neo-noir");
   });
 
   it("has a label for every canonical key in every shipped locale", () => {

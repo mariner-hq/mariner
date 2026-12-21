@@ -4614,9 +4614,15 @@ export interface components {
             image_url?: string | null;
             /** Format: int64 */
             item_count: number;
-            /** @description Stable canonical taxonomy key (e.g. `science_fiction`). */
+            /**
+             * @description Stable canonical taxonomy key (e.g. `science_fiction`); open-tail
+             *     genres use a deterministic ASCII `open_*` key.
+             */
             key: string;
-            /** @description Canonical English display name; clients localize by `key`. */
+            /**
+             * @description Canonical English display name for catalog concepts (provider label
+             *     fallback for open-tail); clients localize by `key`.
+             */
             name: string;
             /** Format: int64 */
             updated_at: number;
@@ -4626,9 +4632,13 @@ export interface components {
             id: string;
             /**
              * @description Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it
-             *     to select their localized label; `name` is the canonical English name.
+             *     to select their localized label; open-tail genres use an `open_*` key.
              */
             key: string;
+            /**
+             * @description Canonical English display name for catalog concepts; for open-tail
+             *     genres, the provider's display label used as the English fallback.
+             */
             name: string;
         };
         /**

@@ -5,8 +5,10 @@ use super::*;
 pub struct GenreSummary {
     pub id: String,
     /// Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it
-    /// to select their localized label; `name` is the canonical English name.
+    /// to select their localized label; open-tail genres use an `open_*` key.
     pub key: String,
+    /// Canonical English display name for catalog concepts; for open-tail
+    /// genres, the provider's display label used as the English fallback.
     pub name: String,
 }
 
@@ -26,9 +28,11 @@ impl GenreSummary {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GenreResponse {
     pub id: String,
-    /// Stable canonical taxonomy key (e.g. `science_fiction`).
+    /// Stable canonical taxonomy key (e.g. `science_fiction`); open-tail
+    /// genres use a deterministic ASCII `open_*` key.
     pub key: String,
-    /// Canonical English display name; clients localize by `key`.
+    /// Canonical English display name for catalog concepts (provider label
+    /// fallback for open-tail); clients localize by `key`.
     pub name: String,
     pub item_count: i64,
     pub image_url: Option<String>,

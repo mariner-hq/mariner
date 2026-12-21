@@ -209,6 +209,7 @@ impl MatchProvider for ItunesProvider {
                 provider_id: None,
                 name,
                 remote_ids: vec![],
+                canonical_key: None,
             })
             .into_iter()
             .collect();

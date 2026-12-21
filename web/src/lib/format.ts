@@ -88,9 +88,11 @@ export function formatRemaining(runtimeMinutes: number, progress: number): strin
 }
 
 /** Localized genre label from the server's canonical key, falling back to the
- *  canonical English name for open-tail genres with no translation yet. */
+ *  English label for open-tail genres with no translation yet. All-lowercase
+ *  provider labels (e.g. "neo-noir") are title-cased for display. */
 export function genreLabel(key: string, name: string): string {
-  return localizedLabel(strings.genreNames, key, name);
+  const fallback = name === name.toLowerCase() ? titleCase(name) : name;
+  return localizedLabel(strings.genreNames, key, fallback);
 }
 
 export function crewRole(job: string): string {

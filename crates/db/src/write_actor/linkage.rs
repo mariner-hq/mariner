@@ -278,7 +278,14 @@ impl WriteActor {
 
         let members: Vec<GenreMember<'_>> = genres
             .iter()
-            .map(|g| (g.name.as_str(), g.provider_id.as_deref(), &g.remote_ids[..]))
+            .map(|g| {
+                (
+                    g.name.as_str(),
+                    g.provider_id.as_deref(),
+                    &g.remote_ids[..],
+                    g.canonical_key.as_deref(),
+                )
+            })
             .collect();
         let genre_ids = self.reconcile_genres(provider, &members).await?;
 
@@ -625,27 +632,66 @@ impl WriteActor {
         // One full read per batch (the table is small).
         let mut id_by_key: std::collections::HashMap<String, GenreId> =
             std::collections::HashMap::new();
-        for (id, key) in sqlx::query_as::<_, (String, String)>("SELECT id, key FROM genres")
-            .fetch_all(&mut self.conn)
-            .await?
-        {
-            id_by_key.insert(key, GenreId::parse_str(&id)?);
+        let mut known_ids: std::collections::HashSet<GenreId> = std::collections::HashSet::new();
+        for row in crate::models::genre::find_all_id_keys_on(&mut self.conn).await? {
+            known_ids.insert(row.id.clone());
+            id_by_key.insert(row.key, row.id);
         }
+
+        // Provider-native ids are identity: reuse any persisted binding before
+        // falling back to the catalog key.
+        let mut all_candidates: Vec<(String, String)> = Vec::new();
+        for (_, gid, remote_ids, _) in genres {
+            if let Some(g) = gid {
+                all_candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
+            }
+            for r in *remote_ids {
+                all_candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
+            }
+        }
+        let mut claimed = crate::models::provider_id::find_entity_ids_with_keys_on(
+            &mut self.conn,
+            crate::models::provider_id::ProviderIdEntity::Genre,
+            &all_candidates,
+        )
+        .await?;
 
         let mut genre_ids: Vec<GenreId> = Vec::with_capacity(genres.len());
         let mut new_rows: Vec<(GenreId, String, String)> = Vec::new();
 
-        for (name, gid, remote_ids) in genres {
-            let resolved = mariner_types::resolve_genre(provider, *gid, name);
-            let resolved_id = match id_by_key.get(&resolved.key) {
-                Some(existing) => existing.clone(),
+        for (name, gid, remote_ids, canonical_key_hint) in genres {
+            let mut candidates: Vec<(String, String)> = Vec::new();
+            if let Some(g) = gid {
+                candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
+            }
+            for r in *remote_ids {
+                candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
+            }
+            let bound_id = candidates
+                .iter()
+                .find_map(|(p, k)| claimed.get(&(p.clone(), k.clone())))
+                .and_then(|id| GenreId::parse_str(id).ok())
+                .filter(|id| known_ids.contains(id));
+
+            let resolved_id = match bound_id {
+                Some(existing) => existing,
                 None => {
-                    let new = GenreId::new();
-                    id_by_key.insert(resolved.key.clone(), new.clone());
-                    new_rows.push((new.clone(), resolved.key, resolved.name));
-                    new
+                    let resolved = mariner_types::resolve_genre(*canonical_key_hint, name);
+                    match id_by_key.get(&resolved.key) {
+                        Some(existing) => existing.clone(),
+                        None => {
+                            let new = GenreId::new();
+                            known_ids.insert(new.clone());
+                            id_by_key.insert(resolved.key.clone(), new.clone());
+                            new_rows.push((new.clone(), resolved.key, resolved.name));
+                            new
+                        }
+                    }
                 }
             };
+            for (p, k) in candidates {
+                claimed.insert((p, k), resolved_id.to_string());
+            }
             self.insert_entity_provider_ids(
                 "genre",
                 resolved_id.as_str(),

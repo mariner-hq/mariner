@@ -40,6 +40,45 @@ const TMDB_THUMB_BASE: &str = "https://image.tmdb.org/t/p/w342";
 /// Prefix that scopes movie ids, e.g. `tmdb-movie-550`.
 const PROVIDER_ID_MOVIE_PREFIX: &str = "tmdb-movie-";
 
+/// TMDb's published, language-independent movie/TV genre ids mapped to the
+/// canonical catalog keys. Movie and TV lists overlap only where the concept
+/// is the same; the shared ids are listed once.
+///
+/// Sources: <https://developer.themoviedb.org/reference/genre-movie-list> and
+/// <https://developer.themoviedb.org/reference/genre-tv-list>.
+fn tmdb_genre_key(id: i64) -> Option<&'static str> {
+    match id {
+        28 => Some("action"),
+        12 => Some("adventure"),
+        16 => Some("animation"),
+        35 => Some("comedy"),
+        80 => Some("crime"),
+        99 => Some("documentary"),
+        18 => Some("drama"),
+        10751 => Some("family"),
+        14 => Some("fantasy"),
+        36 => Some("history"),
+        27 => Some("horror"),
+        10402 => Some("music"),
+        9648 => Some("mystery"),
+        10749 => Some("romance"),
+        878 => Some("science_fiction"),
+        10770 => Some("tv_movie"),
+        53 => Some("thriller"),
+        10752 => Some("war"),
+        37 => Some("western"),
+        10759 => Some("action_adventure"),
+        10762 => Some("kids"),
+        10763 => Some("news"),
+        10764 => Some("reality"),
+        10765 => Some("sci_fi_fantasy"),
+        10766 => Some("soap"),
+        10767 => Some("talk"),
+        10768 => Some("war_politics"),
+        _ => None,
+    }
+}
+
 /// Prefix that scopes TV ids, e.g. `tmdb-tv-1396`.
 const PROVIDER_ID_TV_PREFIX: &str = "tmdb-tv-";
 
@@ -1351,6 +1390,7 @@ impl TmdbProvider {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
                         remote_ids: vec![],
+                        canonical_key: tmdb_genre_key(g.id).map(str::to_owned),
                     })
                     .collect();
 
@@ -1545,6 +1585,7 @@ impl TmdbProvider {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
                         remote_ids: vec![],
+                        canonical_key: tmdb_genre_key(g.id).map(str::to_owned),
                     })
                     .collect();
 
@@ -2175,6 +2216,15 @@ mod tests {
     use super::*;
     use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn tmdb_genre_ids_map_to_canonical_keys() {
+        assert_eq!(tmdb_genre_key(28), Some("action"));
+        assert_eq!(tmdb_genre_key(53), Some("thriller"));
+        assert_eq!(tmdb_genre_key(27), Some("horror"));
+        assert_eq!(tmdb_genre_key(10765), Some("sci_fi_fantasy"));
+        assert_eq!(tmdb_genre_key(999_999), None);
+    }
 
     fn example_movie_search_body() -> serde_json::Value {
         serde_json::json!({

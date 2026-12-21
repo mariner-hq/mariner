@@ -29,7 +29,7 @@ pub enum DbError {
     MigrationError(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     #[error("genre catalog sync failed: {0}")]
-    GenreCatalogSync(String),
+    GenreCatalogSync(#[from] crate::models::ModelError),
 
     #[error("foreign key enforcement is disabled (PRAGMA foreign_keys != 1)")]
     ForeignKeysDisabled,
@@ -264,9 +264,12 @@ async fn reconcile_legacy_baseline_checksums(pool: &SqlitePool) -> Result<(), Db
 async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
     reconcile_legacy_baseline_checksums(pool).await?;
     match MIGRATOR.run(pool).await {
+        // Reference data is materialized after the schema is current so fresh
+        // and upgraded databases start with the same compiled genre catalog.
+        // This runs during boot before the serial WriteActor is constructed.
         Ok(()) => crate::write_actor::sync_genre_catalog(pool)
             .await
-            .map_err(|e| DbError::GenreCatalogSync(e.to_string())),
+            .map_err(DbError::GenreCatalogSync),
         Err(e) => {
             // A checksum mismatch means an already-applied migration was edited
             // in place, or the database predates the consolidated baseline. Do not
@@ -496,18 +499,28 @@ mod tests {
         .await
         .expect("seed legacy genre provider binding");
 
-        MIGRATOR
-            .run(&pool)
+        // Exercise the real boot path (migrations followed by catalog sync).
+        run_migrations(&pool)
             .await
-            .expect("upgrade to current migrations");
+            .expect("upgrade to current migrations and sync the catalog");
 
-        let legacy_genres: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM genres")
+        let legacy_genres: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM genres WHERE id = 'legacy-genre'")
+                .fetch_one(&pool)
+                .await
+                .expect("count legacy genre after upgrade");
+        assert_eq!(
+            legacy_genres, 0,
+            "legacy genre vocabulary is rebuilt cleanly by the taxonomy migration"
+        );
+        let synced_genres: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM genres")
             .fetch_one(&pool)
             .await
             .expect("count genres after upgrade");
         assert_eq!(
-            legacy_genres, 0,
-            "legacy genre vocabulary is rebuilt cleanly by the taxonomy migration"
+            synced_genres as usize,
+            mariner_types::GENRE_CONCEPTS.len(),
+            "boot path materializes the compiled catalog"
         );
         let legacy_genre_bindings: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM provider_ids WHERE entity_type = 'genre'")

@@ -1368,6 +1368,7 @@ impl MatchProvider for TvdbProvider {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
                         remote_ids: vec![],
+                        canonical_key: None,
                     })
                     .collect();
 
@@ -1485,6 +1486,7 @@ impl MatchProvider for TvdbProvider {
                         provider_id: Some(g.id.to_string()),
                         name: g.name,
                         remote_ids: vec![],
+                        canonical_key: None,
                     })
                     .collect();
 

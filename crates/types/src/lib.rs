@@ -32,7 +32,7 @@ pub use enums::{
 pub use event_names::{DomainEventName, PartyEventName, PresenceEventName};
 pub use genre_catalog::{
     GENRE_CONCEPTS, GenreConcept, ResolvedGenre, canonical_key_for_name, concept_by_key,
-    genre_key_from_name, normalize_genre_name, resolve_genre, tmdb_genre_key,
+    normalize_genre_name, open_tail_genre_key, resolve_genre,
 };
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};

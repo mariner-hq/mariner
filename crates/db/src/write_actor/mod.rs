@@ -49,8 +49,13 @@ type PersonMember<'a> = (
     Option<&'a str>,
     &'a [ProviderRemoteId],
 );
-/// `(name, provider_id, remote_ids)`.
-type GenreMember<'a> = (&'a str, Option<&'a str>, &'a [ProviderRemoteId]);
+/// `(name, provider_id, remote_ids, canonical_key_hint)`.
+type GenreMember<'a> = (
+    &'a str,
+    Option<&'a str>,
+    &'a [ProviderRemoteId],
+    Option<&'a str>,
+);
 /// `(name, provider_id, slug)`.
 type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 

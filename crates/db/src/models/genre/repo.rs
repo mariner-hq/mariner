@@ -7,7 +7,7 @@ use crate::models::media_metadata::{
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use mariner_types::ContentRestriction;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 /// One representative artwork subject per genre: items are preferred over shows,
 /// and the pick orders by the entity id's random tail — stable across reloads,
@@ -90,6 +90,27 @@ fn push_genre_id_list(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId])
     for id in genre_ids {
         separated.push_bind(id);
     }
+}
+
+/// Row shape for the write path's one-shot genre key index.
+#[derive(Debug, sqlx::FromRow)]
+pub struct GenreIdKey {
+    pub id: GenreId,
+    pub key: String,
+}
+
+/// All genre ids and keys on the WriteActor connection, for canonical
+/// reconciliation without a per-genre query.
+pub async fn find_all_id_keys_on(
+    conn: &mut SqliteConnection,
+) -> Result<Vec<GenreIdKey>, ModelError> {
+    sqlx::query_as!(
+        GenreIdKey,
+        "SELECT id AS \"id!: GenreId\", key AS \"key!: String\" FROM genres"
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {

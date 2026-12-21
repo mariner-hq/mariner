@@ -14302,11 +14302,11 @@
           },
           "key": {
             "type": "string",
-            "description": "Stable canonical taxonomy key (e.g. `science_fiction`)."
+            "description": "Stable canonical taxonomy key (e.g. `science_fiction`); open-tail\ngenres use a deterministic ASCII `open_*` key."
           },
           "name": {
             "type": "string",
-            "description": "Canonical English display name; clients localize by `key`."
+            "description": "Canonical English display name for catalog concepts (provider label\nfallback for open-tail); clients localize by `key`."
           },
           "updated_at": {
             "type": "integer",
@@ -14328,10 +14328,11 @@
           },
           "key": {
             "type": "string",
-            "description": "Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it\nto select their localized label; `name` is the canonical English name."
+            "description": "Stable canonical taxonomy key (e.g. `science_fiction`). Clients use it\nto select their localized label; open-tail genres use an `open_*` key."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Canonical English display name for catalog concepts; for open-tail\ngenres, the provider's display label used as the English fallback."
           }
         }
       },

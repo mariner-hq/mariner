@@ -495,6 +495,7 @@ async fn write_genres_dedups_cross_provider_spellings() {
             provider_id: Some(provider_id.to_owned()),
             name: name.to_owned(),
             remote_ids: vec![],
+            canonical_key: None,
         }]
     };
 
@@ -554,11 +555,13 @@ async fn write_genres_mixed_provider_language_order_yields_one_canonical_row() {
             provider_id: Some("28".to_owned()),
             name: "حركة".to_owned(),
             remote_ids: vec![],
+            canonical_key: Some("action".to_owned()),
         },
         ProviderGenre {
             provider_id: Some("53".to_owned()),
             name: "إثارة".to_owned(),
             remote_ids: vec![],
+            canonical_key: Some("thriller".to_owned()),
         },
     ];
     let tvdb = vec![
@@ -566,11 +569,13 @@ async fn write_genres_mixed_provider_language_order_yields_one_canonical_row() {
             provider_id: Some("19".to_owned()),
             name: "Action".to_owned(),
             remote_ids: vec![],
+            canonical_key: None,
         },
         ProviderGenre {
             provider_id: Some("20".to_owned()),
             name: "Thriller".to_owned(),
             remote_ids: vec![],
+            canonical_key: None,
         },
     ];
 
@@ -623,6 +628,59 @@ async fn write_genres_mixed_provider_language_order_yields_one_canonical_row() {
         bindings, 4,
         "each provider flavour bound to its canonical row"
     );
+}
+
+/// A persisted provider-id binding wins over a changed provider label, so an
+/// open-tail genre keeps one canonical row across renames/languages.
+#[tokio::test]
+async fn write_genres_reuses_provider_binding_when_label_changes() {
+    let (mut actor, _handle) = new_test_actor().await;
+
+    let item_id = ItemId::new();
+    sqlx::query(
+        "INSERT INTO media_items (id, library_id, path, created_at, updated_at) \
+         VALUES (?1, 'lib-tv', '/tv/show/rename.mkv', 1, 1)",
+    )
+    .bind(item_id.to_string())
+    .execute(&mut actor.conn)
+    .await
+    .expect("insert media item for genre binding test");
+
+    let first = vec![ProviderGenre {
+        provider_id: Some("mb-genre-777".to_owned()),
+        name: "Neo-Noir".to_owned(),
+        remote_ids: vec![],
+        canonical_key: None,
+    }];
+    let renamed = vec![ProviderGenre {
+        provider_id: Some("mb-genre-777".to_owned()),
+        name: "Neo Noir Cinema".to_owned(),
+        remote_ids: vec![],
+        canonical_key: None,
+    }];
+
+    actor
+        .write_genres(item_id.clone(), "musicbrainz", &first)
+        .await
+        .expect("first enrichment");
+    actor
+        .write_genres(item_id.clone(), "musicbrainz", &renamed)
+        .await
+        .expect("renamed enrichment");
+
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM genres ORDER BY key")
+        .fetch_all(&mut actor.conn)
+        .await
+        .expect("read genres");
+    assert_eq!(rows.len(), 1, "one provider id keeps one genre row");
+    assert_eq!(rows[0].1, "Neo-Noir", "first-seen label is retained");
+
+    let bindings: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM provider_ids WHERE entity_type = 'genre'")
+            .fetch_one(&mut actor.conn)
+            .await
+            .expect("count provider bindings");
+    assert_eq!(bindings, 1, "binding stays on the reused row");
 }
 
 async fn new_test_actor() -> (WriteActor, WriteActorHandle) {

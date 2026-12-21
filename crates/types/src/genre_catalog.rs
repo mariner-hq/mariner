@@ -175,55 +175,34 @@ pub fn normalize_genre_name(name: &str) -> String {
     out
 }
 
-/// Deterministic slug key for a genre name outside the catalog.
-pub fn genre_key_from_name(name: &str) -> String {
+/// Deterministic, API-safe key for a genre outside the compiled catalog.
+///
+/// Open-tail keys are namespaced `open_` so they can never collide with a
+/// catalog key. ASCII labels keep a readable slug (`open_shoegaze`); labels
+/// containing non-ASCII characters fall back to a deterministic FNV-1a hash so
+/// the key stays ASCII and URL-safe; empty labels share `open_unknown`.
+pub fn open_tail_genre_key(name: &str) -> String {
     let normalized = normalize_genre_name(name);
-    let key = normalized.replace(' ', "_");
-    if key.is_empty() {
-        "unknown".to_owned()
-    } else {
-        key
+    if normalized.is_empty() {
+        return "open_unknown".to_owned();
     }
+    if normalized
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == ' ')
+    {
+        return format!("open_{}", normalized.replace(' ', "_"));
+    }
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in normalized.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("open_{hash:016x}")
 }
 
 /// Look up a catalog concept by its stable key.
 pub fn concept_by_key(key: &str) -> Option<&'static GenreConcept> {
     GENRE_CONCEPTS.iter().find(|concept| concept.key == key)
-}
-
-/// TMDb's published language-independent genre ids. Movie and TV ids overlap
-/// only where the concept is the same; the shared ids are listed once.
-pub fn tmdb_genre_key(provider_id: &str) -> Option<&'static str> {
-    match provider_id {
-        "28" => Some("action"),
-        "12" => Some("adventure"),
-        "16" => Some("animation"),
-        "35" => Some("comedy"),
-        "80" => Some("crime"),
-        "99" => Some("documentary"),
-        "18" => Some("drama"),
-        "10751" => Some("family"),
-        "14" => Some("fantasy"),
-        "36" => Some("history"),
-        "27" => Some("horror"),
-        "10402" => Some("music"),
-        "9648" => Some("mystery"),
-        "10749" => Some("romance"),
-        "878" => Some("science_fiction"),
-        "10770" => Some("tv_movie"),
-        "53" => Some("thriller"),
-        "10752" => Some("war"),
-        "37" => Some("western"),
-        "10759" => Some("action_adventure"),
-        "10762" => Some("kids"),
-        "10763" => Some("news"),
-        "10764" => Some("reality"),
-        "10765" => Some("sci_fi_fantasy"),
-        "10766" => Some("soap"),
-        "10767" => Some("talk"),
-        "10768" => Some("war_politics"),
-        _ => None,
-    }
 }
 
 /// Map a canonical English display name (or a known spelling variant) to a
@@ -246,16 +225,15 @@ pub fn canonical_key_for_name(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Resolve one provider genre to its canonical key and canonical English name.
-/// Catalog concepts always resolve to their stable key regardless of provider
-/// enrichment language; anything outside the catalog becomes an open-tail
-/// concept keyed by its normalized name.
-pub fn resolve_genre(provider: &str, provider_id: Option<&str>, name: &str) -> ResolvedGenre {
-    if provider.eq_ignore_ascii_case("tmdb")
-        && let Some(provider_id) = provider_id
-        && let Some(key) = tmdb_genre_key(provider_id)
-        && let Some(concept) = concept_by_key(key)
-    {
+/// Resolve one provider genre to its canonical key and display name.
+///
+/// A provider that maps its own stable native ids supplies the matching
+/// catalog key as a hint; otherwise the normalized canonical name is matched.
+/// Anything outside the catalog becomes an open-tail concept: its key is the
+/// deterministic `open_*` key and its display name is the provider's trimmed
+/// label (used as the English fallback until a translation exists).
+pub fn resolve_genre(canonical_key_hint: Option<&str>, name: &str) -> ResolvedGenre {
+    if let Some(concept) = canonical_key_hint.and_then(concept_by_key) {
         return ResolvedGenre {
             key: concept.key.to_owned(),
             name: concept.name.to_owned(),
@@ -270,14 +248,14 @@ pub fn resolve_genre(provider: &str, provider_id: Option<&str>, name: &str) -> R
         };
     }
     let trimmed = name.trim();
-    let canonical_name = if trimmed.is_empty() {
+    let display_name = if trimmed.is_empty() {
         "Unknown".to_owned()
     } else {
         trimmed.to_owned()
     };
     ResolvedGenre {
-        key: genre_key_from_name(&canonical_name),
-        name: canonical_name,
+        key: open_tail_genre_key(&display_name),
+        name: display_name,
     }
 }
 
@@ -300,20 +278,20 @@ mod tests {
     }
 
     #[test]
-    fn tmdb_ids_resolve_independently_of_localized_name() {
+    fn provider_id_hint_resolves_independently_of_localized_name() {
         assert_eq!(
-            resolve_genre("tmdb", Some("28"), "حركة").key,
+            resolve_genre(Some("action"), "حركة").key,
             "action",
-            "TMDb id 28 is Action even with an Arabic display name"
+            "a provider-mapped id is Action even with an Arabic display name"
         );
         assert_eq!(
-            resolve_genre("tmdb", Some("53"), "إثارة").key,
+            resolve_genre(Some("thriller"), "إثارة").key,
             "thriller",
-            "Arabic إثارة is TMDb Thriller, not Horror"
+            "Arabic إثارة is Thriller, not Horror"
         );
-        assert_eq!(resolve_genre("tmdb", Some("27"), "Horror").key, "horror");
+        assert_eq!(resolve_genre(Some("horror"), "Horror").key, "horror");
         assert_eq!(
-            resolve_genre("tmdb", Some("10765"), "Sci-Fi & Fantasy").key,
+            resolve_genre(Some("sci_fi_fantasy"), "Sci-Fi & Fantasy").key,
             "sci_fi_fantasy"
         );
     }
@@ -321,36 +299,46 @@ mod tests {
     #[test]
     fn names_and_spelling_variants_resolve_cross_provider() {
         assert_eq!(
-            resolve_genre("tvdb", Some("120"), "Science-Fiction").key,
+            resolve_genre(None, "Science-Fiction").key,
             "science_fiction"
         );
         assert_eq!(
-            resolve_genre("tvmaze", None, "Science Fiction").key,
+            resolve_genre(None, "Science Fiction").key,
             "science_fiction"
         );
-        assert_eq!(resolve_genre("tvdb", None, "Sci-Fi").key, "science_fiction");
+        assert_eq!(resolve_genre(None, "Sci-Fi").key, "science_fiction");
     }
 
     #[test]
     fn provider_specific_genres_become_open_tail_concepts() {
-        let ext = resolve_genre("tvdb", Some("42"), "Mini-Series");
-        assert_eq!(ext.key, "mini_series");
-        assert_eq!(ext.name, "Mini-Series");
+        let ascii = resolve_genre(None, "Shoegaze");
+        assert_eq!(ascii.key, "open_shoegaze");
+        assert_eq!(ascii.name, "Shoegaze");
 
-        let music = resolve_genre("musicbrainz", None, "Shoegaze");
-        assert_eq!(music.key, "shoegaze");
-        assert_eq!(music.name, "Shoegaze");
+        let arabic = resolve_genre(None, "حركة");
+        assert!(arabic.key.starts_with("open_"));
+        assert!(
+            arabic
+                .key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        );
+        assert_eq!(arabic.name, "حركة");
+
+        let empty = resolve_genre(None, "   ");
+        assert_eq!(empty.key, "open_unknown");
+        assert_eq!(empty.name, "Unknown");
     }
 
     #[test]
-    fn concepts_keep_distinct_provider_specific_genres_separate() {
+    fn catalog_concepts_keep_similar_provider_specific_genres_separate() {
         assert_ne!(
-            resolve_genre("tvdb", None, "Suspense").key,
-            resolve_genre("tvdb", None, "Thriller").key
+            resolve_genre(None, "Suspense").key,
+            resolve_genre(None, "Thriller").key
         );
         assert_ne!(
-            resolve_genre("tvdb", None, "Anime").key,
-            resolve_genre("tvdb", None, "Animation").key
+            resolve_genre(None, "Anime").key,
+            resolve_genre(None, "Animation").key
         );
     }
 }

@@ -219,7 +219,7 @@ async fn tag_item_with_genre() {
         .await
         .expect("find genres");
     assert_eq!(genres.len(), 1);
-    assert_eq!(genres[0].name, "Sci-Fi");
+    assert_eq!(genres[0].name, "Science Fiction");
 }
 
 #[tokio::test]
@@ -688,7 +688,7 @@ async fn find_by_names_returns_existing_genres() {
     let _g1 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
-            key: mariner_types::genre_key_from_name("action"),
+            key: mariner_types::resolve_genre(None, "action").key,
             name: "action".into(),
             created_at: t,
             updated_at: t,
@@ -700,7 +700,7 @@ async fn find_by_names_returns_existing_genres() {
     let _g2 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
-            key: mariner_types::genre_key_from_name("drama"),
+            key: mariner_types::resolve_genre(None, "drama").key,
             name: "drama".into(),
             created_at: t,
             updated_at: t,
@@ -734,13 +734,13 @@ async fn insert_batch_creates_multiple_genres() {
 
     let genres = vec![
         NewGenre {
-            key: mariner_types::genre_key_from_name("sci-fi"),
+            key: mariner_types::resolve_genre(None, "sci-fi").key,
             name: "sci-fi".into(),
             created_at: t,
             updated_at: t,
         },
         NewGenre {
-            key: mariner_types::genre_key_from_name("horror"),
+            key: mariner_types::resolve_genre(None, "horror").key,
             name: "horror".into(),
             created_at: t,
             updated_at: t,
@@ -782,7 +782,7 @@ async fn tag_items_batch_tags_multiple_genres() {
     let g1 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
-            key: mariner_types::genre_key_from_name("tag-a"),
+            key: mariner_types::resolve_genre(None, "tag-a").key,
             name: "tag-a".into(),
             created_at: t,
             updated_at: t,
@@ -793,7 +793,7 @@ async fn tag_items_batch_tags_multiple_genres() {
     let g2 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
-            key: mariner_types::genre_key_from_name("tag-b"),
+            key: mariner_types::resolve_genre(None, "tag-b").key,
             name: "tag-b".into(),
             created_at: t,
             updated_at: t,
@@ -846,7 +846,7 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     let stale = test_support::insert_genre(
         &db.handle,
         &NewGenre {
-            key: mariner_types::genre_key_from_name("stale"),
+            key: mariner_types::resolve_genre(None, "stale").key,
             name: "stale".into(),
             created_at: t,
             updated_at: t,
@@ -882,7 +882,7 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     let new_genres: Vec<NewGenre> = names
         .iter()
         .map(|n| NewGenre {
-            key: mariner_types::genre_key_from_name(n),
+            key: mariner_types::resolve_genre(None, n).key,
             name: n.clone(),
             created_at: t,
             updated_at: t,

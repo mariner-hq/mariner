@@ -406,7 +406,8 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["id"], genre.id.to_string());
-        assert_eq!(body["name"], "Sci-Fi");
+        assert_eq!(body["name"], "Science Fiction");
+        assert_eq!(body["key"], "science_fiction");
         assert_eq!(body["item_count"], 1);
     }
 

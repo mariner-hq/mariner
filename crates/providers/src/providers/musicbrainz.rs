@@ -358,6 +358,7 @@ impl MatchProvider for MusicBrainzProvider {
                     provider_id: g.id,
                     name,
                     remote_ids: vec![],
+                    canonical_key: None,
                 })
             })
             .collect();

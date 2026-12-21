@@ -18,35 +18,37 @@ pub async fn sync_genre_catalog(pool: &SqlitePool) -> Result<(), ModelError> {
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     for concept in GENRE_CONCEPTS {
-        let existing: Option<String> = sqlx::query_scalar("SELECT id FROM genres WHERE key = ?1")
-            .bind(concept.key)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        let existing: Option<String> =
+            sqlx::query_scalar!("SELECT id FROM genres WHERE key = ?1", concept.key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+                .flatten();
         match existing {
             Some(id) => {
-                sqlx::query(
+                sqlx::query!(
                     "UPDATE genres SET name = ?1, updated_at = ?2 \
-                     WHERE id = ?3 AND name != ?1",
+                     WHERE id = ?3 AND name != ?4",
+                    concept.name,
+                    now,
+                    id,
+                    concept.name,
                 )
-                .bind(concept.name)
-                .bind(now)
-                .bind(&id)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
             }
             None => {
                 let id = GenreId::new();
-                sqlx::query(
+                sqlx::query!(
                     "INSERT INTO genres (id, key, name, created_at, updated_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5)",
+                    id.as_str(),
+                    concept.key,
+                    concept.name,
+                    now,
+                    now,
                 )
-                .bind(id.as_str())
-                .bind(concept.key)
-                .bind(concept.name)
-                .bind(now)
-                .bind(now)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
