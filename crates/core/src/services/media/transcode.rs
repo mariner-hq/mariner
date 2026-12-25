@@ -1839,7 +1839,7 @@ mod tests {
             .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
             .await
             .expect("spawn");
-        let pid = lease.pid().expect("pid");
+        let _pid = lease.pid().expect("pid");
         let err = lease
             .start_stream()
             .await
@@ -1857,7 +1857,7 @@ mod tests {
         {
             let mut gone = false;
             for _ in 0..100 {
-                if !Path::new(&format!("/proc/{pid}")).exists() {
+                if !Path::new(&format!("/proc/{_pid}")).exists() {
                     gone = true;
                     break;
                 }
@@ -1889,7 +1889,7 @@ mod tests {
             .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
             .await
             .expect("spawn");
-        let pid = lease.pid().expect("pid");
+        let _pid = lease.pid().expect("pid");
         let started = std::time::Instant::now();
         let err = tokio::time::timeout(std::time::Duration::from_secs(3), lease.start_stream())
             .await
@@ -1912,7 +1912,7 @@ mod tests {
         {
             let mut gone = false;
             for _ in 0..100 {
-                if !Path::new(&format!("/proc/{pid}")).exists() {
+                if !Path::new(&format!("/proc/{_pid}")).exists() {
                     gone = true;
                     break;
                 }
@@ -1986,7 +1986,7 @@ mod tests {
             .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
             .await
             .expect("spawn");
-        let pid = lease.pid().expect("pid");
+        let _pid = lease.pid().expect("pid");
         let mut stream = lease.start_stream().await.expect("first chunk ready");
         use futures_util::StreamExt as _;
         let first = stream
@@ -2004,7 +2004,7 @@ mod tests {
         {
             let mut gone = false;
             for _ in 0..100 {
-                if !Path::new(&format!("/proc/{pid}")).exists() {
+                if !Path::new(&format!("/proc/{_pid}")).exists() {
                     gone = true;
                     break;
                 }
