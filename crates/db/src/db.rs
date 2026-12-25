@@ -448,6 +448,12 @@ mod tests {
         let seeded =
             crate::test_support::seed_library(&handle, "Upgrade", crate::LibraryType::Movie, "")
                 .await;
+        let viewer = crate::test_support::seed_user(&handle, "viewer", false).await;
+        let movie = crate::test_support::seed_media_item(&handle, &seeded.id, "/upgrade.mp4").await;
+        let saved = crate::test_support::seed_playback_state(
+            &handle, &pool, &viewer.id, &movie.id, 12.5, 100.0,
+        )
+        .await;
         handle.shutdown();
         let _ = actor_task.await;
 
@@ -503,6 +509,13 @@ mod tests {
         run_migrations(&pool)
             .await
             .expect("upgrade to current migrations and sync the catalog");
+
+        let snapshot = models::playback_state::snapshot(&pool, &viewer.id, &movie.id)
+            .await
+            .expect("read migrated playback");
+        assert_eq!(snapshot.state, Some(saved));
+        assert_eq!(snapshot.revision, 1);
+        assert!(snapshot.receipt.is_none());
 
         let legacy_genres: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM genres WHERE id = 'legacy-genre'")

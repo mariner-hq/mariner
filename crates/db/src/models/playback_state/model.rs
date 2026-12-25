@@ -2,6 +2,29 @@
 
 use crate::{ItemId, LibraryId, PlaybackStateId, UserId};
 
+#[derive(Debug)]
+pub struct PlaybackSnapshot {
+    pub revision: i64,
+    pub receipt: Option<String>,
+    pub state: Option<PlaybackState>,
+}
+
+#[derive(Debug)]
+pub enum PlaybackChange {
+    Save {
+        params: UpsertPlaybackState,
+        replay: bool,
+    },
+    Reset(UserId, ItemId),
+}
+
+#[derive(Debug)]
+pub struct PlaybackMutation {
+    pub expected_revision: i64,
+    pub receipt: String,
+    pub change: PlaybackChange,
+}
+
 /// One resume row per (user, media item) pair. Both foreign keys cascade on
 /// delete: a position has no identity of its own beyond the pair.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]

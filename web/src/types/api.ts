@@ -1805,6 +1805,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/playback-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Discover playback sync by reading an accessible item: version 1, outcome `current`.
+         *     Missing progress returns a null state, not a 404. Treat unsupported versions as read-only.
+         */
+        get: operations["get_playback_sync"];
+        /**
+         * Save against the observed revision. Progress cannot undo completion: use replay
+         *     against a known completion or reset to clear history. Probed duration wins;
+         *     below 5% is ignored, at least 95% completes. An identical last accepted mutation
+         *     returns duplicate; stale or unsafe writes return conflict. Consume the returned
+         *     snapshot, never rebase an obsolete mutation. Ordering ignores device clocks.
+         */
+        put: operations["put_playback_sync"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/stream": {
         parameters: {
             query?: never;
@@ -5883,6 +5910,48 @@ export interface components {
             position_seconds: number;
             /** Format: int64 */
             updated_at: number;
+        };
+        /** @enum {string} */
+        PlaybackSyncIntent: "progress" | "replay" | "reset";
+        /** @enum {string} */
+        PlaybackSyncOutcome: "current" | "applied" | "conflict" | "duplicate" | "below_floor";
+        PlaybackSyncRequest: {
+            /**
+             * Format: int64
+             * @description Omit only for progress on a never-recorded item.
+             */
+            base_revision?: number | null;
+            /**
+             * Format: double
+             * @description Required for progress and replay; omit for reset.
+             */
+            duration_seconds?: number | null;
+            intent: components["schemas"]["PlaybackSyncIntent"];
+            /**
+             * Format: uuid
+             * @description Fresh UUID per immutable mutation. Retry with exactly the same inputs.
+             */
+            mutation_id: string;
+            /**
+             * Format: double
+             * @description Required for progress and replay; omit for reset.
+             */
+            position_seconds?: number | null;
+        };
+        /** @description The current authenticated viewer's authoritative playback snapshot. */
+        PlaybackSyncResponse: {
+            outcome: components["schemas"]["PlaybackSyncOutcome"];
+            /**
+             * Format: int64
+             * @description Zero only if never recorded. Resets also advance this fence.
+             */
+            revision: number;
+            state: null | components["schemas"]["PlaybackStateResponse"];
+            /**
+             * Format: int32
+             * @description Protocol version. Clients must recognize this before attempting sync writes.
+             */
+            version: number;
         };
         /** @description Request body for a playback-position update (PUT.../playback-state). */
         PlaybackUpdateRequest: {
@@ -11960,6 +12029,105 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    get_playback_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Viewer snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSyncResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or inaccessible item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid item id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_playback_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Applied, duplicate, conflict or below_floor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSyncResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or inaccessible item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body exceeds 4096 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id, mutation or seconds */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

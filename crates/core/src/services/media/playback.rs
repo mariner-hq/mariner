@@ -15,6 +15,9 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
+mod sync;
+pub use sync::{PlaybackIntent, PlaybackSync, SyncOutcome, SyncRequest};
+
 /// A position at or above this fraction counts as completed — the usual
 /// credits-skipping convention, not 100%.
 pub const COMPLETION_THRESHOLD: f64 = 0.95;
@@ -134,6 +137,31 @@ impl PlaybackService {
         self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
             .await?;
 
+        let Some(params) = self
+            .position_update(&user_id, &media_item_id, position_seconds, duration_seconds)
+            .await?
+        else {
+            return Ok(PositionUpdate::BelowFloor);
+        };
+        let state = playback_state::upsert(&self.pool, self.wa()?, &params).await?;
+        tracing::debug!(
+            user_id = %user_id,
+            item_id = %media_item_id,
+            position_seconds = state.position_seconds,
+            duration_seconds = state.duration_seconds,
+            completed = state.completed,
+            "playback position saved"
+        );
+        Ok(PositionUpdate::Saved(state))
+    }
+
+    async fn position_update(
+        &self,
+        user_id: &UserId,
+        media_item_id: &ItemId,
+        position_seconds: f64,
+        duration_seconds: f64,
+    ) -> Result<Option<UpsertPlaybackState>, ServiceError> {
         // Prefer the probed duration and clamp the position to it, so a stale
         // client can never write position > duration.
         let probed_duration =
@@ -159,37 +187,20 @@ impl PlaybackService {
         let position = position_seconds.min(effective_duration);
 
         if position < IGNORE_FLOOR * effective_duration {
-            return Ok(PositionUpdate::BelowFloor);
+            return Ok(None);
         }
 
         let completed = position >= COMPLETION_THRESHOLD * effective_duration;
         let updated_at = util::now_secs()?;
 
-        let state = playback_state::upsert(
-            &self.pool,
-            self.wa()?,
-            &UpsertPlaybackState {
-                user_id: user_id.clone(),
-                media_item_id: media_item_id.clone(),
-                position_seconds: position,
-                duration_seconds: effective_duration,
-                completion: CompletionUpdate::Set(completed),
-                updated_at,
-            },
-        )
-        .await?;
-
-        // Debug, not info: players call this every ~10s and would drown the log.
-        tracing::debug!(
-            user_id = %user_id,
-            item_id = %media_item_id,
-            position_seconds = position,
-            duration_seconds = effective_duration,
-            completed = completed,
-            "playback position saved"
-        );
-
-        Ok(PositionUpdate::Saved(state))
+        Ok(Some(UpsertPlaybackState {
+            user_id: user_id.clone(),
+            media_item_id: media_item_id.clone(),
+            position_seconds: position,
+            duration_seconds: effective_duration,
+            completion: CompletionUpdate::Set(completed),
+            updated_at,
+        }))
     }
 
     /// The saved resume state for a (user, item) pair, if any. Streaming tasks
@@ -740,7 +751,7 @@ mod tests {
         let restarted = service
             .start_session(
                 ctx.user_id.clone(),
-                item_id,
+                item_id.clone(),
                 PlaybackSessionOptions {
                     position_seconds: 0.0,
                     duration_seconds: DURATION,
@@ -752,6 +763,12 @@ mod tests {
             .expect("restart");
         assert_eq!(restarted.position_seconds, 0.0);
         assert!(!restarted.completed);
+        let snapshot = service
+            .reconcile(ctx.user_id, item_id, true, None, None)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.revision, 2);
+        assert_eq!(snapshot.state, Some(restarted));
     }
 
     #[tokio::test]
@@ -856,6 +873,30 @@ mod tests {
                 .expect("rewatch completion"),
         );
         assert_eq!(rewatch.play_count, 2, "a rewatch counts as a second play");
+
+        // An offline rewatch may coalesce directly to a completion without
+        // an intermediate progress write. Retrying it must not count twice.
+        for expected in [SyncOutcome::Applied, SyncOutcome::Duplicate] {
+            let request = SyncRequest {
+                base_revision: Some(4),
+                mutation_id: "8a28342c-21b9-4ad3-93ca-3bc551016f54".into(),
+                intent: PlaybackIntent::Replay,
+                position_seconds: Some(950.0),
+                duration_seconds: Some(DURATION),
+            };
+            let response = service
+                .reconcile(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    true,
+                    None,
+                    Some(request),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.outcome, expected);
+            assert_eq!(response.state.unwrap().play_count, 3);
+        }
     }
 
     #[tokio::test]
@@ -1783,6 +1824,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_receipt_survives_restart_and_is_scoped_to_the_viewer() {
+        let mut ctx = setup().await;
+        let item = insert_movie_item(&ctx.handle, ctx.t, "restart_sync").await;
+        let other = test_support::seed_user(&ctx.handle, "second", true).await;
+        let request = || {
+            Some(SyncRequest {
+                base_revision: Some(0),
+                mutation_id: "cf088396-c393-49ef-a278-bf072c34974c".into(),
+                intent: PlaybackIntent::Progress,
+                position_seconds: Some(95.0),
+                duration_seconds: Some(100.0),
+            })
+        };
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let result = service
+            .reconcile(ctx.user_id.clone(), item.clone(), true, None, request())
+            .await
+            .unwrap();
+        assert_eq!(result.outcome, SyncOutcome::Applied);
+        let unseen = service
+            .reconcile(other.id, item.clone(), true, None, None)
+            .await
+            .unwrap();
+        assert_eq!(unseen.revision, 0);
+        assert!(unseen.state.is_none());
+        ctx._db.shutdown().await;
+        let pool = mariner_db::db::init_pool(&ctx._db.db_path()).await.unwrap();
+        // A lost response must be recoverable from disk alone.
+        let retry = PlaybackService::new(pool)
+            .reconcile(ctx.user_id, item, true, None, request())
+            .await
+            .unwrap();
+        assert_eq!(retry.outcome, SyncOutcome::Duplicate);
+        assert_eq!(retry.revision, 1);
+        assert_eq!(retry.state.unwrap().play_count, 1);
+    }
+
+    #[tokio::test]
     async fn update_position_and_get_state_reject_ungranted_library_items() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
@@ -1792,6 +1871,12 @@ mod tests {
             test_support::seed_media_item(&ctx.handle, &lib.id, "/movies/ungranted.mkv").await;
 
         // No grant: the item surfaces as not found, exactly like a missing item.
+        assert!(matches!(
+            service
+                .reconcile(ctx.user_id.clone(), item.id.clone(), false, None, None)
+                .await,
+            Err(ServiceError::Repository(ModelError::MediaItemNotFound(_)))
+        ));
         let err = service
             .update_position(
                 ctx.user_id.clone(),

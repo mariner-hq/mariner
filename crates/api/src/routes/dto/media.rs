@@ -350,6 +350,47 @@ impl SubtitleDownloadRequest {
     }
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackSyncOutcome {
+    Current,
+    Applied,
+    Conflict,
+    Duplicate,
+    BelowFloor,
+}
+
+/// The current authenticated viewer's authoritative playback snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlaybackSyncResponse {
+    /// Protocol version. Clients must recognize this before attempting sync writes.
+    pub version: i32,
+    /// Zero only if never recorded. Resets also advance this fence.
+    pub revision: i64,
+    /// Null for no state; a nonzero revision then denotes a reset.
+    #[schema(required)]
+    pub state: Option<PlaybackStateResponse>,
+    pub outcome: PlaybackSyncOutcome,
+}
+
+impl PlaybackSyncResponse {
+    pub fn from_sync(sync: &mariner_core::services::playback::PlaybackSync) -> Self {
+        use mariner_core::services::playback::SyncOutcome;
+        Self {
+            version: 1,
+            revision: sync.revision,
+            state: sync.state.as_ref().map(PlaybackStateResponse::from_state),
+            outcome: match sync.outcome {
+                SyncOutcome::Current => PlaybackSyncOutcome::Current,
+                SyncOutcome::Applied => PlaybackSyncOutcome::Applied,
+                SyncOutcome::Conflict => PlaybackSyncOutcome::Conflict,
+                SyncOutcome::Duplicate => PlaybackSyncOutcome::Duplicate,
+                SyncOutcome::BelowFloor => PlaybackSyncOutcome::BelowFloor,
+            },
+        }
+    }
+}
+
 /// A playback resume state as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PlaybackStateResponse {

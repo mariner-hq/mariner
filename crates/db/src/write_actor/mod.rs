@@ -772,6 +772,10 @@ pub enum WriteCommand {
         params: UpsertPlaybackState,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    ComparePlayback {
+        mutation: crate::models::playback_state::PlaybackMutation,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
 
     /// Atomic across `sessions` and `devices`, so a failure can never leave
     /// sessions on a device still presented as live.
@@ -1797,7 +1801,11 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::UpsertPlaybackState { id, params, .. } => self
-                .execute_upsert_playback_state(id, params)
+                .execute_upsert_playback_state(id, params, false)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::ComparePlayback { mutation, .. } => self
+                .execute_compare_playback(mutation)
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::MergeDevices {
@@ -1968,6 +1976,7 @@ impl WriteActor {
             | WriteCommand::GenericDelete { reply, .. }
             | WriteCommand::GenericUpsert { reply, .. }
             | WriteCommand::UpsertPlaybackState { reply, .. }
+            | WriteCommand::ComparePlayback { reply, .. }
             | WriteCommand::MergeDevices { reply, .. }
             | WriteCommand::RevokeDevice { reply, .. }
             | WriteCommand::OptimizeDatabase { reply, .. }

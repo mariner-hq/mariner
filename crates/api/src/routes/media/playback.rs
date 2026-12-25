@@ -15,6 +15,8 @@ use mariner_core::services::{ItemService, PlaybackService, PositionUpdate};
 use serde::Deserialize;
 use std::collections::HashMap;
 
+pub mod sync;
+
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
@@ -30,7 +32,7 @@ pub struct PlaybackUpdateRequest {
 
 /// Routes for the playback resource.
 pub fn router() -> Router<crate::AppState> {
-    Router::new()
+    sync::router()
         .route(
             "/api/v1/items/:id/playback-state",
             get(get_playback_state).put(update_playback_state),
@@ -251,6 +253,178 @@ mod tests {
         .await;
         mariner_core::test_support::seed_media_metadata(handle, &item.id, name).await;
         item.id
+    }
+
+    fn sync_request(token: &str, item: &ItemId, body: Option<serde_json::Value>) -> Request<Body> {
+        Request::builder()
+            .method(if body.is_some() { "PUT" } else { "GET" })
+            .uri(format!("/api/v1/items/{item}/playback-sync"))
+            .header("content-type", "application/json")
+            .header("cookie", format!("mariner_session={token}"))
+            .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn sync_fences_legacy_completion_replay_and_reset() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let item = seed_item(&db.handle, "replay").await;
+        let app = router().with_state(state);
+        let send = async |body| {
+            let response = app
+                .clone()
+                .oneshot(sync_request(&token, &item, body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            body_json(response).await
+        };
+        assert_eq!(
+            send(None).await,
+            json!({"version":1,"revision":0,"state":null,"outcome":"current"})
+        );
+        let progress = |base: Option<i64>, pos: f64, intent: &str| {
+            json!({
+                "base_revision":base, "position_seconds":pos,"duration_seconds":100.0,
+                "mutation_id": ItemId::new().to_string(), "intent":intent
+            })
+        };
+        assert_eq!(
+            send(Some(progress(None, 4.99, "progress"))).await["outcome"],
+            "below_floor"
+        );
+        let first = progress(None, 5.0, "progress");
+        let saved = send(Some(first.clone())).await;
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(saved["state"]["position_seconds"], 5.0);
+        let mut legacy = sync_request(
+            &token,
+            &item,
+            Some(json!({
+                "position_seconds":95.0,"duration_seconds":100.0
+            })),
+        );
+        *legacy.uri_mut() = format!("/api/v1/items/{item}/playback-state")
+            .parse()
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(legacy).await.unwrap().status(),
+            StatusCode::OK
+        );
+        for stale in [
+            first,
+            progress(Some(1), 90.0, "progress"),
+            progress(Some(2), 25.0, "progress"),
+            progress(Some(1), 10.0, "replay"),
+        ] {
+            let conflict = send(Some(stale)).await;
+            assert_eq!(conflict["outcome"], "conflict");
+            assert_eq!(conflict["revision"], 2);
+            assert_eq!(conflict["state"]["completed"], true);
+        }
+        let replay = progress(Some(2), 10.0, "replay");
+        let reopened = send(Some(replay.clone())).await;
+        assert_eq!(reopened["state"]["completed"], false);
+        assert_eq!(reopened["revision"], 3);
+        assert_eq!(send(Some(replay.clone())).await["outcome"], "duplicate");
+        let mut changed = replay;
+        changed["position_seconds"] = json!(22.0);
+        assert_eq!(send(Some(changed)).await["outcome"], "conflict");
+        let reset =
+            json!({"mutation_id": ItemId::new().to_string(), "base_revision":3,"intent":"reset"});
+        assert_eq!(
+            send(Some(reset.clone())).await,
+            json!({"version":1,"revision":4,"state":null,"outcome":"applied"})
+        );
+        assert_eq!(send(Some(reset)).await["outcome"], "duplicate");
+        assert_eq!(
+            send(Some(progress(None, 100.0, "progress"))).await["outcome"],
+            "conflict"
+        );
+        assert_eq!(
+            send(Some(progress(Some(3), 100.0, "progress"))).await["outcome"],
+            "conflict"
+        );
+        let completed = send(Some(progress(Some(4), 95.0, "progress"))).await;
+        assert_eq!(completed["state"]["completed"], true);
+        assert_eq!(completed["revision"], 5);
+    }
+
+    #[tokio::test]
+    async fn sync_concurrent_retries_and_devices_have_one_winner() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let item = seed_item(&db.handle, "race").await;
+        let app = router().with_state(state);
+        let send = async |body| {
+            let response = app
+                .clone()
+                .oneshot(sync_request(&token, &item, Some(body)))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            body_json(response).await
+        };
+        let reset =
+            json!({"base_revision":0,"mutation_id": ItemId::new().to_string(),"intent":"reset"});
+        let (a, b) = tokio::join!(send(reset.clone()), send(reset));
+        assert_eq!(a["revision"], 1);
+        assert_eq!(b["revision"], 1);
+        let outcomes = [&a["outcome"], &b["outcome"]];
+        assert!(outcomes.contains(&&json!("applied")) && outcomes.contains(&&json!("duplicate")));
+        let update = |pos| {
+            json!({"base_revision":1,"mutation_id":ItemId::new().to_string(),
+            "intent":"progress","position_seconds":pos,"duration_seconds":100.0})
+        };
+        let (a, b) = tokio::join!(send(update(20)), send(update(80)));
+        assert_eq!(a["revision"], 2);
+        assert_eq!(a["state"], b["state"]);
+        let outcomes = [&a["outcome"], &b["outcome"]];
+        assert!(outcomes.contains(&&json!("applied")) && outcomes.contains(&&json!("conflict")));
+    }
+
+    #[tokio::test]
+    async fn sync_rejects_bad_inputs_and_unavailable_items() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let item = seed_item(&db.handle, "invalid").await;
+        let app = router().with_state(state);
+        let status = async |req: Request<Body>| app.clone().oneshot(req).await.unwrap().status();
+        let request = |body| sync_request(&token, &item, Some(body));
+        let update = json!({"base_revision":0,"mutation_id":ItemId::new().to_string(),
+            "intent":"progress","position_seconds":20,"duration_seconds":100.0});
+        for (field, invalid) in [
+            ("base_revision", json!(-1)),
+            ("mutation_id", json!("bad")),
+            ("intent", json!("reset")),
+            ("duration_seconds", json!(0)),
+            ("position_seconds", json!(-2)),
+            ("position_seconds", json!(31536001)),
+            ("duration_seconds", json!(null)),
+        ] {
+            let mut bad = update.clone();
+            bad[field] = invalid;
+            assert_eq!(status(request(bad)).await, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        assert_eq!(
+            status(request(json!({"mutation_id":"x".repeat(4096)}))).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            status(sync_request(&token, &ItemId::new(), Some(update))).await,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            status(sync_request("", &item, None)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        let response = app
+            .oneshot(sync_request(&token, &item, None))
+            .await
+            .unwrap();
+        assert_eq!(body_json(response).await["revision"], 0);
     }
 
     #[tokio::test]

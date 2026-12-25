@@ -5419,6 +5419,99 @@
         }
       }
     },
+    "/api/v1/items/{id}/playback-sync": {
+      "get": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Discover playback sync by reading an accessible item: version 1, outcome `current`.\nMissing progress returns a null state, not a 404. Treat unsupported versions as read-only.",
+        "operationId": "get_playback_sync",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Viewer snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackSyncResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Missing or inaccessible item"
+          },
+          "422": {
+            "description": "Invalid item id"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion or reset to clear history. Probed duration wins;\nbelow 5% is ignored, at least 95% completes. An identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.",
+        "operationId": "put_playback_sync",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied, duplicate, conflict or below_floor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackSyncResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Missing or inaccessible item"
+          },
+          "413": {
+            "description": "Body exceeds 4096 bytes"
+          },
+          "422": {
+            "description": "Invalid id, mutation or seconds"
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/stream": {
       "get": {
         "tags": [
@@ -17209,6 +17302,107 @@
           "updated_at": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "PlaybackSyncIntent": {
+        "type": "string",
+        "enum": [
+          "progress",
+          "replay",
+          "reset"
+        ]
+      },
+      "PlaybackSyncOutcome": {
+        "type": "string",
+        "enum": [
+          "current",
+          "applied",
+          "conflict",
+          "duplicate",
+          "below_floor"
+        ]
+      },
+      "PlaybackSyncRequest": {
+        "type": "object",
+        "required": [
+          "mutation_id",
+          "intent"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Omit only for progress on a never-recorded item.",
+            "minimum": 0
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Required for progress and replay; omit for reset.",
+            "maximum": 31536000,
+            "exclusiveMinimum": 0
+          },
+          "intent": {
+            "$ref": "#/components/schemas/PlaybackSyncIntent"
+          },
+          "mutation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Fresh UUID per immutable mutation. Retry with exactly the same inputs."
+          },
+          "position_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Required for progress and replay; omit for reset.",
+            "maximum": 31536000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlaybackSyncResponse": {
+        "type": "object",
+        "description": "The current authenticated viewer's authoritative playback snapshot.",
+        "required": [
+          "version",
+          "revision",
+          "state",
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/PlaybackSyncOutcome"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zero only if never recorded. Resets also advance this fence."
+          },
+          "state": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaybackStateResponse",
+                "description": "Null for no state; a nonzero revision then denotes a reset."
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Protocol version. Clients must recognize this before attempting sync writes."
           }
         }
       },

@@ -80,6 +80,15 @@ pub async fn find_by_user_and_item(
     user_id: UserId,
     media_item_id: ItemId,
 ) -> Result<Option<PlaybackState>, ModelError> {
+    let mut conn = pool.acquire().await?;
+    read_state(&mut conn, user_id, media_item_id).await
+}
+
+async fn read_state(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: UserId,
+    media_item_id: ItemId,
+) -> Result<Option<PlaybackState>, ModelError> {
     sqlx::query_as!(
         PlaybackState,
         "SELECT id AS \"id!: PlaybackStateId\", \
@@ -95,9 +104,46 @@ pub async fn find_by_user_and_item(
         user_id,
         media_item_id
     )
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await
     .map_err(ModelError::from)
+}
+
+/// Read both halves under the same SQLite snapshot, including after a reset.
+pub async fn snapshot(
+    pool: &SqlitePool,
+    user: &UserId,
+    item: &ItemId,
+) -> Result<super::PlaybackSnapshot, ModelError> {
+    let mut tx = pool.begin().await?;
+    let fence = sqlx::query!(
+        "SELECT revision, receipt FROM playback_sync WHERE user_id = ? AND media_item_id = ?",
+        user,
+        item
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let state = read_state(&mut tx, user.clone(), item.clone()).await?;
+    tx.commit().await?;
+    Ok(super::PlaybackSnapshot {
+        revision: fence.as_ref().map_or(0, |row| row.revision),
+        receipt: fence.and_then(|row| row.receipt),
+        state,
+    })
+}
+
+pub async fn compare_and_set(
+    actor: &WriteActorHandle,
+    mutation: super::PlaybackMutation,
+) -> Result<bool, ModelError> {
+    let (reply, result) = oneshot::channel();
+    actor
+        .send_high(WriteCommand::ComparePlayback { mutation, reply })
+        .await?;
+    let changed = result
+        .await
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))??;
+    Ok(changed == 1)
 }
 
 /// Continue-watching: in-progress rows at or above the ignore floor, most
