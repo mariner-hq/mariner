@@ -1761,6 +1761,14 @@ exit 0  # "successful" ffmpeg run that writes nothing
         assert!(!runner.can_attempt_hw().await);
     }
 
+    // Keep the normal grace during real subprocess work: even one software
+    // fallback can take longer than a short test timer on a loaded runner.
+    fn expire_recovery_grace(runner: &FfmpegTrickplayRunner) {
+        let mut degraded_at = runner.degraded_at.lock().unwrap();
+        let start = degraded_at.as_mut().expect("breaker recorded degradation");
+        *start -= runner.hwaccel_recovery_grace;
+    }
+
     #[tokio::test]
     async fn auto_heal_reprobes_after_grace_even_with_unchanged_device() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
@@ -1781,8 +1789,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
             1,
             HwAccel::Vaapi,
             0,
-        )
-        .with_hwaccel_recovery_grace(Duration::from_millis(50));
+        );
         let input = dir.join("in.mkv");
         std::fs::write(&input, b"bytes").unwrap();
 
@@ -1802,7 +1809,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
         assert_eq!(hwaccel_calls(), 1, "within grace: no re-probe");
 
         // Past the grace: the next item re-probes (unchanged device set).
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        expire_recovery_grace(&runner);
         runner
             .generate_sprite(&input, &dir.join("out3.jpg"), 1)
             .await
@@ -1862,8 +1869,7 @@ esac
             1,
             HwAccel::Vaapi,
             0,
-        )
-        .with_hwaccel_recovery_grace(Duration::from_millis(50));
+        );
         let input = dir.join("in.mkv");
         std::fs::write(&input, b"bytes").unwrap();
 
@@ -1888,7 +1894,7 @@ esac
         );
 
         // Past the grace: re-probe passes → re-armed → hwaccel runs again.
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        expire_recovery_grace(&runner);
         let third = runner
             .generate_sprite(&input, &dir.join("out3.jpg"), 1)
             .await
