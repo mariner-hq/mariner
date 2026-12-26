@@ -755,6 +755,49 @@ describe("PlayerProvider", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
+  it("re-anchors a finalized remux at chapter zero before saving replay in content time", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      probe.startsWith("video/mp4") ? "maybe" : "",
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(null, { headers: { "accept-ranges": "bytes" } }),
+    ));
+    api("playback.items.playback_sync.get").mockResolvedValue({ data: snapshot(mockPlaybackState) });
+    const put = api("playback.items.playback_sync.put");
+    put.mockResolvedValueOnce({
+      data: { ...snapshot({ ...mockPlaybackState, completed: true, position_seconds: 2590 }, 2), outcome: "applied" },
+      response: new Response(),
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => { resultRef.current?.actions.resumeFromPosition(754); });
+    await waitFor(() => expect(videoEl().src).toContain("start_seconds=754"));
+    await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 3000 });
+    fireEvent.canPlay(videoEl());
+    fireEvent.play(videoEl());
+    setMediaState(1836, 1836);
+    await act(async () => { fireEvent.ended(videoEl()); });
+    expect(put).toHaveBeenCalledWith("item-1", expect.objectContaining({
+      intent: "progress", position_seconds: 2590, base_revision: 1,
+    }), { keepalive: true });
+    act(() => { resultRef.current?.actions.seekExact(0); });
+    const url = new URL(videoEl().src);
+    expect(url.searchParams.get("start_seconds")).toBeNull();
+    expect(url.searchParams.get("final")).toBeNull();
+    expect(url.searchParams.get("container")).toBe("mp4");
+    expect(resultRef.current?.sessionStart).toBe(0);
+    expect(resultRef.current?.seekingDisabled).toBe(true);
+    fireEvent.canPlay(videoEl());
+    fireEvent.play(videoEl());
+    setMediaState(2590, 315);
+    fireEvent.pause(videoEl());
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      intent: "replay", position_seconds: 315, base_revision: 2,
+    }), { keepalive: true });
+  });
+
   it("position ticks re-render only the telemetry context, not the chrome", async () => {
     setupApi();
     const { resultRef, split } = renderPlayer("item-1");
@@ -1278,6 +1321,36 @@ describe("PlayerProvider", () => {
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(put).toHaveBeenCalledTimes(3);
     expect(put.mock.calls[2]).toEqual(put.mock.calls[0]);
+  });
+
+  it.each(["lost", "success", "retired", "still offline"])("latches online during a closed item's held retry: %s", async (outcome) => {
+    const api = setupApi();
+    const put = api("playback.items.playback_sync.put");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const ack = { data: { ...snapshot(mockPlaybackState), outcome: "duplicate" }, response: new Response() };
+    put.mockRejectedValueOnce(new TypeError("offline")).mockImplementationOnce(async () => {
+      await held;
+      if (outcome !== "success") throw new TypeError("lost ack");
+      return ack;
+    });
+    if (outcome === "still offline") put.mockRejectedValue(new TypeError("offline"));
+    else put.mockResolvedValue(ack);
+    const { resultRef, unmount } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(120, 90);
+    await act(async () => { resultRef.current?.actions.leave(); });
+    expect(put).toHaveBeenCalledTimes(2);
+    const original = structuredClone(put.mock.calls[0]);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(put).toHaveBeenCalledTimes(2);
+    if (outcome === "retired") unmount();
+    await act(async () => { release(); });
+    expect(put).toHaveBeenCalledTimes(outcome === "lost" || outcome === "still offline" ? 3 : 2);
+    for (const call of put.mock.calls) expect(call).toEqual(original);
   });
 
   it("offers localized recovery instead of rediscovering over an ambiguous save", async () => {

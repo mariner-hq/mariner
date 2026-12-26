@@ -95,12 +95,18 @@ export function usePartyRoom(
   // Set on party.ended: the server drops the stream right after, and the
   // resulting error must not flip the terminal state to evicted.
   const endedRef = useRef(false);
+  // A replacement may open before the failed handshake's detail GET
+  // finishes. Only the latest connection may update membership or chat.
+  const refreshGeneration = useRef(0);
+  const invalidateRefresh = useCallback(() => { refreshGeneration.current++; }, []);
 
   /** Refetch and apply the detail, distinguishing a definitive gone verdict
    *  from a transient blip the browser will retry. */
   const refreshDetail = useCallback(async (): Promise<PartyDetailRefresh> => {
+    const generation = ++refreshGeneration.current;
     try {
       const fresh = await fetchPartyDetail(partyId);
+      if (generation !== refreshGeneration.current) return { kind: "transient" };
       queryClient.setQueryData(partyKeys.detail(partyId), fresh);
       // Backfill REPLACES the ring (the SSE may already have delivered some
       // of these); messages newer than the ring snapshot are re-merged so
@@ -112,6 +118,7 @@ export function usePartyRoom(
       });
       return { kind: "fresh", detail: fresh };
     } catch (error) {
+      if (generation !== refreshGeneration.current) return { kind: "transient" };
       return classifyPartyDetailError(error) === "gone" ? { kind: "gone" } : { kind: "transient" };
     }
   }, [partyId, queryClient]);
@@ -141,12 +148,14 @@ export function usePartyRoom(
         // A live event that drops the caller's seat is terminal even while
         // the connection is open, so the UI flips at once.
         if (event.event === "party.updated" && !event.seats.some((seat) => seat.user_id === myUserId)) {
+          invalidateRefresh();
           setStatus("evicted");
           closePartyStream(partyId);
         }
         break;
       }
       case "party.ended": {
+        invalidateRefresh();
         endedRef.current = true;
         setEndedReason(event.reason);
         setStatus("ended");
@@ -176,7 +185,7 @@ export function usePartyRoom(
     });
     const offError = onPartyError(partyId, () => {
       // One refetch per error; only a definitive answer evicts, while a
-      // transient failure leaves the seat alone and lets the browser retry.
+      // transient failure leaves the seat alone while the stream retries.
       if (endedRef.current) return; // the room's close is expected after party.ended
       void refreshDetail().then((result) => {
         if (result.kind === "gone") {
@@ -197,10 +206,11 @@ export function usePartyRoom(
       });
     });
     return () => {
+      invalidateRefresh();
       offOpen();
       offError();
     };
-  }, [partyId, subscribed, refreshDetail, myUserId]);
+  }, [partyId, subscribed, refreshDetail, invalidateRefresh, myUserId]);
 
   return { status: effectiveStatus, endedReason };
 }

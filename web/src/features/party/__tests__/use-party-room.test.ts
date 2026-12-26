@@ -66,7 +66,35 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("replaces a closed handshake after membership refresh and restores event delivery", async () => {
+  const api = setupApi();
+  const { wrapper } = sharedClient();
+  const onEvent = vi.fn();
+  const { result, unmount } = renderHook(() => usePartyRoom("p-1", onEvent), { wrapper });
+  await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+  vi.useFakeTimers();
+  const first = FakeEventSource.instances[0];
+  await act(async () => { first.fail(); });
+  expect(api("party.parties.getById.get")).toHaveBeenCalledTimes(2);
+  expect(result.current.status).toBe("connecting");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(FakeEventSource.instances).toHaveLength(2);
+  const second = FakeEventSource.instances[1];
+  expect(second.url).toBe(first.url);
+  await act(async () => { second.open(); });
+  expect(result.current.status).toBe("connected");
+  act(() => { second.emit("party.chat", { message: chatMessage(1) }); });
+  expect(onEvent).toHaveBeenCalledOnce();
+  await act(async () => { second.retry(); await vi.advanceTimersByTimeAsync(5000); });
+  expect(FakeEventSource.instances).toHaveLength(2);
+  await act(async () => { second.fail(); });
+  unmount();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(FakeEventSource.instances).toHaveLength(2);
 });
 
 function fireError() {
@@ -182,6 +210,41 @@ describe("classifyPartyDetailError", () => {
 });
 
 describe("usePartyRoom", () => {
+  it("does not let a delayed failed-handshake refresh evict a recovered stream", async () => {
+    const api = setupApi();
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    api("party.parties.getById.get").mockImplementationOnce(async () => {
+      await held;
+      return apiOk(partyDetail({ seats: [] }));
+    });
+    await act(async () => {
+      FakeEventSource.instances[0].fail();
+      await vi.advanceTimersByTimeAsync(1000);
+      FakeEventSource.instances[1].open();
+    });
+    await act(async () => { release(); });
+    expect(FakeEventSource.instances[1].closed).toBe(false);
+    expect(result.current.status).toBe("connected");
+  });
+
+  it.each(["not_found", "forbidden"])("cancels closed-handshake retries on definitive %s", async (code) => {
+    const api = setupApi();
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    api("party.parties.getById.get").mockRejectedValue({ code, message: "gone" });
+    await act(async () => { FakeEventSource.instances[0].fail(); });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(result.current.status).toBe("ended");
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
   it("opens the per-party stream for a member and merges transport events into the detail cache", async () => {
     setupApi();
     const { queryClient, wrapper } = sharedClient();

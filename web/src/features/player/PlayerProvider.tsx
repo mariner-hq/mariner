@@ -904,6 +904,8 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     playingRef,
     pendingSeekRef,
     finalizedRef: remuxFinalizedRef,
+    setRemuxFinalized,
+    restart: savePosition.restart,
     setStartSeconds,
     dispatch,
   });
@@ -1018,15 +1020,9 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     }
     toggleMedia();
   }, [savePosition, toggleMedia]);
-  const soloSeek = useCallback((seconds: number, exact = false) => {
-    if (seconds === 0) savePosition.restart(playingRef.current);
-    if (exact) seekExact(seconds);
-    else seek(seconds);
-  }, [savePosition, seek, seekExact]);
-  const soloSeekExact = useCallback((seconds: number) => soloSeek(seconds, true), [soloSeek]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
-  const seekAction = partyActive ? partySeek : soloSeek;
-  const seekExactAction = partyActive ? partySeek : soloSeekExact;
+  const seekAction = partyActive ? partySeek : seek;
+  const seekExactAction = partyActive ? partySeek : seekExact;
   const seekByAction = partyActive ? partySeekBy : seekBy;
   const replayAction = partyActive ? partyReplay : replay;
   const forwardAction = partyActive ? partyForward : forward;

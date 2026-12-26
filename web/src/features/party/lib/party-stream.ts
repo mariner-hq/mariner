@@ -6,8 +6,8 @@ import type { PartyEventName, PartyRoomEvent } from "@/features/party/lib/party-
 /**
  * The party room channel: one ref-counted `EventSource` per party id, with
  * event-name routing on the `event:` field. The connection is the seat's
- * liveness signal server-side, so reconnect needs no client action beyond
- * the browser's retry; `use-party-room` owns recovery and eviction.
+ * liveness signal server-side. The browser retries transient drops; we
+ * replace terminally closed handshakes. `use-party-room` owns eviction.
  */
 
 type Handler = (event: PartyRoomEvent) => void;
@@ -19,6 +19,8 @@ interface RoomConnection {
   listeners: Map<PartyEventName, Set<MessageListener>>;
   opens: Set<() => void>;
   errors: Set<() => void>;
+  retryTimer?: ReturnType<typeof setTimeout>;
+  retryDelay: number;
 }
 
 const rooms = new Map<string, RoomConnection>();
@@ -33,23 +35,52 @@ function ensureRoom(partyId: string): RoomConnection {
     listeners: new Map(),
     opens: new Set(),
     errors: new Set(),
+    retryDelay: 1000,
   };
+  rooms.set(partyId, room);
+  attachRoom(partyId, room);
+  return room;
+}
+
+function attachRoom(partyId: string, room: RoomConnection) {
+  const { source } = room;
+  room.listeners.forEach((listeners, name) => {
+    listeners.forEach((listener) => source.addEventListener(name, listener));
+  });
   source.onopen = () => {
+    room.retryDelay = 1000;
     room.opens.forEach((fn) => fn());
   };
   source.onerror = () => {
-    // The browser auto-reconnects; notify the hook, which decides whether this
-    // means eviction.
     room.errors.forEach((fn) => fn());
+    // CONNECTING means the browser already owns the retry. A non-200
+    // handshake can instead leave a permanently CLOSED EventSource.
+    if (source.readyState !== EventSource.CLOSED || room.retryTimer !== undefined || !room.subscribers) return;
+    room.retryTimer = setTimeout(() => {
+      room.retryTimer = undefined;
+      if (rooms.get(partyId) !== room || source.readyState !== EventSource.CLOSED) return;
+      detachRoom(room);
+      room.source = new EventSource(partyEventsUrl(partyId));
+      attachRoom(partyId, room);
+    }, room.retryDelay);
+    room.retryDelay = Math.min(15_000, room.retryDelay * 2);
   };
-  rooms.set(partyId, room);
-  return room;
+}
+
+function detachRoom(room: RoomConnection) {
+  room.source.onopen = null;
+  room.source.onerror = null;
+  room.listeners.forEach((listeners, name) => {
+    listeners.forEach((listener) => room.source.removeEventListener(name, listener));
+  });
+  room.source.close();
 }
 
 function teardownRoom(partyId: string): void {
   const room = rooms.get(partyId);
   if (!room) return;
-  room.source.close();
+  clearTimeout(room.retryTimer);
+  detachRoom(room);
   rooms.delete(partyId);
 }
 

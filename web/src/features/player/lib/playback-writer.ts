@@ -33,6 +33,7 @@ export function playbackWriter(
   // Retirement may happen across either await, even inside the drain loop.
   const isFenced = () => fenced;
   let running: Promise<void> | undefined;
+  let reconnectRequested = false;
   let saturated = false;
   let generation = 0;
   let commandGeneration = 0;
@@ -60,6 +61,26 @@ export function playbackWriter(
     return body;
   }
 
+  async function deliver(body: Command) {
+    let automaticRetry = true;
+    for (;;) {
+      try {
+        return await send(body);
+      } catch (error) {
+        if (fenced) return;
+        if (automaticRetry) {
+          automaticRetry = false;
+        } else if (reconnectRequested) {
+          // Coalesce online events during a send. A closed item has no
+          // future tick, so spend the latch only after both attempts fail.
+          reconnectRequested = false;
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+
   async function drain() {
     try {
       while (!fenced && !completed) {
@@ -67,7 +88,8 @@ export function playbackWriter(
         if (!body) return;
         // A transport failure may mean the server committed. Keep that
         // command ahead of later samples until an unambiguous response.
-        const ack = await send(body).catch(() => fenced ? undefined : send(body));
+        const ack = await deliver(body);
+        reconnectRequested = false;
         if (isFenced()) return;
         uncertain = undefined;
         if (!ack || ack.version !== 1 || !ack.transport_read_only) {
@@ -106,6 +128,10 @@ export function playbackWriter(
   return {
     begin: () => { started = true; },
     retry,
+    reconnect: () => {
+      if (running) reconnectRequested = true;
+      else void retry();
+    },
     retire: () => { fenced = true; },
     outstanding: () => !fenced && Boolean(uncertain || pending || boundaries.length),
     restart: (playing: boolean) => {

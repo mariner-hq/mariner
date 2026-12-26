@@ -842,7 +842,9 @@ erDiagram
   to the authenticated account and discovery revision, serializes immutable
   mutations, and stops saving on conflict or lost access. On transport
   failure it retains the ambiguous command and latest sample in memory;
-  later ticks or reconnect retry the same identity before advancing. The
+  later ticks or reconnect retry the same identity before advancing. An
+  online event during a send arms one extra attempt only if the automatic
+  retry also fails and the viewer is still active. The
   viewer provider retains up to 16 unsettled items across navigation, drains
   an item's chain before rediscovery and retires all work on account change.
   At capacity a new launch must free a slot by retrying outstanding saves.
@@ -860,7 +862,10 @@ erDiagram
   Each seat retains its latest party-clock capture across transient failures,
   retries the anchor against that fixed base and advances only on its own
   successful writes. A competing reset or solo update fences the seat.
-  No database work holds the room lock. Unmodified
+  No database work holds the room lock. A failed initial history read
+  returns a sanitized 500 before arming a live seat. The web client replaces
+  closed SSE handshakes with backoff while membership remains valid, leaving
+  browser-managed reconnects alone. Unmodified
   legacy clients still write unconditionally; their intent cannot be inferred.
   Browser teardown saves are best effort: a queued final sample may not run
   if the page dies before the outstanding acknowledgement arrives.

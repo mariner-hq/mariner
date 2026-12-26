@@ -183,8 +183,8 @@ function viewerOutbox(viewerId: string) {
         throw new OutstandingSaves();
       }
     },
-    retry() {
-      for (const writer of writers.values()) void writer.retry();
+    reconnect() {
+      for (const writer of writers.values()) writer.reconnect();
     },
     retire() {
       for (const writer of writers.values()) writer.retire();
@@ -216,9 +216,9 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
   const toast = useToast();
   const outbox = useMemo(() => viewerOutbox(viewerId), [viewerId]);
   useEffect(() => {
-    window.addEventListener("online", outbox.retry);
+    window.addEventListener("online", outbox.reconnect);
     return () => {
-      window.removeEventListener("online", outbox.retry);
+      window.removeEventListener("online", outbox.reconnect);
       outbox.retire();
     };
   }, [outbox]);
