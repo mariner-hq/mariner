@@ -146,6 +146,85 @@ fn office(key: &str, slots: &[i64]) -> ProviderMetadata {
 }
 
 #[tokio::test]
+async fn scan_links_a_user_title_once_and_skips_conflicting_and_nfo_episodes() {
+    use mariner_db::models::provider_id::{ProviderIdEntity, find_ids_for_entity};
+
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let lib = test_support::seed_library(h, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(h, &lib.id, "The Office", None).await;
+    let season = test_support::seed_tv_season(h, &show.id, 1).await;
+    let mut items = Vec::new();
+    for (number, provider, key) in [
+        (1, "user", None),
+        (2, "stub", Some("different-episode")),
+        (3, "nfo", None),
+    ] {
+        let id =
+            insert_episode_item(h, &lib.id, &season.id, number, &format!("/tv/{number}.mkv")).await;
+        test_support::seed_media_metadata_with(
+            h,
+            &id,
+            "Local title",
+            test_support::SeedMediaMetadata {
+                provider: Some(provider.into()),
+                provider_id: key.map(str::to_owned),
+                ..Default::default()
+            },
+        )
+        .await;
+        items.push(id);
+    }
+
+    // The second snapshot has different ids, stills, translations and genres.
+    for key in ["us", "uk"] {
+        let result = h
+            .enrich_show_full(
+                show.id.clone(),
+                lib.id.clone(),
+                office(key, &[1, 2, 3]),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.episodes_written, 0);
+    }
+    for (index, id) in items.iter().enumerate() {
+        let row = media_metadata::find_by_media_item_id(p, id.clone())
+            .await
+            .unwrap();
+        assert_eq!(row.title, "Local title");
+        let ids = find_ids_for_entity(p, ProviderIdEntity::Episode, id.as_str())
+            .await
+            .unwrap();
+        if index == 0 {
+            assert_eq!(ids.len(), 1);
+            assert_eq!(ids[0].provider_key, "us-ep-1");
+        } else {
+            assert!(ids.is_empty());
+        }
+        assert!(
+            genre::find_genres_for_item(p, id.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            models::media_image::find_by_item_id(p, id.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            models::metadata_translation::find_for_entity(p, "episode", id.as_str())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
 async fn office_uk_to_us_replaces_verified_and_unmatched_slots_without_losing_local_data() {
     let db = test_support::test_db().await;
     let (h, p) = (&db.handle, &db.pool);

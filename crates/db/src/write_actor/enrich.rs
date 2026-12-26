@@ -483,23 +483,30 @@ impl WriteActor {
         for ep in selected {
             // Provider/local numbering mismatches are reported as gaps for the
             // admin, never guessed: only an exact `(season, episode)` match maps.
-            let Some(item_id) = local_episodes
+            let Some((item_id, unbound_user_title)) = local_episodes
                 .get(&(ep.season_number, ep.episode_number))
                 .cloned()
             else {
                 continue;
             };
-            if self.write_episode(&item_id, metadata, ep, refresh).await? {
+            if !refresh && unbound_user_title {
+                // A verified local title can gain its first provider links
+                // without becoming a provider-owned row or a counted write.
+                self.write_episode_associations(&item_id, metadata, ep)
+                    .await?;
+            } else if self.write_episode(&item_id, metadata, ep, refresh).await? {
                 episodes_written += 1;
-                self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
-                    .await?;
-                self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
-                    .await?;
-                self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
-                    .await?;
-                self.write_crew(item_id, &metadata.provider, &metadata.crew)
-                    .await?;
+            } else {
+                continue;
             }
+            self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
+                .await?;
+            self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+                .await?;
+            self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
+                .await?;
+            self.write_crew(item_id, &metadata.provider, &metadata.crew)
+                .await?;
         }
         Ok(episodes_written)
     }
@@ -523,6 +530,17 @@ impl WriteActor {
         if !written {
             return Ok(false);
         }
+        self.write_episode_associations(item_id, metadata, ep)
+            .await?;
+        Ok(true)
+    }
+
+    async fn write_episode_associations(
+        &mut self,
+        item_id: &ItemId,
+        metadata: &ProviderMetadata,
+        ep: &ProviderEpisode,
+    ) -> Result<(), WriteError> {
         self.replace_translations(
             "episode",
             item_id.as_str(),
@@ -564,7 +582,7 @@ impl WriteActor {
             )
             .await?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Reconcile provider-only episode gaps after every episode chunk has
@@ -651,10 +669,14 @@ impl WriteActor {
         show_id: &ShowId,
         library_id: &LibraryId,
         episodes: &[&ProviderEpisode],
-    ) -> Result<std::collections::HashMap<(i64, i64), ItemId>, WriteError> {
+    ) -> Result<std::collections::HashMap<(i64, i64), (ItemId, bool)>, WriteError> {
         let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "SELECT ts.season_number, mi.episode_number, mi.id \
+            "SELECT ts.season_number, mi.episode_number, mi.id, \
+             CASE WHEN mm.provider = 'user' AND mm.needs_review = 0 AND mm.provider_id IS NULL \
+             THEN NOT EXISTS (SELECT 1 FROM provider_ids p \
+                 WHERE p.entity_type = 'episode' AND p.entity_id = mi.id) ELSE 0 END \
              FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE ts.show_id = ",
         );
         query.push_bind(show_id.as_str());
@@ -674,13 +696,11 @@ impl WriteActor {
             query.push(")");
         }
         query.push(")");
-        let rows: Vec<(i64, i64, String)> = query.build_query_as().fetch_all(conn).await?;
-        rows.into_iter()
-            .map(|(s, e, id): (i64, i64, String)| {
-                let item_id = ItemId::parse_str(&id)?;
-                Ok::<_, WriteError>(((s, e), item_id))
-            })
-            .collect()
+        let rows: Vec<(i64, i64, ItemId, bool)> = query.build_query_as().fetch_all(conn).await?;
+        Ok(rows
+            .into_iter()
+            .map(|(s, e, id, unbound)| ((s, e), (id, unbound)))
+            .collect())
     }
 
     async fn local_show_episodes(
