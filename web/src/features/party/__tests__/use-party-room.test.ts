@@ -9,7 +9,7 @@ import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/cl
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { makePartySeat, makeUser } from "@/test/factories";
 import { usePartyRoom, classifyPartyDetailError, appendPartyChat } from "@/features/party/hooks/use-party-room";
-import { usePartyJoin, usePartyReady } from "@/features/party/hooks/use-party-actions";
+import { usePartyJoin, usePartyReady, usePartyStart } from "@/features/party/hooks/use-party-actions";
 import { partyKeys } from "@/lib/query-keys";
 import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
 import type { PartyChatMessage } from "@/features/party/lib/party-types";
@@ -124,6 +124,22 @@ describe("appendPartyChat", () => {
 });
 
 describe("usePartyRoom chat routing", () => {
+  it.each(["backfill", "event"])("deduplicates queued chat with %s first", async (first) => {
+    const api = setupApi();
+    const { wrapper, queryClient } = sharedClient();
+    renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    api("party.parties.getById.get").mockResolvedValue(apiOk(partyDetail({
+      recent_chat: [chatMessage(5), chatMessage(6)],
+    })));
+    const source = FakeEventSource.instances[0];
+    const send = (id: number) => source.emit("party.chat", { message: chatMessage(id) });
+    await act(async () => { source.open(); if (first === "event") send(6); });
+    act(() => { if (first === "backfill") send(6); send(7); send(5); });
+    expect(queryClient.getQueryData<PartyChatMessage[]>(partyKeys.chat("p-1"))?.map((m) => m.id))
+      .toEqual([5, 6, 7]);
+  });
+
   it("routes party.chat events into the chat cache — never the detail row", async () => {
     setupApi();
     const { queryClient, wrapper } = sharedClient();
@@ -212,6 +228,123 @@ describe("classifyPartyDetailError", () => {
 });
 
 describe("usePartyRoom", () => {
+  for (const action of ["ready", "start"] as const) {
+    it.each(["GET", "POST"])("rechecks an ambiguous " + action + " against earlier discovery once, %s first", async (first) => {
+      const api = setupApi();
+      const { wrapper, queryClient } = sharedClient();
+      const key = partyKeys.detail("p-1");
+      const lobby = partyDetail({ state: "lobby", transport: null });
+      queryClient.setQueryData(key, lobby);
+      let releaseGet = () => {};
+      let releasePost = () => {};
+      const heldGet = new Promise<void>((resolve) => { releaseGet = resolve; });
+      const heldPost = new Promise<void>((resolve) => { releasePost = resolve; });
+      const current = partyDetail({
+        transport: { ...partyDetail().transport, playing: false, position_seconds: 321 },
+        recent_chat: [chatMessage(5)],
+      });
+      const get = api("party.parties.getById.get");
+      get.mockImplementationOnce(async () => { await heldGet; return apiOk(lobby); })
+        .mockResolvedValue(apiOk(current));
+      const { result } = renderHook(() => ({ ready: usePartyReady(), start: usePartyStart(), room: usePartyRoom("p-1") }), { wrapper });
+      await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+      const post = api(`party.parties.${action}.post`);
+      post.mockImplementationOnce(async () => {
+        await heldPost;
+        return apiOk(action === "ready" ? lobby : partyDetail());
+      });
+      const request = action === "ready" ? result.current.ready.mutateAsync({ partyId: "p-1", ready: true })
+        : result.current.start.mutateAsync("p-1");
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      for (const step of first === "GET" ? ["GET", "POST"] : ["POST", "GET"]) {
+        await act(async () => {
+          if (step === "POST") { releasePost(); await request; }
+          else releaseGet();
+        });
+      }
+      expect(queryClient.getQueryData(key)).toEqual(current);
+      expect(queryClient.getQueryData(partyKeys.chat("p-1"))).toEqual(current.recent_chat);
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["GET", "POST"])("preserves replacement recovery after the " + action + " echo, %s first", async (first) => {
+      const api = setupApi();
+      const { wrapper, queryClient } = sharedClient();
+      const get = api("party.parties.getById.get");
+      const lobby = partyDetail({ state: "lobby", transport: null });
+      get.mockResolvedValue(apiOk(lobby));
+      const { result } = renderHook(() => ({ ready: usePartyReady(), start: usePartyStart(), room: usePartyRoom("p-1") }), { wrapper });
+      await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+      const post = api(`party.parties.${action}.post`);
+      let releasePost = () => {};
+      let releaseGet = () => {};
+      const heldPost = new Promise<void>((resolve) => { releasePost = resolve; });
+      const heldGet = new Promise<void>((resolve) => { releaseGet = resolve; });
+      const echo = action === "ready" ? lobby : partyDetail();
+      post.mockImplementationOnce(async () => { await heldPost; return apiOk(echo); });
+      const request = action === "ready" ? result.current.ready.mutateAsync({ partyId: "p-1", ready: true })
+        : result.current.start.mutateAsync("p-1");
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      vi.useFakeTimers();
+      get.mockResolvedValue(apiOk(echo));
+      const source = FakeEventSource.instances[0];
+      await act(async () => {
+        source.emit(action === "ready" ? "party.updated" : "party.live", echo);
+        source.fail();
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      const recovered = partyDetail({
+        transport: { ...partyDetail().transport, playing: false, position_seconds: 321 },
+        seats: [seat("u-1", "Alice"), seat("u-3", "Carol")],
+        recent_chat: [chatMessage(5)],
+      });
+      get.mockImplementationOnce(async () => { await heldGet; return apiOk(recovered); });
+      act(() => { FakeEventSource.instances[1].open(); });
+      for (const step of first === "GET" ? ["GET", "POST"] : ["POST", "GET"]) {
+        await act(async () => {
+          if (step === "POST") { releasePost(); await request; }
+          else releaseGet();
+        });
+      }
+      expect(queryClient.getQueryData(partyKeys.detail("p-1"))).toEqual(recovered);
+      expect(queryClient.getQueryData(partyKeys.chat("p-1"))).toEqual(recovered.recent_chat);
+      expect(result.current.room.status).toBe("connected");
+      expect(get).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(["evicted", "ended"])("retires held " + action + " on %s", async (terminal) => {
+      const api = setupApi();
+      const { wrapper, queryClient } = sharedClient();
+      const { result } = renderHook(() => ({
+        room: usePartyRoom("p-1"), ready: usePartyReady(), start: usePartyStart(),
+      }), { wrapper });
+      await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+      const post = api(`party.parties.${action}.post`);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      post.mockImplementationOnce(async () => {
+        await held;
+        return apiOk(partyDetail({ state: "lobby", transport: null }));
+      });
+      const request = action === "ready" ? result.current.ready.mutateAsync({ partyId: "p-1", ready: true })
+        : result.current.start.mutateAsync("p-1");
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      const source = FakeEventSource.instances[0];
+      await act(async () => {
+        source.open();
+        if (terminal === "evicted") source.emit("party.updated", { state: "live", seats: [], transport: null });
+        else source.emit("party.ended", { reason: "stream_failed" });
+        release();
+        await request;
+      });
+      expect(result.current.room.status).toBe(terminal);
+      expect(queryClient.getQueryData(partyKeys.detail("p-1"))).toMatchObject({
+        state: "live", ...(terminal === "evicted" ? { seats: [] } : {}),
+      });
+      expect(api("party.parties.getById.get")).toHaveBeenCalledTimes(2);
+    });
+  }
+
   it("does not undo a successful join when earlier mount discovery finishes", async () => {
     const api = setupApi();
     const { wrapper, queryClient } = sharedClient();

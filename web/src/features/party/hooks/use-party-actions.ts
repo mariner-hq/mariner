@@ -33,7 +33,7 @@ export function usePartyCreate() {
 export function usePartyJoin() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (partyId: string) => applyLobbyAction(queryClient, partyId,
+    mutationFn: (partyId: string) => applyLobbyAction(queryClient, partyId, "join",
       async () => assertOk(await client.party.parties.join.post(partyId))),
   });
 }
@@ -41,7 +41,7 @@ export function usePartyJoin() {
 export function usePartyReady() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ partyId, ready }: { partyId: string; ready: boolean }) => applyLobbyAction(queryClient, partyId,
+    mutationFn: ({ partyId, ready }: { partyId: string; ready: boolean }) => applyLobbyAction(queryClient, partyId, { ready },
       async () => assertOk(await client.party.parties.ready.post(partyId, { ready }))),
   });
 }
@@ -50,7 +50,7 @@ export function usePartyReady() {
 export function usePartyStart() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (partyId: string) => applyLobbyAction(queryClient, partyId,
+    mutationFn: (partyId: string) => applyLobbyAction(queryClient, partyId, "start",
       async () => assertOk(await client.party.parties.start.post(partyId))),
   });
 }

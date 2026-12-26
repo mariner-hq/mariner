@@ -11,7 +11,7 @@ import type {
   PartyDetail,
   PartyEndReason,
 } from "@/features/party/lib/party-types";
-import { applyPartyEvent, fetchPartyDetail, retirePartySnapshots, usePartyDetail } from "@/features/party/hooks/use-party-detail";
+import { applyPartyEvent, bindPartyRecovery, fetchPartyDetail, retirePartySnapshots, usePartyDetail } from "@/features/party/hooks/use-party-detail";
 import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
 
 /** Subscribes to the party room's SSE, merges events into the cached detail
@@ -47,6 +47,8 @@ export function appendPartyChat(
   current: PartyChatMessage[] | undefined,
   message: PartyChatMessage,
 ): PartyChatMessage[] {
+  // The server ring and ordered stream share a monotonic message counter.
+  if (current?.length && message.id <= current[current.length - 1].id) return current;
   const next = current ? [...current, message] : [message];
   return next.length > PARTY_CHAT_CACHE_MAX ? next.slice(-PARTY_CHAT_CACHE_MAX) : next;
 }
@@ -119,7 +121,7 @@ export function usePartyRoom(
       case "party.updated":
       case "party.transport":
       case "party.live": {
-        applyPartyEvent(queryClient, partyId, event);
+        applyPartyEvent(queryClient, partyId, event, myUserId);
         // A live event that drops the caller's seat is terminal even while
         // the connection is open, so the UI flips at once.
         if (event.event === "party.updated" && !event.seats.some((seat) => seat.user_id === myUserId)) {
@@ -184,7 +186,9 @@ export function usePartyRoom(
       reconcile();
     });
     const offError = onPartyError(partyId, reconcile);
+    const unbind = bindPartyRecovery(queryClient, partyId, reconcile);
     return () => {
+      unbind?.();
       invalidateRefresh();
       offOpen();
       offError();
