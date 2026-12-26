@@ -1851,6 +1851,7 @@ mod tests {
     /// lands metadata and provider ids on local episodes, item counters untouched.
     #[tokio::test]
     async fn tv_scan_show_tasks_write_episode_metadata_end_to_end() {
+        use crate::events::BulkEnrichmentProgress;
         use crate::services::EnrichmentService;
         use mariner_db::models::media_metadata;
         use mariner_db::models::provider_id::{self, ProviderIdEntity};
@@ -1939,8 +1940,44 @@ mod tests {
             LibraryType::Tv,
             vec![Arc::new(FullTvProvider) as Arc<dyn MatchProvider>],
         );
+        // Progress subscribers run inline, after episode writes but before the
+        // worker decrements pending_tasks. Hold that window open deliberately.
+        struct ProgressGate {
+            ticks: tokio::sync::mpsc::UnboundedSender<(LibraryId, bool, u64)>,
+            resume: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait]
+        impl EventSubscriber for ProgressGate {
+            fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+                event.as_any().is::<BulkEnrichmentProgress>()
+            }
+
+            async fn handle(&self, event: &dyn DomainEvent) {
+                let tick = event
+                    .as_any()
+                    .downcast_ref::<BulkEnrichmentProgress>()
+                    .unwrap();
+                self.ticks
+                    .send((
+                        tick.library_id.clone(),
+                        tick.run_complete,
+                        tick.episodes_written,
+                    ))
+                    .unwrap();
+                if !tick.run_complete {
+                    self.resume.notified().await;
+                }
+            }
+        }
+        let (ticks, mut progress) = tokio::sync::mpsc::unbounded_channel();
+        let resume = Arc::new(tokio::sync::Notify::new());
+        let mut events = EventBus::new();
+        events.subscribe(ProgressGate {
+            ticks,
+            resume: Arc::clone(&resume),
+        });
         let service =
-            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+            EnrichmentService::new_for_test(pool.clone(), gateway, events, handle.clone())
                 .await
                 .with_max_concurrent(2);
         let enrichment_pool = service.spawn_pool();
@@ -1960,30 +1997,24 @@ mod tests {
             .await
             .expect("pipeline should succeed");
 
-        // Poll until the episode carries metadata written by the Show task.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        let items = loop {
-            let current = media_item::find_by_library_id(&pool, created.library.id.clone())
+        assert_eq!(
+            tokio::time::timeout_at(deadline, progress.recv())
                 .await
-                .expect("find items");
-            let mut all_written = !current.is_empty();
-            for item in &current {
-                let meta = media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
-                    .await
-                    .expect("query metadata");
-                if meta.is_none() {
-                    all_written = false;
-                }
-            }
-            if all_written {
-                break current;
-            }
-            if tokio::time::Instant::now() > deadline {
-                panic!("show task never wrote episode metadata");
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
+                .expect("show progress"),
+            Some((created.library.id.clone(), false, 1))
+        );
+        let items = media_item::find_by_library_id(&pool, created.library.id.clone())
+            .await
+            .expect("find items");
         assert_eq!(items.len(), 1, "one episode item");
+        media_metadata::find_by_media_item_id(&pool, items[0].id.clone())
+            .await
+            .expect("show task wrote episode metadata before progress");
+        let running = library::find_by_id(&pool, created.library.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(running.enrichment_status, PipelineStatus::Running);
 
         let shows = tv_show::find_by_library_id(&pool, created.library.id.clone())
             .await
@@ -2015,10 +2046,19 @@ mod tests {
             "canonical episode id + IMDb remote seeded"
         );
 
+        resume.notify_one();
+        assert_eq!(
+            tokio::time::timeout_at(deadline, progress.recv())
+                .await
+                .expect("terminal progress"),
+            Some((created.library.id.clone(), true, 1))
+        );
         let stored = library::find_by_id(&pool, created.library.id)
             .await
             .expect("find");
         assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert_eq!(stored.enrichment_episodes_written, 1);
+        assert_eq!(stored.enrichment_failed, 0);
         assert_eq!(stored.enrichment_done, 0);
         assert_eq!(stored.enrichment_total, 0);
     }

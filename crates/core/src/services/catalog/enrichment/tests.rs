@@ -3802,6 +3802,7 @@ async fn show_only_run_stays_running_until_show_finishes() {
     let captured: Arc<Mutex<Vec<(bool, u64)>>> = Arc::new(Mutex::new(Vec::new()));
     struct TerminalCapture {
         events: Arc<Mutex<Vec<(bool, u64)>>>,
+        terminal: Arc<tokio::sync::Notify>,
     }
     #[async_trait::async_trait]
     impl EventSubscriber for TerminalCapture {
@@ -3814,12 +3815,17 @@ async fn show_only_run_stays_running_until_show_finishes() {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push((e.run_complete, e.episodes_written));
+                if e.run_complete {
+                    self.terminal.notify_one();
+                }
             }
         }
     }
     let mut bus = EventBus::new();
+    let terminal = Arc::new(tokio::sync::Notify::new());
     bus.subscribe(TerminalCapture {
         events: Arc::clone(&captured),
+        terminal: Arc::clone(&terminal),
     });
 
     let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
@@ -3851,7 +3857,6 @@ async fn show_only_run_stays_running_until_show_finishes() {
         .expect("enqueue show");
 
     // With 0 items, items_done is trivially true — so shows_done is what gates.
-    tokio::time::sleep(Duration::from_millis(100)).await;
     let mid = library::find_by_id(&pool, lib.id.clone())
         .await
         .expect("find");
@@ -3867,7 +3872,10 @@ async fn show_only_run_stays_running_until_show_finishes() {
     assert!(worker_pool.active(&lib.id));
 
     gate.add_permits(1);
-    await_enrichment_status(&pool, &lib, "done").await;
+    // The status commit precedes event delivery, so wait for the later boundary.
+    tokio::time::timeout(Duration::from_secs(5), terminal.notified())
+        .await
+        .expect("show-only run never published terminal progress");
 
     let stored = library::find_by_id(&pool, lib.id.clone())
         .await
