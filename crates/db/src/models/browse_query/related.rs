@@ -303,6 +303,77 @@ mod tests {
         assert_indexed(&pool, &source, Some(&allowed), Some(&ceiling)).await;
     }
 
+    #[tokio::test]
+    async fn related_movies_dense_restricted_snapshot() {
+        use crate::models::{profile, user_library};
+        use crate::test_support::{seed_dense_movie_affinity, seed_user, test_db};
+
+        let db = test_db().await;
+        seed_dense_movie_affinity(&db).await;
+        let user = seed_user(&db.handle, "viewer", false).await;
+        let allowed = [LibraryId::parse_str("00000000-0000-4000-8000-000000000000").unwrap()];
+        user_library::grant(&db.handle, user.id.clone(), allowed[0].clone())
+            .await
+            .unwrap();
+        let old = profile::find_by_user_id(&db.pool, user.id.clone())
+            .await
+            .unwrap();
+        profile::update_admin(
+            &db.pool,
+            &db.handle,
+            old.id,
+            &profile::UpdateAdminProfile {
+                display_name: old.display_name,
+                kind: old.kind,
+                avatar_key: old.avatar_key,
+                max_content_rating: Some("PG".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let ceiling = ContentRestriction::from_max_rating("PG");
+        let id = ItemId::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
+        for sample in 0..3 {
+            let start = std::time::Instant::now();
+            let (source, rows) = related_movies(&db.pool, &id, Some(&allowed), Some(&ceiling))
+                .await
+                .unwrap();
+            let retrieval = start.elapsed();
+            assert_eq!((source.leads.len(), source.genres.len()), (5, 8));
+            let mut ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
+            ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+            assert_eq!(ids.len(), 3);
+            let start = std::time::Instant::now();
+            let cards = visible_movie_cards(
+                &db.pool,
+                &id,
+                &ids,
+                MovieAccess {
+                    user: &user.id,
+                    allowed: Some(&allowed),
+                    restriction: Some(&ceiling),
+                    profile_rating: Some("PG"),
+                },
+            )
+            .await
+            .unwrap();
+            eprintln!(
+                "10k dense retrieval: {retrieval:?}, final authorization and hydration: {:?}",
+                start.elapsed()
+            );
+            assert_eq!(
+                cards
+                    .iter()
+                    .map(|c| c.metadata.title.as_str())
+                    .collect::<Vec<_>>(),
+                ["/2", "/3", "/4"]
+            );
+            if sample == 0 {
+                assert_indexed(&db.pool, &source, Some(&allowed), Some(&ceiling)).await;
+            }
+        }
+    }
+
     async fn assert_indexed(
         pool: &SqlitePool,
         source: &MovieSignals,

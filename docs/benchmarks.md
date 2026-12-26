@@ -42,9 +42,36 @@ The file-backed **authenticated route** on that machine took **300.10,
 JSON decoding, excluding setup. This deliberately extreme fixture puts
 the same 9,996 inaccessible movies in front of three visible results across
 five shared leads and eight overlapping genres, with original country set.
+Of 10,000 rows, 5,000 lack a grant, 4,994 exceed PG, one is missing and
+one has a blank title. The four eligible rows are the source and one match
+each for franchise, cast and genre.
 Reproduce with `cargo test -p api --lib related_movies_dense_restricted_route -- --ignored --nocapture`.
 The times measure repeated restricted index walks, ranking, reauthorization,
 summary hydration and serialization, not network or production latency.
+
+Separate file-backed measurements on the same fixture (milliseconds):
+
+| Sample | Seed and candidate signals | Final authorization and hydration |
+|---|---:|---:|
+| 1 | 296.57 | 1.78 |
+| 2 | 293.86 | 1.49 |
+| 3 | 292.39 | 1.23 |
+
+`cargo test -p mariner-db --lib related_movies_dense_restricted_snapshot -- --nocapture`
+prints the full plan and timings. This isolates repository work, passing
+the three IDs in fixture order without timing service ranking. SQLite used
+one covering `idx_movie_franchise` search, five `idx_person_affinity` and
+sixteen `idx_genre_affinity` searches (general and regional per genre).
+Each probes items, libraries and metadata by key. Only the franchise sort
+and bounded `DISTINCT` used temporary B-trees; SQLite materialized candidates,
+not the visible catalog. Lead decoding used `idx_movie_billing`.
+
+Retrieval dominates: in this sparse case all 22 ranges can run to the end,
+rechecking the same movies. A follow-up could collect both genre quotas in
+one ordered pass per genre, stopping once both fill or the range ends.
+Use bounded keyset batches and the same visibility predicate and snapshot;
+keep final reauthorization. Compare against the current early-stop behavior
+on common unrestricted requests before adopting this approach.
 
 For write cost, in-memory SQLite 3.51.0 on the same host inserted 50,000
 cast rows in **49.84 ms** with both additional cast indexes versus **30.08 ms**
