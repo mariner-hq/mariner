@@ -66,8 +66,8 @@ export function ItemDetailPage() {
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
-  // The continue-watching row powers the Resume launch hint; called unconditionally
-  // because hooks must not follow early returns.
+  // The row selects music queue resume intent only. The player discovers
+  // the actual position for the authenticated viewer.
   const resume = useResumeRow(item?.id ?? "");
 
   // The item's own art is always the ambient backdrop here — card hovers in the

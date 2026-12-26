@@ -243,7 +243,7 @@ export function useProgressMap(): Record<string, number> {
   }, [continueWatching]);
 }
 
-/** Resume position from the continue-watching cache, used as the player launch hint. */
+/** Cached row for resume affordances; playback discovers its own viewer-bound position. */
 export function useResumeRow(itemId: string) {
   const continueWatching = useQueryCacheData<components["schemas"]["ItemSummaryResponse"][]>(
     itemKeys.continueWatching,

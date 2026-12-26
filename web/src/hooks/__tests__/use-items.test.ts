@@ -478,7 +478,7 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
   });
 });
 
-describe("useResumeRow (continue-watching launch hint source)", () => {
+describe("useResumeRow (continue-watching cache)", () => {
   it("returns the row's raw position and duration for a resumable item", () => {
     const { queryClient, wrapper } = sharedClient();
     queryClient.setQueryData(itemKeys.continueWatching, [
