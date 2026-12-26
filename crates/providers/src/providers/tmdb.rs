@@ -111,7 +111,7 @@ struct TmdbSearchResult {
 /// <https://developer.themoviedb.org/reference/movie-details>, `belongs_to_collection`.
 #[derive(Debug, Deserialize)]
 struct TmdbCollection {
-    id: i64,
+    id: Option<i64>,
 }
 
 /// Response for `/3/movie/{movie_id}`; the id is known from the URL path.
@@ -1537,8 +1537,9 @@ impl TmdbProvider {
                     original_country: detail.origin_country.first().cloned(),
                     franchise_id: detail
                         .belongs_to_collection
-                        .filter(|collection| collection.id > 0)
-                        .map(|collection| collection.id.to_string()),
+                        .and_then(|collection| collection.id)
+                        .filter(|&id| id > 0)
+                        .map(|id| id.to_string()),
                     tagline: detail.tagline,
                     budget: detail.budget,
                     revenue: detail.revenue,

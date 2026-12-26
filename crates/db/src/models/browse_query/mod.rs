@@ -5,6 +5,7 @@ mod cursor;
 mod filters;
 mod keyset;
 mod model;
+mod related;
 mod repo;
 
 pub use collection_members::count_collection_members;
@@ -15,6 +16,7 @@ pub use model::{
     parse_sort_key, parse_sort_keys, serialize_sort_keys, sort_token, validate_clause,
     validate_filter_node,
 };
+pub use related::{MovieSignals, related_movies};
 
 #[cfg(feature = "test-utils")]
 pub use repo::*;
