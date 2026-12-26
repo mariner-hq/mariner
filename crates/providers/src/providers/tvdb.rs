@@ -134,11 +134,20 @@ struct TvdbCharacter {
 #[derive(Debug, Deserialize)]
 struct TvdbSeason {
     id: i64,
+    #[serde(rename = "type")]
+    order: Option<TvdbSeasonOrder>,
     #[serde(default)]
     name: Option<String>,
     number: i64,
     #[serde(default)]
     image: Option<String>,
+}
+
+// SeasonBaseRecord.type.id and SeriesExtendedRecord.defaultSeasonType:
+// https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml
+#[derive(Debug, Deserialize)]
+struct TvdbSeasonOrder {
+    id: Option<i64>,
 }
 
 /// Extended season detail from `GET /seasons/{id}/extended`. Season trailers are
@@ -443,6 +452,8 @@ struct TvdbMovieExtendedDetail {
 /// populated when the request includes `?meta=episodes`.
 #[derive(Debug, Deserialize)]
 struct TvdbSeriesExtendedDetail {
+    #[serde(rename = "defaultSeasonType")]
+    default_season_type: Option<i64>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -1598,6 +1609,14 @@ impl TvdbProvider {
                 let seasons: Vec<ProviderSeason> = {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
                     for s in detail.seasons.unwrap_or_default() {
+                        // Embedded episode coordinates follow the default
+                        // ordering. Alternate orders reuse the same numbers.
+                        if let (Some(default), Some(order)) =
+                            (detail.default_season_type, s.order.and_then(|o| o.id))
+                            && default != order
+                        {
+                            continue;
+                        }
                         let mut provider_season = ProviderSeason {
                             season_number: s.number,
                             episode_count: Some(

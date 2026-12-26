@@ -185,6 +185,19 @@ describe("ResolveMetadataDialog", () => {
     );
   });
 
+  it("explains why an NFO-protected item cannot be replaced", async () => {
+    const message = "Local NFO metadata owns this match. Update the NFO first.";
+    applyMock.mockRejectedValue({ code: "unprocessable_entity", message });
+    renderDialog();
+    await screen.findByRole("combobox", { name: strings.admin.healthReal.provider });
+    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.providerId), {
+      target: { value: "27205" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.apply }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText(strings.admin.healthReal.applied)).not.toBeInTheDocument();
+  });
+
   it("shows a friendly error message on provider search failure", async () => {
     searchMock.mockRejectedValue(new Error("internal server error"));
 

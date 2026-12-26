@@ -1,0 +1,242 @@
+//! One actor savepoint per explicit correction. No provider or filesystem I/O.
+use super::*;
+use crate::models::media_item::MediaItemWithLibrary;
+use std::collections::{HashMap, HashSet};
+
+fn rejected(message: &str) -> WriteError {
+    ModelError::InvalidFieldValue {
+        field_name: "provider".into(),
+        message: message.into(),
+    }
+    .into()
+}
+
+fn check_owner(owner: Option<&str>) -> Result<(), WriteError> {
+    if owner == Some("nfo") {
+        return Err(rejected(
+            "Local NFO metadata owns this match. Update the NFO first.",
+        ));
+    }
+    Ok(())
+}
+
+impl WriteActor {
+    pub(super) async fn replace_show_match(
+        &mut self,
+        show_id: &ShowId,
+        library_id: &LibraryId,
+        metadata: &ProviderMetadata,
+        protected: &HashSet<ItemId>,
+    ) -> Result<EnrichShowFullResult, WriteError> {
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT provider FROM tv_shows WHERE id = ? AND library_id = ?")
+                .bind(show_id)
+                .bind(library_id)
+                .fetch_optional(&mut self.conn)
+                .await?
+                .ok_or_else(|| ModelError::TvShowNotFound(show_id.to_string()))?;
+        check_owner(owner.as_deref())?;
+
+        let seasons = tv_season::find_by_show_id(&mut self.conn, show_id.clone()).await?;
+        let local: Vec<(ItemId, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT mi.id, ts.season_number, mi.episode_number FROM media_items mi \
+             JOIN tv_seasons ts ON ts.id = mi.season_id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             WHERE ts.show_id = ? AND mi.library_id = ? AND mm.provider IS NOT 'nfo'",
+        )
+        .bind(show_id)
+        .bind(library_id)
+        .fetch_all(&mut self.conn)
+        .await?;
+        let local: Vec<_> = local
+            .into_iter()
+            .filter(|(id, ..)| !protected.contains(id))
+            .collect();
+        let by_slot: HashMap<_, _> = metadata
+            .seasons
+            .iter()
+            .flat_map(|s| &s.episodes)
+            .map(|ep| ((ep.season_number, ep.episode_number), ep))
+            .collect();
+
+        self.clear_match("show", &[show_id.as_str()]).await?;
+        self.clear_match(
+            "season",
+            &seasons.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        )
+        .await?;
+        self.clear_match(
+            "episode",
+            &local.iter().map(|(id, ..)| id.as_str()).collect::<Vec<_>>(),
+        )
+        .await?;
+
+        let mut result = self
+            .execute_enrich_show_start(show_id.clone(), metadata, true)
+            .await?;
+        let mut matched = Vec::new();
+        for (id, season, number) in local {
+            if let Some(ep) = number.and_then(|number| by_slot.get(&(season, number)))
+                && self.write_episode(&id, metadata, ep, true).await?
+            {
+                matched.push(id);
+            }
+        }
+        self.insert_episode_links(&matched, metadata).await?;
+        result.episodes_written = matched.len() as u64;
+        self.execute_enrich_show_finish(show_id.clone(), library_id.clone(), metadata)
+            .await?;
+        Ok(result)
+    }
+
+    // Show credits are stored on files. Reconcile people and their localized
+    // names once per snapshot rather than once per episode in the transaction.
+    async fn insert_episode_links(
+        &mut self,
+        items: &[ItemId],
+        metadata: &ProviderMetadata,
+    ) -> Result<(), WriteError> {
+        self.insert_genres(items, &metadata.provider, &metadata.genres)
+            .await?;
+        self.insert_companies(items, &metadata.provider, &metadata.companies)
+            .await?;
+        self.insert_cast(items, &metadata.provider, &metadata.cast)
+            .await?;
+        self.insert_crew(items, &metadata.provider, &metadata.crew)
+            .await
+    }
+
+    pub(super) async fn replace_item_match(
+        &mut self,
+        item: &MediaItemWithLibrary,
+        metadata: &ProviderMetadata,
+        parsed: Option<&ParsedFilename>,
+        library_type: &LibraryType,
+    ) -> Result<(), WriteError> {
+        let owner: Option<String> = sqlx::query_scalar(
+            "SELECT mm.provider FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             WHERE mi.id = ? AND mi.library_id = ? AND mi.path = ? AND mi.season_id IS ? AND mi.episode_number IS ?",
+        ).bind(&item.id).bind(&item.library_id).bind(&item.path).bind(&item.season_id)
+            .bind(item.episode_number).fetch_optional(&mut self.conn).await?
+            .ok_or_else(|| ModelError::MediaItemNotFound(item.id.to_string()))?;
+        check_owner(owner.as_deref())?;
+        let kind = match library_type {
+            LibraryType::Tv => "episode",
+            _ => library_type.as_str(),
+        };
+        if *library_type == LibraryType::Tv {
+            // The picker returns series details. Never write the series title
+            // or its provider id as the identity of an individual episode.
+            let season = match &item.season_id {
+                Some(id) => Some(
+                    tv_season::find_by_id(&mut self.conn, id.clone())
+                        .await?
+                        .season_number,
+                ),
+                None => parsed.and_then(|p| p.season),
+            };
+            let number = item
+                .episode_number
+                .or_else(|| parsed.and_then(|p| p.episodes.first().copied()));
+            let ep = metadata
+                .seasons
+                .iter()
+                .flat_map(|s| &s.episodes)
+                .find(|ep| Some(ep.season_number) == season && Some(ep.episode_number) == number)
+                .ok_or_else(|| rejected("The selected series has no matching episode number."))?;
+            self.clear_match(kind, &[item.id.as_str()]).await?;
+            self.write_episode(&item.id, metadata, ep, true).await?;
+            self.insert_episode_links(std::slice::from_ref(&item.id), metadata)
+                .await?;
+            if item.season_id.is_none()
+                && let Some(parsed) = parsed
+            {
+                self.write_tv_linkage(item.id.clone(), item.library_id.clone(), parsed)
+                    .await?;
+            }
+        } else {
+            self.clear_match(kind, &[item.id.as_str()]).await?;
+            self.execute_enrich_item_full(item.id.clone(), metadata, library_type, false, true)
+                .await?;
+            if *library_type == LibraryType::Music {
+                sqlx::query("UPDATE media_items SET album_id = NULL WHERE id = ?")
+                    .bind(&item.id)
+                    .execute(&mut self.conn)
+                    .await?;
+                if let Some(parsed) = parsed {
+                    self.write_music_linkage(item.id.clone(), metadata, parsed)
+                        .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete only owner links, never shared taxonomy, people, user edits or
+    /// files. Bound the parameter count independently of series length.
+    async fn clear_match(&mut self, kind: &str, ids: &[&str]) -> Result<(), WriteError> {
+        let statements: &[&str] = match kind {
+            "show" => &[
+                "DELETE FROM tv_show_images WHERE provider <> 'nfo' AND show_id",
+                "DELETE FROM tv_show_trailers WHERE show_id",
+            ],
+            "season" => &[
+                "DELETE FROM tv_season_images WHERE provider <> 'nfo' AND season_id",
+                "DELETE FROM tv_season_trailers WHERE season_id",
+                "UPDATE tv_seasons SET provider_id=NULL, name=NULL, poster_url=NULL, overview=NULL, \
+                 year=NULL, air_date=NULL, image_url=NULL, backdrop_url=NULL WHERE id",
+            ],
+            _ => &[
+                "DELETE FROM media_item_genres WHERE media_item_id",
+                "DELETE FROM media_item_cast WHERE media_item_id",
+                "DELETE FROM media_item_crew WHERE media_item_id",
+                "DELETE FROM media_item_companies WHERE media_item_id",
+                "DELETE FROM media_item_trailers WHERE media_item_id",
+                "DELETE FROM media_item_images WHERE provider <> 'nfo' AND NOT EXISTS \
+                 (SELECT 1 FROM metadata_overrides o WHERE o.media_item_id = media_item_images.media_item_id \
+                  AND o.field_name = media_item_images.kind || '_url' AND o.override_value = media_item_images.url) AND media_item_id",
+                // Retain the row id. An uncovered slot is reviewable and has
+                // no inherited fields, including fields from legacy item writes.
+                "UPDATE media_metadata SET title='', year=NULL, runtime=NULL, overview=NULL, poster_url=NULL, \
+                 provider=NULL, provider_id=NULL, release_date=NULL, vote_average=NULL, vote_count=NULL, \
+                 content_rating=NULL, needs_review=1, air_date=NULL, still_url=NULL, tagline=NULL, budget=NULL, \
+                 revenue=NULL, status=NULL, original_language=NULL, original_country=NULL, absolute_number=NULL, \
+                 finale_type=NULL, production_code=NULL, episode_type=NULL, backdrop_url=NULL, \
+                 mariner_score=NULL, mariner_popularity=NULL WHERE media_item_id",
+            ],
+        };
+        for chunk in ids.chunks(500) {
+            for statement in statements {
+                let query = sqlx::QueryBuilder::new(*statement);
+                self.execute_for_owners(query, chunk).await?;
+            }
+            for table in [
+                "provider_ids",
+                "provider_scores",
+                "metadata_translations",
+                "alternate_titles",
+                "metadata_refresh_state",
+            ] {
+                let mut query =
+                    sqlx::QueryBuilder::new(format!("DELETE FROM {table} WHERE entity_type = "));
+                query.push_bind(kind).push(" AND entity_id");
+                self.execute_for_owners(query, chunk).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn execute_for_owners(
+        &mut self,
+        mut query: sqlx::QueryBuilder<sqlx::Sqlite>,
+        ids: &[&str],
+    ) -> Result<(), WriteError> {
+        query.push(" IN (");
+        let mut values = query.separated(", ");
+        for id in ids {
+            values.push_bind(*id);
+        }
+        query.push(")").build().execute(&mut self.conn).await?;
+        Ok(())
+    }
+}

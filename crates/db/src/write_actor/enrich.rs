@@ -357,6 +357,7 @@ impl WriteActor {
                 self.execute_generic_update(
                     TableName::TvSeasons,
                     &[
+                        "provider_id",
                         "poster_url",
                         "overview",
                         "name",
@@ -365,6 +366,7 @@ impl WriteActor {
                         "updated_at",
                     ],
                     &[
+                        SqlValue::opt_text(s.provider_id.as_deref()),
                         SqlValue::opt_text(s.poster_url.as_deref()),
                         SqlValue::opt_text(s.overview.as_deref()),
                         SqlValue::opt_text(Some(season_name.as_str())),
@@ -487,78 +489,82 @@ impl WriteActor {
             else {
                 continue;
             };
-            let written = Self::upsert_episode_metadata_guarded(
-                &mut self.conn,
-                item_id.as_str(),
-                &metadata.provider,
-                ep,
-                refresh,
-                metadata.needs_review,
-            )
-            .await?;
-            if written {
+            if self.write_episode(&item_id, metadata, ep, refresh).await? {
                 episodes_written += 1;
-            }
-            if refresh && !written {
-                continue;
-            }
-            self.replace_translations(
-                "episode",
-                item_id.as_str(),
-                &metadata.provider,
-                &ep.translations,
-            )
-            .await?;
-
-            // Episode ratings use the episode's own vote sample, not an
-            // attention signal.
-            let episode_scores = ProviderMetadata {
-                provider: metadata.provider.clone(),
-                vote_average: ep.vote_average,
-                vote_count: ep.vote_count,
-                ..Default::default()
-            };
-            self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
-                .await?;
-
-            self.insert_entity_provider_ids(
-                "episode",
-                item_id.as_str(),
-                &metadata.provider,
-                ep.provider_id.as_deref(),
-                &ep.remote_ids,
-            )
-            .await?;
-
-            // Join tables live at the media_item_id level, so a show's
-            // genres/companies/cast/crew are duplicated onto every episode —
-            // that is how genre browse and show-detail cast/crew rollups
-            // derive show membership.
-            self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
-                .await?;
-            self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
-                .await?;
-            self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
-                .await?;
-            self.write_crew(item_id.clone(), &metadata.provider, &metadata.crew)
-                .await?;
-
-            // Stills are artwork variants too — one idempotent row per
-            // (item, kind, url) so the image cache can serve Next-Up backdrops.
-            if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
-                let still_image = ProviderImage::new(still, "still");
-                self.insert_images(
-                    TableName::MediaItemImages,
-                    "media_item_id",
-                    item_id.as_str(),
-                    &metadata.provider,
-                    std::slice::from_ref(&still_image),
-                )
-                .await?;
+                self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
+                    .await?;
+                self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+                    .await?;
+                self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
+                    .await?;
+                self.write_crew(item_id, &metadata.provider, &metadata.crew)
+                    .await?;
             }
         }
-
         Ok(episodes_written)
+    }
+
+    pub(super) async fn write_episode(
+        &mut self,
+        item_id: &ItemId,
+        metadata: &ProviderMetadata,
+        ep: &ProviderEpisode,
+        refresh: bool,
+    ) -> Result<bool, WriteError> {
+        let written = Self::upsert_episode_metadata_guarded(
+            &mut self.conn,
+            item_id.as_str(),
+            &metadata.provider,
+            ep,
+            refresh,
+            metadata.needs_review,
+        )
+        .await?;
+        if !written {
+            return Ok(false);
+        }
+        self.replace_translations(
+            "episode",
+            item_id.as_str(),
+            &metadata.provider,
+            &ep.translations,
+        )
+        .await?;
+
+        // Episode ratings use the episode's own vote sample, not an
+        // attention signal.
+        let episode_scores = ProviderMetadata {
+            provider: metadata.provider.clone(),
+            vote_average: ep.vote_average,
+            vote_count: ep.vote_count,
+            ..Default::default()
+        };
+        self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
+            .await?;
+
+        self.insert_entity_provider_ids(
+            "episode",
+            item_id.as_str(),
+            &metadata.provider,
+            ep.provider_id.as_deref(),
+            &ep.remote_ids,
+        )
+        .await?;
+
+        // Stills are artwork variants too — one idempotent row per
+        // (item, kind, url) so the image cache can serve Next-Up backdrops.
+        if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
+            let still_image = ProviderImage::new(still, "still");
+            self.insert_images(
+                TableName::MediaItemImages,
+                "media_item_id",
+                item_id.as_str(),
+                &metadata.provider,
+                std::slice::from_ref(&still_image),
+            )
+            .await?;
+        }
+        Ok(true)
     }
 
     /// Reconcile provider-only episode gaps after every episode chunk has
@@ -785,19 +791,18 @@ impl WriteActor {
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, provider, \
                   air_date, still_url, vote_average, vote_count, absolute_number, \
-                  finale_type, production_code, episode_type, needs_review, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) \
+                  finale_type, production_code, episode_type, needs_review, created_at, updated_at, provider_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?21) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
                  title=excluded.title, year=excluded.year, runtime=excluded.runtime, \
                  overview=excluded.overview, poster_url=excluded.poster_url, \
-                 provider=excluded.provider, needs_review=excluded.needs_review, \
+                 provider=excluded.provider, provider_id=excluded.provider_id, needs_review=excluded.needs_review, \
                  air_date=excluded.air_date, \
                  still_url=excluded.still_url, vote_average=excluded.vote_average, \
                  vote_count=excluded.vote_count, absolute_number=excluded.absolute_number, \
                  finale_type=excluded.finale_type, production_code=excluded.production_code, \
                  episode_type=excluded.episode_type, updated_at=excluded.updated_at \
-                 WHERE needs_review = 1 OR provider = 'fallback' \
-                    OR (?20 AND (provider IS NULL OR provider <> 'nfo'))",
+                 WHERE provider IS NOT 'nfo' AND (needs_review = 1 OR provider = 'fallback' OR ?20)",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id)
@@ -821,6 +826,7 @@ impl WriteActor {
         .bind(now)
         .bind(now)
         .bind(refresh)
+        .bind(ep.provider_id.as_deref())
         .execute(conn)
         .await?;
         Ok(r.rows_affected() > 0)

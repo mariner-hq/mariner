@@ -3,6 +3,20 @@
 use super::*;
 use crate::services::QueueService;
 
+async fn has_sidecar(path: &str) -> Result<bool, EnrichmentError> {
+    tokio::fs::try_exists(mariner_providers::nfo_path_for(Path::new(path)))
+        .await
+        .map_err(|e| EnrichmentError::Nfo(NfoError::IoError(e.to_string())))
+}
+
+fn nfo_owner() -> EnrichmentError {
+    ModelError::InvalidFieldValue {
+        field_name: "provider".into(),
+        message: "Local NFO metadata owns this match. Update the NFO first.".into(),
+    }
+    .into()
+}
+
 /// Turns a freshly-scanned, metadata-less media_item into a fully populated one.
 ///
 /// Production scans use [`EnrichmentWorkerPool`]; `enrich_library` is for tests.
@@ -34,6 +48,38 @@ pub struct EnrichmentService {
 }
 
 impl EnrichmentService {
+    // Filename search can still return the old match on a later scan. Do not
+    // let that candidate append relationships to a verified identity.
+    async fn accepts_candidate(
+        &self,
+        item_id: &ItemId,
+        candidate: &ProviderMetadata,
+    ) -> Result<bool, EnrichmentError> {
+        if candidate.provider == "nfo" {
+            return Ok(true);
+        }
+        let row =
+            media_metadata::find_optional_by_media_item_id(&self.pool, item_id.clone()).await?;
+        Ok(row.is_none_or(|row| {
+            row.provider.as_deref() != Some("nfo")
+                && (row.needs_review
+                    || row.provider.as_deref() == Some("fallback")
+                    || (row.provider.as_deref() == Some(&candidate.provider)
+                        && row.provider_id.as_deref() == Some(&candidate.provider_id)))
+        }))
+    }
+
+    async fn item_ticket(
+        &self,
+        item: &media_item::MediaItemWithLibrary,
+    ) -> Result<mariner_db::write_actor::MatchTicket, EnrichmentError> {
+        if let Some(season) = &item.season_id {
+            let season = tv_season::find_by_id(&self.pool, season.clone()).await?;
+            Ok(self.write_actor.match_ticket(season.show_id.as_str()).await)
+        } else {
+            Ok(self.write_actor.match_ticket(item.id.as_str()).await)
+        }
+    }
     pub fn new(
         pool: SqlitePool,
         gateway: impl Into<GatewayHandle>,
@@ -632,6 +678,7 @@ impl EnrichmentService {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
 
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        let ticket = self.item_ticket(&item).await?;
         let library_id = item.library_id;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
@@ -676,6 +723,7 @@ impl EnrichmentService {
         };
         // On any failure write a best-effort filename-title fallback before reporting the
         // failure; an ambiguous match flags that row for review, never a maybe-wrong match.
+        let _lease = ticket.commit().await?;
         let provider_metadata = match resolve {
             Ok(resolved) => resolved,
             Err(e) => {
@@ -687,6 +735,9 @@ impl EnrichmentService {
             }
         };
 
+        if !self.accepts_candidate(&item_id, &provider_metadata).await? {
+            return Ok(());
+        }
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichItem {
@@ -840,28 +891,6 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)
     }
 
-    /// Await a sent `EnrichItem`/`EnrichItemFull` reply, mapping write errors and
-    /// disconnects into [`EnrichmentError`].
-    async fn await_enrich_reply<T>(
-        send: Result<(), mariner_db::write_actor::WriteError>,
-        rx: oneshot::Receiver<Result<T, mariner_db::write_actor::WriteError>>,
-    ) -> Result<(), EnrichmentError> {
-        send.map_err(|e| {
-            EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
-                "write actor not available: {e}"
-            )))
-        })?;
-        match rx.await {
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
-                e.to_string(),
-            ))),
-            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
-                "write actor disconnected".into(),
-            ))),
-        }
-    }
-
     /// Apply a provider entry (by provider id) to an item — the manual-resolve
     /// confirm step, so `needs_review` is always cleared.
     pub async fn apply_provider_metadata(
@@ -875,108 +904,101 @@ impl EnrichmentService {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
         })?;
 
-        // The filename parse drives TV season linkage; an unparsable name still
-        // applies the metadata, only the linkage is skipped.
-        let parsed = parse_filename(Path::new(&item.path), &library_type).unwrap_or_else(|| {
-            ParsedFilename {
-                title: String::new(),
-                year: None,
-                season: None,
-                episodes: vec![],
-                album_hint: None,
-                artist_hint: None,
-                track_number: None,
-            }
-        });
+        let parsed = parse_filename(Path::new(&item.path), &library_type);
+        let ticket = self.item_ticket(&item).await?;
+        if has_sidecar(&item.path).await?
+            || media_metadata::find_optional_by_media_item_id(&self.pool, item_id.clone())
+                .await?
+                .is_some_and(|row| row.provider.as_deref() == Some("nfo"))
+        {
+            return Err(nfo_owner());
+        }
 
         let language = self.resolved_library_language(&item.library_id).await;
         let gateway = self.gateway.snapshot();
-        let metadata = gateway
-            .fetch_provider_details_with_language(provider, provider_id, &library_type, &language)
+        let mut metadata = gateway
+            .fetch_replacement(provider, provider_id, &library_type, &language)
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        // Movies route through `EnrichItemFull` (provider ids, full field set,
-        // trailers); TV/music keep `EnrichItem` for item linkage.
-        let outcome: Result<(), EnrichmentError> = match library_type {
-            LibraryType::Movie => {
-                let (tx, rx) = oneshot::channel();
-                let send = self
-                    .write_actor
-                    .send_low(WriteCommand::EnrichItemFull {
-                        item_id: item_id.clone(),
-                        library_id: item.library_id,
-                        metadata: metadata.clone(),
-                        library_type: LibraryType::Movie,
-                        needs_review: false,
-                        refresh: true,
-                        reply: tx,
-                    })
-                    .await;
-                Self::await_enrich_reply(send, rx).await
-            }
-            _ => {
-                let (tx, rx) = oneshot::channel();
-                let send = self
-                    .write_actor
-                    .send_low(WriteCommand::EnrichItem {
-                        item_id: item_id.clone(),
-                        library_id: item.library_id,
-                        metadata: metadata.clone(),
-                        parsed,
-                        library_type,
-                        needs_review: false,
-                        reply: tx,
-                    })
-                    .await;
-                Self::await_enrich_reply(send, rx).await
-            }
-        };
-        outcome?;
+        metadata.needs_review = false;
+        // The command owns the complete snapshot; the event only needs its source.
+        let provider = metadata.provider.clone();
+        let lease = ticket.commit().await?;
+        if has_sidecar(&item.path).await? {
+            return Err(nfo_owner());
+        }
+        let (reply, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::ReplaceItemMatch {
+                lease,
+                item,
+                metadata,
+                parsed,
+                library_type,
+                reply,
+            })
+            .await
+            .map_err(show_write_error)?;
+        rx.await
+            .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))?
+            .map_err(ModelError::from)?;
 
         // The write already committed, so a slow CDN must not delay the item.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
 
         self.events
-            .publish(&ItemMetadataUpdated {
-                item_id,
-                provider: metadata.provider.clone(),
-            })
+            .publish(&ItemMetadataUpdated { item_id, provider })
             .await;
 
         Ok(())
     }
 
-    /// Apply a provider entry to a whole TV show — the manual-resolve confirm step,
-    /// routed through the same chunked show-enrichment path scans use. A re-pick
-    /// via a *different* provider records that provider's ids in the
-    /// `provider_ids` registry and never clobbers the earlier provider's rows.
+    /// Fetch before replacing the entire match in one writer transaction.
     pub async fn apply_provider_metadata_for_show(
         &self,
         show_id: ShowId,
         provider: &str,
         provider_id: &str,
     ) -> Result<mariner_db::write_actor::EnrichShowFullResult, EnrichmentError> {
+        let ticket = self.write_actor.match_ticket(show_id.as_str()).await;
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+        if show.provider.as_deref() == Some("nfo") {
+            return Err(nfo_owner());
+        }
         let library_id = show.library_id;
 
         let language = self.resolved_library_language(&library_id).await;
         let gateway = self.gateway.snapshot();
-        let metadata = gateway
-            .fetch_provider_details_with_language(
-                provider,
-                provider_id,
-                &LibraryType::Tv,
-                &language,
-            )
+        let mut metadata = gateway
+            .fetch_replacement(provider, provider_id, &LibraryType::Tv, &language)
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        let res = self
-            .write_actor
-            .enrich_show_full(show_id.clone(), library_id, metadata, true)
+        metadata.needs_review = false;
+        let mut protected = std::collections::HashSet::new();
+        for item in media_item::find_by_show_id(&self.pool, show_id.clone()).await? {
+            if has_sidecar(&item.path).await? {
+                protected.insert(item.id);
+            }
+        }
+        let lease = ticket.commit().await?;
+        let (reply, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::ReplaceShowMatch {
+                lease,
+                show_id: show_id.clone(),
+                library_id,
+                metadata,
+                protected,
+                reply,
+            })
             .await
             .map_err(show_write_error)?;
+        let res = rx
+            .await
+            .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))?
+            .map_err(ModelError::from)?;
         self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
         Ok(res)
     }
@@ -986,7 +1008,11 @@ impl EnrichmentService {
     /// Idempotent: returns immediately when the show has poster metadata and every season
     /// is named, avoiding redundant provider calls on re-scans.
     pub async fn enrich_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
+        let ticket = self.write_actor.match_ticket(show_id.as_str()).await;
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+        if show.provider_id.is_some() || show.provider.as_deref() == Some("nfo") {
+            return Ok(());
+        }
 
         // Early exit when the show has poster metadata and every season has a name. Season
         // `poster_url` is deliberately excluded — providers routinely omit it, which would
@@ -1015,6 +1041,7 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
+        let _lease = ticket.commit().await?;
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichShow {
@@ -1048,7 +1075,11 @@ impl EnrichmentService {
         &self,
         show_id: ShowId,
     ) -> Result<EnrichShowFullResult, EnrichmentError> {
+        let ticket = self.write_actor.match_ticket(show_id.as_str()).await;
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+        if show.provider.as_deref() == Some("nfo") {
+            return Ok(EnrichShowFullResult::default());
+        }
         let library_id = show.library_id.clone();
 
         // Prefer the show's stored canonical provider id; fall back to a title search
@@ -1077,6 +1108,7 @@ impl EnrichmentService {
                 .map_err(EnrichmentError::Gateway)?
         };
 
+        let _lease = ticket.commit().await?;
         let res = self
             .write_actor
             .enrich_show_full(show_id.clone(), library_id, metadata, false)
@@ -1094,6 +1126,7 @@ impl EnrichmentService {
         item_id: ItemId,
     ) -> Result<EnrichItemFullResult, EnrichmentError> {
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        let ticket = self.item_ticket(&item).await?;
         let library_id = item.library_id;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
@@ -1149,6 +1182,10 @@ impl EnrichmentService {
             }
         };
 
+        let _lease = ticket.commit().await?;
+        if !self.accepts_candidate(&item_id, &metadata).await? {
+            return Ok(EnrichItemFullResult::default());
+        }
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichItemFull {

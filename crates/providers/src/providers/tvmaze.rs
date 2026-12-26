@@ -70,9 +70,11 @@ impl TvmazeProvider {
         &self,
         id: u64,
         resource: &str,
+        replacement: bool,
     ) -> Result<Vec<T>, ProviderError> {
         match self.get(&format!("/shows/{id}/{resource}")).await {
             Err(error @ ProviderError::RateLimited(_)) => Err(error),
+            Err(error) if replacement => Err(error),
             Err(error) => {
                 tracing::warn!(id, resource, %error, "TVmaze show supplement unavailable");
                 Ok(Vec::new())
@@ -157,16 +159,34 @@ impl MatchProvider for TvmazeProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, false).await
+    }
+
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        _language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, true).await
+    }
+}
+
+impl TvmazeProvider {
+    async fn details(
+        &self,
+        provider_id: &str,
+        replacement: bool,
+    ) -> Result<ProviderMetadata, ProviderError> {
         let id = provider_id
             .parse::<u64>()
             .map_err(|_| ProviderError::NotFound(provider_id.into()))?;
         let show: Show = self.get(&format!("/shows/{id}")).await?;
         let seasons = seasons(
-            self.extras(id, "seasons").await?,
-            self.extras(id, "episodes").await?,
+            self.extras(id, "seasons", replacement).await?,
+            self.extras(id, "episodes", replacement).await?,
         );
         let cast = self
-            .extras::<Credit>(id, "cast")
+            .extras::<Credit>(id, "cast", replacement)
             .await?
             .into_iter()
             .enumerate()
@@ -181,7 +201,7 @@ impl MatchProvider for TvmazeProvider {
                 translations: vec![],
             })
             .collect();
-        let mut artwork = self.extras::<Artwork>(id, "images").await?;
+        let mut artwork = self.extras::<Artwork>(id, "images", replacement).await?;
         artwork.sort_by_key(|image| !image.main);
         let images: Vec<_> = artwork
             .into_iter()

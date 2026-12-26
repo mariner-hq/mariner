@@ -180,6 +180,7 @@ pub struct ShowEpisodeRef {
 /// backpressure instead of growing memory without bound.
 #[derive(Clone, Debug)]
 pub struct WriteActorHandle {
+    matches: match_ticket::ActiveMatches,
     high_prio: mpsc::Sender<WriteCommand>,
     low_prio: mpsc::Sender<WriteCommand>,
     shutdown: CancellationToken,
@@ -513,6 +514,30 @@ pub struct ResolveDuplicatesWrite {
 /// Every write intent in the application.
 #[allow(clippy::large_enum_variant)]
 pub enum WriteCommand {
+    MaterializeArtwork {
+        table: TableName,
+        subject_id: String,
+        image_id: ImageId,
+        kind: String,
+        url: String,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    ReplaceShowMatch {
+        lease: MatchLease,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        protected: std::collections::HashSet<ItemId>,
+        reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
+    },
+    ReplaceItemMatch {
+        lease: MatchLease,
+        item: crate::models::media_item::MediaItemWithLibrary,
+        metadata: ProviderMetadata,
+        parsed: Option<ParsedFilename>,
+        library_type: LibraryType,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     EnrichItem {
         item_id: ItemId,
         library_id: LibraryId,
@@ -853,7 +878,9 @@ impl WriteCommand {
     /// the actor checks the high-priority lane after every one of them.
     fn is_exclusive_background(&self) -> bool {
         match self {
-            WriteCommand::EnrichShowStart { .. }
+            WriteCommand::ReplaceShowMatch { .. }
+            | WriteCommand::ReplaceItemMatch { .. }
+            | WriteCommand::EnrichShowStart { .. }
             | WriteCommand::EnrichShowEpisodes { .. }
             | WriteCommand::EnrichShowFinish { .. } => true,
             #[cfg(any(test, feature = "test-utils"))]
@@ -1151,6 +1178,7 @@ impl WriteActor {
         let health = WriteHealth::initial();
 
         let handle = WriteActorHandle {
+            matches: Default::default(),
             high_prio: high_tx,
             low_prio: low_tx,
             shutdown: shutdown.clone(),
@@ -1361,7 +1389,15 @@ impl WriteActor {
 
         match result {
             Ok(Ok(outcomes)) => {
-                for (cmd, r) in batch.into_iter().zip(outcomes) {
+                for (mut cmd, r) in batch.into_iter().zip(outcomes) {
+                    // The actor owns the fence until commit, including when
+                    // the caller times out or drops its reply channel.
+                    if r.is_ok()
+                        && let WriteCommand::ReplaceShowMatch { lease, .. }
+                        | WriteCommand::ReplaceItemMatch { lease, .. } = &mut cmd
+                    {
+                        lease.supersede();
+                    }
                     match r {
                         Ok(CommandOutcome::Rows(rows)) => Self::reply_ok(cmd, rows),
                         Ok(CommandOutcome::Inserted(items)) => Self::reply_inserted_ok(cmd, items),
@@ -1442,6 +1478,37 @@ impl WriteActor {
                     library_type,
                     *needs_review,
                 )
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::MaterializeArtwork {
+                table,
+                subject_id,
+                image_id,
+                kind,
+                url,
+                ..
+            } => self
+                .materialize_artwork(*table, subject_id, image_id, kind, url)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::ReplaceShowMatch {
+                show_id,
+                library_id,
+                metadata,
+                protected,
+                ..
+            } => self
+                .replace_show_match(show_id, library_id, metadata, protected)
+                .await
+                .map(CommandOutcome::EnrichShow),
+            WriteCommand::ReplaceItemMatch {
+                item,
+                metadata,
+                parsed,
+                library_type,
+                ..
+            } => self
+                .replace_item_match(item, metadata, parsed.as_ref(), library_type)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::EnrichShow {
@@ -1933,10 +2000,13 @@ impl WriteActor {
     fn extract_reply(cmd: WriteCommand) -> ReplyChannel {
         match cmd {
             WriteCommand::ScaffoldTvHierarchy { reply, .. } => ReplyChannel::Scaffold(reply),
-            WriteCommand::EnrichShowStart { reply, .. } => ReplyChannel::EnrichShow(reply),
+            WriteCommand::ReplaceShowMatch { reply, .. }
+            | WriteCommand::EnrichShowStart { reply, .. } => ReplyChannel::EnrichShow(reply),
             WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
             WriteCommand::InsertBatch { reply, .. } => ReplyChannel::Inserted(reply),
-            WriteCommand::EnrichItem { reply, .. }
+            WriteCommand::MaterializeArtwork { reply, .. }
+            | WriteCommand::ReplaceItemMatch { reply, .. }
+            | WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::EnrichShowEpisodes { reply, .. }
             | WriteCommand::EnrichShowFinish { reply, .. }
@@ -1994,9 +2064,12 @@ mod linkage;
 mod localized;
 mod maintenance;
 mod markers;
+mod match_ticket;
+pub use match_ticket::{MatchLease, MatchTicket};
 mod playback;
 mod probe;
 mod refresh_state;
+mod replacement;
 mod scores;
 mod sessions;
 

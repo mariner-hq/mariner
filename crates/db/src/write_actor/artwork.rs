@@ -4,6 +4,54 @@
 use super::*;
 
 impl WriteActor {
+    /// An earlier cache miss may have read the URL before a correction.
+    /// Check the current source in the same statement that inserts the row.
+    pub(super) async fn materialize_artwork(
+        &mut self,
+        table: TableName,
+        subject: &str,
+        id: &ImageId,
+        kind: &str,
+        url: &str,
+    ) -> Result<u64, WriteError> {
+        let (owner, source, key) = match table {
+            TableName::MediaItemImages => ("media_item_id", "media_metadata", "media_item_id"),
+            TableName::TvShowImages => ("show_id", "tv_shows", "id"),
+            TableName::TvSeasonImages => ("season_id", "tv_seasons", "id"),
+            TableName::PeopleImages => ("person_id", "people", "id"),
+            _ => return Err(WriteError::InvalidCommand("invalid artwork table".into())),
+        };
+        let field = match (table, kind) {
+            (TableName::PeopleImages, "headshot") => "headshot_url",
+            (_, "poster" | "still") => "poster_url",
+            (_, "backdrop") => "backdrop_url",
+            _ => return Err(WriteError::InvalidCommand("invalid artwork kind".into())),
+        };
+        let mut current = format!("(SELECT {field} FROM {source} WHERE {key} = ?2)");
+        if matches!(table, TableName::MediaItemImages) {
+            current = format!(
+                "COALESCE((SELECT override_value FROM metadata_overrides \
+                WHERE media_item_id = ?2 AND field_name = '{field}'), {current})"
+            );
+        }
+        let sql = format!(
+            "INSERT INTO {} (id, {owner}, kind, provider, url, score, sort, created_at, updated_at) \
+            SELECT ?1, ?2, ?3, 'stored', ?4, 0, 0, ?5, ?5 WHERE TRIM({current}) = ?4 \
+            ON CONFLICT({owner}, kind, url) DO NOTHING",
+            table.as_str()
+        );
+        let now = crate::util::now_secs().map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        Ok(sqlx::QueryBuilder::<sqlx::Sqlite>::new(sql)
+            .build()
+            .bind(id)
+            .bind(subject)
+            .bind(kind)
+            .bind(url)
+            .bind(now)
+            .execute(&mut self.conn)
+            .await?
+            .rows_affected())
+    }
     /// Upsert trailers into one of the three owner-keyed trailer tables, all
     /// entries in one multi-row upsert (conflict on
     /// `(owner, provider, provider_key)`) rather than one statement per trailer

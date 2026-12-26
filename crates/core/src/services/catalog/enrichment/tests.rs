@@ -672,7 +672,11 @@ impl MatchProvider for ScriptedProvider {
             provider_id: self.movie_key.into(),
             title: self.title.into(),
             year: Some(2021),
-            media_type: ProviderMediaType::Movie,
+            media_type: if self.movie_key.contains("-tv-") {
+                ProviderMediaType::Tv
+            } else {
+                ProviderMediaType::Movie
+            },
             poster_url: None,
         }])
     }
@@ -681,7 +685,11 @@ impl MatchProvider for ScriptedProvider {
             provider_id: self.movie_key.into(),
             title: self.title.into(),
             year: Some(2021),
-            media_type: ProviderMediaType::Movie,
+            media_type: if self.movie_key.contains("-tv-") {
+                ProviderMediaType::Tv
+            } else {
+                ProviderMediaType::Movie
+            },
             provider: self.provider.into(),
             cast: vec![ProviderCastMember {
                 provider_id: Some(self.person_key.into()),
@@ -2842,7 +2850,7 @@ async fn apply_provider_metadata_for_show_writes_show_metadata() {
         crew: vec![],
         seasons: vec![ProviderSeason {
             season_number: 1,
-            episode_count: Some(10),
+            episode_count: Some(0),
             provider_id: Some("stub-season-1".into()),
             name: Some("Season 1".into()),
             poster_url: None,
@@ -2876,7 +2884,7 @@ async fn apply_provider_metadata_for_show_writes_show_metadata() {
 }
 
 #[tokio::test]
-async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
+async fn manual_apply_via_second_provider_replaces_first_identity() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
@@ -2952,8 +2960,7 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
         .await
         .expect("apply via provB");
 
-    // Both providers' show ids survive on the same row: the manual apply is
-    // additive. Provider names are lowercased at the registry boundary.
+    // Provider names are lowercased at the registry boundary.
     let ids = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,
         mariner_db::models::provider_id::ProviderIdEntity::Show,
@@ -2962,9 +2969,9 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
     .await
     .expect("show ids");
     assert!(
-        ids.iter()
+        !ids.iter()
             .any(|r| r.provider == "prova" && r.provider_key == "tvdb-tv-101"),
-        "provA id kept: {ids:?}"
+        "superseded id kept: {ids:?}"
     );
     assert!(
         ids.iter()
@@ -2972,6 +2979,8 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
         "provB id recorded: {ids:?}"
     );
 }
+
+mod replacement;
 
 /// Insert an episode item linked to a season; the season row carries the number.
 async fn insert_episode_item(
