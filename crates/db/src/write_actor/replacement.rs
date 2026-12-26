@@ -103,6 +103,9 @@ impl WriteActor {
         result.episodes_written = matched.len() as u64;
         self.execute_enrich_show_finish(show_id.clone(), library_id.clone(), metadata)
             .await?;
+        result.remaining =
+            tv_show::show_metadata_gaps_on(&mut self.conn, show_id, tv_show::APPLY_GAPS_PATH_LIMIT)
+                .await?;
         Ok(result)
     }
 
@@ -144,7 +147,7 @@ impl WriteActor {
         if *library_type == LibraryType::Tv {
             // The picker returns series details. Never write the series title
             // or its provider id as the identity of an individual episode.
-            let (season, number) = if let Some(id) = &item.season_id {
+            let (season, number, provider, key) = if let Some(id) = &item.season_id {
                 let parent = sqlx::query!(
                     "SELECT s.season_number, t.provider, t.provider_id \
                     FROM tv_seasons s JOIN tv_shows t ON t.id = s.show_id WHERE s.id = ?",
@@ -152,22 +155,42 @@ impl WriteActor {
                 )
                 .fetch_one(&mut self.conn)
                 .await?;
-                if parent.provider.as_deref() != Some(metadata.provider.as_str())
-                    || parent.provider_id.as_deref() != Some(metadata.provider_id.as_str())
-                {
-                    return Err(rejected(
-                        "This episode belongs to another or unmatched series. Apply the match on the show first.",
-                    ));
-                }
-                (Some(parent.season_number), item.episode_number)
+                (
+                    Some(parent.season_number),
+                    item.episode_number,
+                    parent.provider,
+                    parent.provider_id,
+                )
             } else {
                 let Some(parsed) = parsed.filter(|p| p.episodes.len() == 1) else {
                     return Err(rejected(
                         "Select a single episode file. Multi-episode files cannot be matched individually.",
                     ));
                 };
-                (parsed.season, parsed.episodes.first().copied())
+                // Use the exact title key used by write_tv_linkage, under the same writer lock.
+                let parent = tv_show::find_by_title_and_library(
+                    &mut self.conn,
+                    &mariner_types::normalize_name(&parsed.title),
+                    item.library_id.clone(),
+                )
+                .await?;
+                let (provider, key) = parent
+                    .map(|show| (show.provider, show.provider_id))
+                    .unwrap_or_default();
+                (
+                    parsed.season,
+                    parsed.episodes.first().copied(),
+                    provider,
+                    key,
+                )
             };
+            if provider.as_deref() != Some(&metadata.provider)
+                || key.as_deref() != Some(&metadata.provider_id)
+            {
+                return Err(rejected(
+                    "This episode belongs to another or unmatched series. Apply the match on the show first.",
+                ));
+            }
             let ep = metadata
                 .seasons
                 .iter()

@@ -208,7 +208,7 @@ impl EnrichmentService {
         &self,
         show_id: &ShowId,
     ) -> Result<mariner_db::models::tv_show::ShowMetadataGaps, EnrichmentError> {
-        mariner_db::models::tv_show::show_metadata_gaps(&self.pool, show_id, APPLY_GAPS_PATH_LIMIT)
+        tv_show::show_metadata_gaps(&self.pool, show_id, tv_show::APPLY_GAPS_PATH_LIMIT)
             .await
             .map_err(EnrichmentError::Repository)
     }
@@ -974,7 +974,7 @@ impl EnrichmentService {
 
     /// Once the send succeeds, dropping the receiver cannot cancel the write.
     /// Only admission may run under a bulk target's deadline.
-    pub(super) async fn admit_item_match(
+    pub async fn admit_item_match(
         &self,
         item_id: ItemId,
         provider: &str,
@@ -1049,7 +1049,7 @@ impl EnrichmentService {
             .await
     }
 
-    pub(super) async fn admit_show_match(
+    pub async fn admit_show_match(
         &self,
         show_id: ShowId,
         provider: &str,

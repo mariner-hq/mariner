@@ -59,7 +59,7 @@ pub const LONG_RUNNING_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Build the versioned API sub-router (`/api/v1/...`).
 ///
-/// Composed from three groups so the inbound timeout matches the work:
+/// Direct Apply uses the ordinary budget through admission only. For other routes,
 /// ordinary buffered requests get [`NON_STREAMING_REQUEST_TIMEOUT`], the
 /// bulk-enrichment admin surface gets [`LONG_RUNNING_REQUEST_TIMEOUT`], and the
 /// streaming surface stays outside any deadline.
@@ -77,6 +77,7 @@ pub fn router_with_shutdown(shutdown: CancellationToken) -> Router<crate::AppSta
             axum::http::StatusCode::REQUEST_TIMEOUT,
             NON_STREAMING_REQUEST_TIMEOUT,
         )))
+        .merge(admin::apply_router())
         .merge(long_running_router().layer(TimeoutLayer::with_status_code(
             axum::http::StatusCode::REQUEST_TIMEOUT,
             LONG_RUNNING_REQUEST_TIMEOUT,

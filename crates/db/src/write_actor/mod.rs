@@ -1098,6 +1098,8 @@ type ScaffoldMap = std::collections::HashMap<(String, i64), SeasonId>;
 /// episode-heavy show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnrichShowFullResult {
+    /// Captured before commit for explicit Apply only.
+    pub remaining: crate::models::ShowMetadataGaps,
     pub shows_updated: u64,
     pub seasons_updated: u64,
     pub episodes_written: u64,

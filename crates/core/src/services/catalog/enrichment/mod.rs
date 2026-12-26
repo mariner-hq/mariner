@@ -180,10 +180,6 @@ pub struct EnrichmentFailure {
     pub reason: String,
 }
 
-/// Cap on incomplete-episode paths returned by one apply response; the rest are
-/// counted, not listed.
-const APPLY_GAPS_PATH_LIMIT: i64 = 20;
-
 #[derive(Debug, Clone)]
 pub enum EnrichmentTask {
     Item {

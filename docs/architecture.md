@@ -995,15 +995,19 @@ writing finishes its bounded chunks before replacement; a fetch that returns
 after a replacement commits cannot write the earlier snapshot. Scheduled
 refresh also checks its due-list identity before writing a verdict. Bulk jobs
 commit each target independently, so retrying after interruption is safe.
-Bulk Apply bounds preparation and queue admission. Once admitted, the job
-awaits the writer's commit or failure before publishing a target outcome.
+Bulk and direct Apply bound preparation and queue admission. Direct Apply
+includes authentication and request parsing in the normal 30 s budget.
+Once admitted, both await the writer's definitive reply. The show writer
+reads gap counts and capped paths inside its savepoint so a failed gap
+query rolls back the replacement rather than failing after commit.
 Show replacement rechecks file membership, paths and coordinates against
 the sidecar inspection. An NFO replaces only the final media extension;
 the historical twice-stripped path is read only for a unique on-disk owner.
 Linked episode Auto resolves the parent series and exact episode number;
 an absent slot stays unresolved. A different series must be applied on the
-show. Unlinked files with multiple parsed episode numbers cannot be applied
-individually. Both direct and queued Apply invalidate Next Up, including
+show. Unlinked files require one parsed episode and an existing matched
+parent with the selected identity, checked under the writer lock.
+Both direct and queued Apply invalidate Next Up, including
 cached absences, without restarting playback sessions.
 
 ---

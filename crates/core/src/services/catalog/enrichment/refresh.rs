@@ -820,6 +820,19 @@ mod tests {
         )
         .await;
         let now = t + 1;
+        let unlinked = test_support::seed_media_item(&handle, &lib.id, "/tv/Show.S01E01.mkv").await;
+        test_support::seed_media_metadata(&handle, &unlinked.id, "Original").await;
+        let before = media_metadata::find_by_media_item_id(&pool, unlinked.id.clone())
+            .await
+            .unwrap();
+        let conflict = service
+            .apply_provider_metadata(unlinked.id.clone(), "tmdb", "tmdb-tv-2")
+            .await
+            .unwrap_err();
+        assert!(
+            conflict.to_string().contains("Apply the match on the show"),
+            "{conflict}"
+        );
         let error = service
             .apply_provider_metadata(ep1.id.clone(), "tmdb", "tmdb-tv-2")
             .await
@@ -846,6 +859,18 @@ mod tests {
         let updated_show = tv_show::find_by_id(&pool, show.id.clone())
             .await
             .expect("show");
+        assert_eq!(
+            media_item::find_by_id(&pool, unlinked.id.clone())
+                .await
+                .unwrap(),
+            unlinked
+        );
+        assert_eq!(
+            media_metadata::find_by_media_item_id(&pool, unlinked.id)
+                .await
+                .unwrap(),
+            before
+        );
         assert!(updated_show.poster_url.is_some());
         let ep1_meta = media_metadata::find_by_media_item_id(&pool, ep1.id.clone())
             .await
