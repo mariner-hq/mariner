@@ -546,6 +546,208 @@ async fn ambiguous_unlinked_episode_apply_never_attaches_a_different_slot() {
 }
 
 #[tokio::test]
+async fn invalid_music_details_leave_existing_album_and_metadata_intact() {
+    use mariner_providers::{
+        ItunesProvider, MusicBrainzProvider, ProviderPacerRegistry,
+        http_client::build_test_http_client,
+    };
+    use serde_json::json;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
+    let album = test_support::seed_album(&db.handle, "Original Album").await;
+    let item = test_support::seed_media_item_with(
+        &db.handle,
+        &lib.id,
+        "/music/01 Track.mp3",
+        test_support::SeedMediaItemOptions {
+            album_id: Some(album.id),
+            track_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &item.id, "Original").await;
+    test_support::seed_metadata_override(&db.handle, &item.id, "title", "Personal title").await;
+    let before = media_metadata::find_by_media_item_id(&db.pool, item.id.clone())
+        .await
+        .unwrap();
+    for (name, key, endpoint, body) in [
+        (
+            "itunes",
+            "itunes-music-42",
+            "/lookup",
+            json!({"results":[{"collectionId":43,"collectionName":"Wrong"}]}),
+        ),
+        (
+            "itunes",
+            "itunes-music-42",
+            "/lookup",
+            json!({"results":[{"collectionId":42}]}),
+        ),
+        (
+            "musicbrainz",
+            "mb-music-abc",
+            "/release-group/abc",
+            json!({"id":"xyz","title":"Wrong"}),
+        ),
+        (
+            "musicbrainz",
+            "mb-music-abc",
+            "/release-group/abc",
+            json!({"id":"abc","title":"  ","artist-credit":[{"name":"Artist"}]}),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(path(endpoint))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let provider: Arc<dyn MatchProvider> = if name == "itunes" {
+            Arc::new(ItunesProvider::with_mock_base(
+                build_test_http_client(),
+                server.uri(),
+            ))
+        } else {
+            Arc::new(MusicBrainzProvider::with_mock_base(
+                build_test_http_client(),
+                server.uri(),
+                &ProviderPacerRegistry::new(),
+            ))
+        };
+        let service = EnrichmentService::new(
+            db.pool.clone(),
+            Gateway::new().with_match_providers(LibraryType::Music, vec![provider]),
+            EventBus::new(),
+            db.handle.clone(),
+        );
+        let error = service
+            .apply_provider_metadata(item.id.clone(), name, key)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("mismatched") || error.to_string().contains("title"),
+            "{error}"
+        );
+        assert_eq!(
+            models::metadata_override::find_by_media_item_id_and_field(
+                &db.pool,
+                item.id.clone(),
+                "title"
+            )
+            .await
+            .unwrap()
+            .override_value,
+            "Personal title"
+        );
+        assert_eq!(
+            media_item::find_by_id(&db.pool, item.id.clone())
+                .await
+                .unwrap(),
+            item
+        );
+        assert_eq!(
+            media_metadata::find_by_media_item_id(&db.pool, item.id.clone())
+                .await
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "local timing fixture with 5000 files; run explicitly with --ignored --nocapture"]
+async fn dense_replacement_inspection_and_checkpoint_latency() {
+    use mariner_db::write_actor::{SqlValue, TableName};
+    use std::time::Instant;
+    let db = test_support::test_db().await;
+    let h = &db.handle;
+    let dir = TempDir::new().unwrap();
+    let lib = test_support::seed_library(h, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(h, &lib.id, "The Office", None).await;
+    let season = test_support::seed_tv_season(h, &show.id, 1).await;
+    let mut ids = Vec::new();
+    let slots: Vec<_> = (1..=5000).collect();
+    for &n in &slots {
+        let file = dir.path().join(format!("Office.S01E{n:04}.mkv"));
+        std::fs::write(&file, b"x").unwrap();
+        if n % 100 == 0 {
+            std::fs::write(file.with_extension("nfo"), b"local").unwrap();
+        }
+        ids.push(insert_episode_item(h, &lib.id, &season.id, n, file.to_str().unwrap()).await);
+    }
+    let user = test_support::seed_user(h, "viewer", false).await;
+    let state = test_support::seed_playback_state(h, &db.pool, &user.id, &ids[0], 1., 100.).await;
+    let mut metadata = office("uk", &slots);
+    metadata.cast = (1..=15)
+        .map(|n| ProviderCastMember {
+            name: format!("Actor {n}"),
+            provider_id: Some(format!("actor-{n}")),
+            character: Some(format!("Role {n}")),
+            image_url: None,
+            order: Some(n),
+            remote_ids: vec![],
+            translations: vec![],
+        })
+        .collect();
+    let svc = EnrichmentService::new(db.pool.clone(), Gateway::new(), EventBus::new(), h.clone());
+    let started = Instant::now();
+    let checked = svc.checked_episodes(&show.id).await.unwrap();
+    let inspection = started.elapsed();
+    assert_eq!(checked.values().filter(|file| file.protected).count(), 50);
+    // Hold selection at BEGIN until the high lane is populated.
+    let lock = db.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let (reply, result) = oneshot::channel();
+    h.send_low(WriteCommand::ReplaceShowMatch {
+        lease: h
+            .match_ticket(show.id.as_str())
+            .await
+            .commit()
+            .await
+            .unwrap(),
+        show_id: show.id,
+        library_id: lib.id,
+        checked,
+        metadata,
+        reply,
+    })
+    .await
+    .unwrap();
+    while h.queued_low_writes() != 0 {
+        tokio::task::yield_now().await;
+    }
+    let mut checkpoints = Vec::new();
+    for n in 2..=9 {
+        let (reply, rx) = oneshot::channel();
+        h.send_high(WriteCommand::GenericUpdate {
+            table: TableName::PlaybackState,
+            set_columns: vec!["position_seconds"],
+            set_values: vec![SqlValue::real(f64::from(n))],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(state.id.as_str())],
+            reply,
+        })
+        .await
+        .unwrap();
+        checkpoints.push(rx);
+    }
+    let start = Instant::now();
+    lock.rollback().await.unwrap();
+    let result = result.await.unwrap().unwrap();
+    let commit = start.elapsed();
+    assert_eq!(result.episodes_written, 4950);
+    assert_eq!(result.remaining.incomplete_episodes, 50);
+    assert_eq!(result.remaining.incomplete_episode_paths.len(), 20);
+    let mut elapsed = Vec::new();
+    for rx in checkpoints {
+        assert_eq!(rx.await.unwrap().unwrap(), 1);
+        elapsed.push(start.elapsed());
+    }
+    eprintln!("Dense: inspection {inspection:?}, commit {commit:?}, high checkpoints {elapsed:?}");
+}
+
+#[tokio::test]
 async fn tvdb_artwork_503_preserves_an_existing_movie_and_its_artwork() {
     use serde_json::json;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
