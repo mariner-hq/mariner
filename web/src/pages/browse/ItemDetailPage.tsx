@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Captions, Download, Image, Pencil, Play, Wrench } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -19,7 +18,6 @@ import type { PosterCardData } from "@/components/media/PosterCard";
 import { ArtPickerDialog } from "./components/ArtPickerDialog";
 import { MetadataEditDialog } from "./components/MetadataEditDialog";
 import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
-import { browseKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
@@ -63,7 +61,6 @@ export function ItemDetailPage() {
   const [artOpen, setArtOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
-  const queryClient = useQueryClient();
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
@@ -249,17 +246,6 @@ export function ItemDetailPage() {
                           label: heroTitle,
                           kind: "item",
                           libraryType: "movie",
-                        }}
-                        onApplied={() => {
-                          void queryClient.invalidateQueries({
-                            queryKey: itemKeys.detail(item.id),
-                          });
-                          void queryClient.invalidateQueries({
-                            queryKey: itemKeys.metadata(item.id),
-                          });
-                          void queryClient.invalidateQueries({ queryKey: itemKeys.searchAll });
-                          void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
-                          void queryClient.invalidateQueries({ queryKey: browseKeys.all });
                         }}
                         onClose={() => setResolveOpen(false)}
                       />

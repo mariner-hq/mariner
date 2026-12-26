@@ -7,6 +7,7 @@ import { FakeEventSource } from "@/test/mocks/event-source";
 import { makeItem, makeMovieEntry, makeMusicEntry, makePerson, makeShow, makeTvEntry, makeUser } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { entryId } from "@/lib/library-item";
+import { useApplyProviderMetadata } from "@/hooks/use-health";
 import {
   nextProbePoll,
   useHomeFeed,
@@ -48,6 +49,7 @@ const showsListMock = mocks("shows.list.get");
 const technicalInfoMock = mocks("items.technical_info.get");
 const genreItemsMock = mocks("genres.items.get");
 const relatedMock = mocks("items.related.get");
+const applyMock = mocks("admin.metadata.apply.post");
 const searchGetMock = mocks("search.list.get");
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -75,6 +77,7 @@ beforeEach(() => {
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
   relatedMock.mockReset();
+  applyMock.mockReset();
   searchGetMock.mockReset();
 });
 
@@ -200,7 +203,7 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
     ];
     relatedMock.mockResolvedValueOnce(apiOk({ items: others, total: 3, offset: 0, limit: 20 }))
       .mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
-    const { wrapper, queryClient } = sharedClient();
+    const { wrapper } = sharedClient();
     const { result, rerender } = renderHook(
       ({ id, profile }) => useRelatedItems({ ...item, id }, "movie", profile),
       { wrapper, initialProps: { id: item.id, profile: makeUser().profile } },
@@ -211,12 +214,41 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
     expect(genreItemsMock).not.toHaveBeenCalled();
     rerender({ id: "other", profile: makeUser().profile });
     expect(result.current.related).toEqual([]);
-    rerender({ id: item.id, profile: { ...makeUser().profile, id: "kid", max_content_rating: "G" } });
+    rerender({ id: item.id, profile: { ...makeUser().profile, max_content_rating: "G" } });
     expect(result.current.related).toEqual([]);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(relatedMock).toHaveBeenCalledTimes(3);
-    await queryClient.invalidateQueries({ queryKey: browseKeys.all });
+    rerender({ id: item.id, profile: { ...makeUser().profile, id: "kid", max_content_rating: "G" } });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(relatedMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("refreshes another movie's fresh rail when apply finishes after unmount", async () => {
+    const { wrapper, queryClient } = sharedClient();
+    queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } });
+    const source = makeItem({ id: "source" });
+    const profile = makeUser().profile;
+    const useRail = () => useRelatedItems(source, "movie", profile);
+    relatedMock.mockResolvedValueOnce(apiOk({
+      items: [makeMovieEntry({ id: "corrected" })], total: 1, offset: 0, limit: 20,
+    })).mockResolvedValueOnce(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
+    const first = renderHook(useRail, { wrapper });
+    await waitFor(() => expect(first.result.current.related).toHaveLength(1));
+    first.unmount();
+    let finish: () => void = () => { throw new Error("apply has not started"); };
+    applyMock.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve(apiOk(undefined));
+    }));
+    const apply = renderHook(useApplyProviderMetadata, { wrapper });
+    const pending = apply.result.current.mutateAsync({
+      itemId: "corrected", provider: "tmdb", providerId: "2",
+    });
+    await waitFor(() => expect(applyMock).toHaveBeenCalledOnce());
+    apply.unmount();
+    finish();
+    await pending;
+    const reopened = renderHook(useRail, { wrapper });
+    await waitFor(() => expect(reopened.result.current.related).toEqual([]));
+    expect(relatedMock).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the genre shelf for music without requiring album links", async () => {
