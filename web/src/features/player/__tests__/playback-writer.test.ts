@@ -12,6 +12,49 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("signals overflow once and drains the accepted prefix without mixing later viewings", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let revision = 0;
+    const send = vi.fn(async () => {
+      await held;
+      return accepted(++revision === 1 ? 70 : 99, revision);
+    });
+    const events = { overflow: vi.fn(), settled: vi.fn() };
+    const writer = playbackWriter(snapshot(), send, vi.fn(), events);
+    writer.mutate(sample(70));
+    for (let i = 0; i < 20; i++) {
+      writer.mutate(sample(99));
+      writer.restart(true);
+    }
+    writer.mutate(sample(22));
+    expect(events.overflow).toHaveBeenCalledOnce();
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(18);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ position_seconds: 99, intent: "replay" }));
+    expect(events.settled).toHaveBeenCalledOnce();
+  });
+
+  it("preserves consecutive viewing boundaries during one outage", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError()).mockRejectedValueOnce(new TypeError())
+      .mockResolvedValueOnce(accepted(70, 1)).mockResolvedValueOnce(accepted(100, 2))
+      .mockResolvedValueOnce(accepted(99, 3)).mockResolvedValueOnce(accepted(22, 4));
+    const writer = playbackWriter(snapshot(), send, vi.fn());
+    writer.mutate(sample(70));
+    writer.mutate(sample(100));
+    writer.restart(true);
+    writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(22));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await writer.retry();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(6));
+    expect(send.mock.calls.slice(3).map(([body]) => [body.intent, body.position_seconds])).toEqual([
+      ["progress", 100], ["replay", 99], ["replay", 22],
+    ]);
+  });
+
   it("serializes samples, retries a lost acknowledgement unchanged, then drains only the newest sample", async () => {
     const send = vi.fn().mockRejectedValueOnce(new TypeError("lost ack"))
       .mockResolvedValueOnce({ ...accepted(31, 1), outcome: "duplicate" })
@@ -52,7 +95,7 @@ describe("playbackWriter", () => {
     writer.mutate(sample(60));
     writer.mutate(sample(70));
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    writer.retry();
+    await writer.retry();
     await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
     if (outcome === "duplicate") {

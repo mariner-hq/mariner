@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
@@ -8,6 +8,8 @@ import { clientSessionId } from "@/features/player/lib/client-session";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { homeKeys, itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { playbackWriter } from "@/features/player/lib/playback-writer";
+import { useToast } from "@/components/ui/use-toast";
+import { strings } from "@/lib/strings";
 import { useTechnicalInfo } from "@/hooks/use-items";
 import type { components } from "@/types/api";
 
@@ -143,7 +145,53 @@ export function useNextUp(itemId: string, enabled = true) {
 }
 
 let launchSequence = 0;
-const inactive = { begin: () => {}, mutate: () => {}, retry: () => {}, restart: () => {} };
+const inactive = { begin: () => {}, mutate: () => {}, restart: () => {} };
+const MAX_PENDING_ITEMS = 16;
+class OutstandingSaves extends Error {}
+
+/** Owned by the keyed viewer provider, not the route or query cache. A full
+ * outbox applies backpressure to discovery rather than evicting an ambiguous PUT. */
+function viewerOutbox(viewerId: string) {
+  const writers = new Map<string, ReturnType<typeof playbackWriter>>();
+  let active: string | undefined;
+  function release(item: string) {
+    const writer = writers.get(item);
+    if (writer && active !== item && !writer.outstanding()) {
+      writer.retire();
+      writers.delete(item);
+    }
+  }
+  return {
+    viewerId,
+    attach(item: string, writer: ReturnType<typeof playbackWriter>) {
+      active = item;
+      writers.set(item, writer);
+      return () => {
+        active = undefined;
+        release(item);
+      };
+    },
+    release,
+    async reconcile(item: string) {
+      const previous = writers.get(item);
+      if (previous) await previous.retry();
+      else if (writers.size >= MAX_PENDING_ITEMS) {
+        // A manual retry must also work if the browser never went offline.
+        await Promise.all([...writers.values()].map((writer) => writer.retry()));
+      }
+      if (writers.has(item) || writers.size >= MAX_PENDING_ITEMS) {
+        throw new OutstandingSaves();
+      }
+    },
+    retry() {
+      for (const writer of writers.values()) void writer.retry();
+    },
+    retire() {
+      for (const writer of writers.values()) writer.retire();
+      writers.clear();
+    },
+  };
+}
 
 /** Generated types describe the contract; validate the wire before trusting
  * either an initial base or an acknowledgement to advance a live writer. */
@@ -165,14 +213,25 @@ function validSnapshot(
 
 export function usePlaybackLaunch(itemId: string, viewerId: string) {
   const cache = useQueryClient();
+  const toast = useToast();
+  const outbox = useMemo(() => viewerOutbox(viewerId), [viewerId]);
+  useEffect(() => {
+    window.addEventListener("online", outbox.retry);
+    return () => {
+      window.removeEventListener("online", outbox.retry);
+      outbox.retire();
+    };
+  }, [outbox]);
   const key = useMemo(() => playerKeys.playbackLaunch(itemId, viewerId, ++launchSequence), [itemId, viewerId]);
   const query = useQuery({
     queryKey: key,
     enabled: Boolean(itemId),
     staleTime: "static",
-    retry: (count, error) => count < 1 && !isApiError(error) && !(error instanceof RangeError),
+    retry: (count, error) => count < 1 && !isApiError(error) && !(error instanceof RangeError || error instanceof OutstandingSaves),
     retryDelay: 250,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      await outbox.reconcile(itemId);
+      signal.throwIfAborted();
       const result = await client.playback.items.playback_sync.get(itemId);
       if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
       const current = assertOk(result);
@@ -184,18 +243,23 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
   });
   const initial = query.data;
   const writer = useMemo(() => {
-    if (!initial) return inactive;
+    if (!initial) return;
     return playbackWriter(initial, async (body) => {
-      if (cache.getQueryData(key) !== initial) return;
-      const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: viewerId }, { keepalive: true });
+      const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: outbox.viewerId }, { keepalive: true });
       if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
       return result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
     }, () => {
       void cache.invalidateQueries({ queryKey: itemKeys.continueWatching });
       void cache.invalidateQueries({ queryKey: homeKeys.feed });
+    }, {
+      overflow: () => toast.show(strings.player.syncOverflow),
+      settled: () => outbox.release(itemId),
     });
-  }, [cache, initial, itemId, key, viewerId]);
-  return { query, writer };
+  }, [cache, initial, itemId, outbox, toast, viewerId]);
+  useEffect(() => {
+    if (writer) return outbox.attach(itemId, writer);
+  }, [itemId, outbox, writer]);
+  return { query, writer: writer ?? inactive };
 }
 
 /** Every piece of server data the player needs; the provider owns the playback
@@ -252,6 +316,7 @@ export function usePlayerData(
     item,
     itemLoading,
     itemError: itemError || launch.isError,
+    savesOutstanding: launch.error instanceof OutstandingSaves,
     refetchItem: launch.isError ? launch.refetch : refetchItem,
     technicalInfo,
     technicalInfoError,

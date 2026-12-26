@@ -778,6 +778,8 @@ export const ptStrings: LocaleBundle = {
     thisBrowser: "Este navegador",
     buffering: "Carregando…",
     startingStream: "Iniciando transmissão…",
+    syncOverflow: "Há muitas reproduções não salvas. Reabra o player quando estiver online para voltar a salvar o progresso.",
+    syncPending: "O progresso anterior ainda não foi salvo. Verifique sua conexão e tente novamente.",
     streamTimeout: "Esta transmissão está demorando muito para iniciar. Tente novamente em instantes.",
     playFailure: "Este título não pode ser reproduzido neste dispositivo.",
     connectionLost: "Conexão perdida. Reconectando…",

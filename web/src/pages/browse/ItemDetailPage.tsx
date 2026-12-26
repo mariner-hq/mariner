@@ -31,7 +31,6 @@ import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePi
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { crewRole, extractYear } from "@/lib/format";
-import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { useMusicPlayback } from "@/features/player/hooks/use-music-playback";
 import { strings } from "@/lib/strings";
 
@@ -176,9 +175,6 @@ export function ItemDetailPage() {
               className="gap-2"
               disabled={item.missing_since != null}
               onClick={() => {
-                // Hand the saved position to the player as a launch hint, so opening
-                // resumes without a round-trip that could disagree with the row.
-                if (resume) setPlaybackLaunch(item.id, resume.positionSeconds, resume.durationSeconds);
                 if (isMusic && musicPlayback) {
                   musicPlayback.play([item.id], 0, Boolean(resume));
                   return;

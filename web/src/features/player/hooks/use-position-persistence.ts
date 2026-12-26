@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -96,7 +96,9 @@ export function usePositionPersistence({
   /* ---- Persist on real unmount — fire-and-forget, cleanup can't await. ---- */
   const lastWriter = useRef(savePosition);
   useEffect(() => { lastWriter.current = savePosition; }, [savePosition]);
-  useEffect(() => {
+  // Capture the final keepalive before passive cleanup retires the viewer's
+  // outbox. Retirement prevents any later retry or invalidation.
+  useLayoutEffect(() => {
     const video = videoRef.current;
     // Copy the ref objects, not their values: cleanup reads the latest position
     // at unmount.

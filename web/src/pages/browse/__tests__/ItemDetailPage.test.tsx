@@ -12,12 +12,6 @@ vi.mock("@/lib/client", () => {
   return { client: shape };
 });
 
-const { setPlaybackLaunchMock } = vi.hoisted(() => ({ setPlaybackLaunchMock: vi.fn() }));
-vi.mock("@/features/player/lib/playback-launch", () => ({
-  setPlaybackLaunch: setPlaybackLaunchMock,
-  takePlaybackLaunch: vi.fn(() => null),
-}));
-
 import {
   createMemoryHistory,
   createRootRoute,
@@ -88,10 +82,6 @@ function renderItemDetailPage(id = "item-1") {
 }
 
 describe("ItemDetailPage", () => {
-  beforeEach(() => {
-    setPlaybackLaunchMock.mockReset();
-  });
-
   it("shows a loading skeleton while the item fetch is in flight", async () => {
     itemGetMock.mockReturnValue(new Promise(() => {}));
 
@@ -110,9 +100,7 @@ describe("ItemDetailPage", () => {
     expect(await screen.findByRole("button", { name: strings.collections.addToCollection })).toBeInTheDocument();
   });
 
-  it("hands the saved position to the player when clicking Resume", async () => {
-    // Seed the continue-watching cache so the button reads as "Resume" and
-    // the launch hint has a position to carry.
+  it("opens the player by item id when clicking Resume", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(itemKeys.continueWatching, [
       makeItem({ id: "item-1", position_seconds: 754, duration_seconds: 2_590 }),
@@ -137,8 +125,7 @@ describe("ItemDetailPage", () => {
     const resumeButton = await screen.findByRole("button", { name: strings.detail.resume });
     fireEvent.click(resumeButton);
 
-    // The player must resume from the carried position, not start over.
-    expect(setPlaybackLaunchMock).toHaveBeenCalledWith("item-1", 754, 2_590);
+    await vi.waitFor(() => expect(router.state.location.href).toBe("/player/item-1"));
   });
 
   it("hides add-to-collection for episodes", async () => {

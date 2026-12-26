@@ -812,6 +812,8 @@ export const frStrings: LocaleBundle = {
     thisBrowser: "Ce navigateur",
     buffering: "Chargement…",
     startingStream: "Démarrage du flux…",
+    syncOverflow: "Trop de relectures non enregistrées. Rouvrez le lecteur une fois en ligne pour reprendre l’enregistrement de la progression.",
+    syncPending: "La progression précédente n’a pas encore été enregistrée. Vérifiez votre connexion et réessayez.",
     streamTimeout: "Ce flux met trop de temps à démarrer. Réessayez dans un instant.",
     playFailure: "Ce titre ne peut pas être lu sur cet appareil.",
     connectionLost: "Connexion perdue. Reconnexion…",

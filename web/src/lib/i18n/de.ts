@@ -812,6 +812,8 @@ export const deStrings: LocaleBundle = {
     thisBrowser: "Dieser Browser",
     buffering: "Wird geladen…",
     startingStream: "Stream wird gestartet…",
+    syncOverflow: "Zu viele ungespeicherte Wiederholungen. Öffne den Player wieder, wenn du online bist, um den Fortschritt zu speichern.",
+    syncPending: "Der vorherige Fortschritt wurde noch nicht gespeichert. Prüfe deine Verbindung und versuche es erneut.",
     streamTimeout:
       "Dieser Stream braucht zu lange zum Starten. Versuche es gleich noch einmal.",
     playFailure: "Dieser Titel kann auf diesem Gerät nicht abgespielt werden.",

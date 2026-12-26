@@ -22,7 +22,6 @@ import {
   sessionWindowStart,
   type LiveState,
 } from "@/features/player/lib/player-utils";
-import { takePlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/features/player/lib/quality-options";
 import { clientSupportsHdr } from "@/features/player/lib/hdr-capability";
 import { cn } from "@/lib/utils";
@@ -92,6 +91,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     item,
     itemLoading,
     itemError,
+    savesOutstanding,
     refetchItem,
     technicalInfo,
     technicalInfoError,
@@ -692,20 +692,14 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
   ]);
 
   /* Resume per resume_behaviour: `ask` opens the dialog, `resume` starts at the
-     saved position, `restart` at 0. A hint cannot override a newer snapshot. */
+     saved position, `restart` at 0. Only the viewer-bound snapshot is authoritative. */
   useEffect(() => {
     if (!activeItemId || startSeconds !== null) return;
     if (mode === null) return;
     // Party mode never shows the resume dialog: the shared session decides the window.
     if (partyActive) return;
     if (itemLoading || playbackStateLoading) return;
-    const launch = takePlaybackLaunch(activeItemId);
-    let position: number | null = null;
-    if (playbackRevision === 0 && launch && launch.positionSeconds > 0) {
-      position = launch.positionSeconds;
-    } else if (isResumable(playbackState ?? null)) {
-      position = playbackState?.position_seconds ?? 0;
-    }
+    const position = isResumable(playbackState ?? null) ? playbackState?.position_seconds ?? null : null;
 
     if (position === null || (musicQueue ? !musicQueue.resume : playerPrefs.resumeBehaviour === "restart")) {
       setResumePosition(null);
@@ -730,7 +724,6 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     itemLoading,
     playbackStateLoading,
     playbackState,
-    playbackRevision,
     partyActive,
     playerPrefs.resumeBehaviour,
     musicQueue,
@@ -886,17 +879,14 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
   /* Offline overlay from browser online/offline events; other network failures surface through error paths. */
   useEffect(() => {
     const onOffline = () => setOffline(true);
-    const onOnline = () => {
-      setOffline(false);
-      savePosition.retry();
-    };
+    const onOnline = () => setOffline(false);
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
     return () => {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
     };
-  }, [savePosition]);
+  }, []);
 
   useEffect(() => {
     const onChange = () => dispatch({ type: "fullscreen", isFullscreen: Boolean(document.fullscreenElement) });
@@ -1022,7 +1012,10 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
   const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
-    if (video?.paused && (video.ended || video.currentTime === 0)) savePosition.restart(false);
+    // Element zero on a reminted stream is the window start, not a replay.
+    if (video?.paused && (video.ended || video.currentTime + liveRef.current.startSeconds === 0)) {
+      savePosition.restart(false);
+    }
     toggleMedia();
   }, [savePosition, toggleMedia]);
   const soloSeek = useCallback((seconds: number, exact = false) => {
@@ -1200,7 +1193,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
         preparingStream,
         offline,
         idle,
-        videoError: itemError ? strings.player.streamError : videoError,
+        videoError: savesOutstanding ? strings.player.syncPending : itemError ? strings.player.streamError : videoError,
         settingsOpen,
         settingsTab,
         chatOpen,
@@ -1289,7 +1282,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
       qualityControllable, hdrToggleAvailable, effectiveHdrEnabled,
       hdrTransitioning, hdrKind, setHdrEnabled,
       playing, volume, muted, isFullscreen,
-      buffering, preparingStream, offline, idle, videoError, itemError, refetchItem, settingsOpen,
+      buffering, preparingStream, offline, idle, videoError, itemError, savesOutstanding, refetchItem, settingsOpen,
       settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, playback, chapters, showChrome, poke,
       togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,

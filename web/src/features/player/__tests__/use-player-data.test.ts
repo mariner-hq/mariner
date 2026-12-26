@@ -227,6 +227,57 @@ describe("useNextUp", () => {
 
 describe("usePlaybackLaunch", () => {
   const state = { media_item_id: "item-1", completed: false, position_seconds: 31, duration_seconds: 100, updated_at: 1 };
+  it.each(["lost", "applied"])("retires a draining chain on account change (%s acknowledgement)", async (outcome) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = mocks("playback.items.playback_sync.put").mockReset();
+    put.mockImplementationOnce(async () => {
+      await held;
+      if (outcome === "lost") throw new TypeError("offline");
+      return apiOk({ ...snapshot(state), outcome });
+    });
+    playbackStateGetMock.mockResolvedValueOnce(apiOk(snapshot()))
+      .mockResolvedValue(apiOk({ ...snapshot(), viewer_id: "other" }));
+    const { result, rerender } = renderHook((viewer) => usePlaybackLaunch("item-1", viewer), {
+      initialProps: "viewer", wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    const old = result.current.writer;
+    old.mutate({ positionSeconds: 31, durationSeconds: 100 });
+    old.mutate({ positionSeconds: 53, durationSeconds: 100 });
+    rerender("other");
+    await waitFor(() => expect(result.current.query.data?.viewer_id).toBe("other"));
+    await act(async () => { release(); });
+    window.dispatchEvent(new Event("online"));
+    old.mutate({ positionSeconds: 70, durationSeconds: 100 });
+    expect(put).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledWith("item-1", expect.objectContaining({ expected_viewer: "viewer" }), { keepalive: true });
+  });
+
+  it("backpressures a full outbox but lets an existing item settle and frees its slot", async () => {
+    const put = mocks("playback.items.playback_sync.put").mockReset();
+    put.mockRejectedValue(new TypeError("offline"));
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result, rerender } = renderHook((item) => usePlaybackLaunch(item, "viewer"), {
+      initialProps: "", wrapper: wrapper(),
+    });
+    for (let i = 1; i <= 16; i++) {
+      rerender(`item-${i}`);
+      await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+      await act(async () => { result.current.writer.mutate({ positionSeconds: 31, durationSeconds: 100 }); });
+    }
+    rerender("new");
+    await waitFor(() => expect(result.current.query.isError).toBe(true));
+    expect(playbackStateGetMock).toHaveBeenCalledTimes(16);
+    put.mockResolvedValueOnce(apiOk({ ...snapshot(state), outcome: "duplicate" }));
+    rerender("item-1");
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    expect(put.mock.calls.at(-1)).toEqual(put.mock.calls[0]);
+    rerender("new");
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    expect(playbackStateGetMock).toHaveBeenCalledTimes(18);
+  });
+
   const malformed = [
     { ...snapshot(), state: undefined },
     snapshot({ ...state, media_item_id: "other" }),
