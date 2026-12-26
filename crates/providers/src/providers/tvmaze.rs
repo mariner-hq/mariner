@@ -181,10 +181,26 @@ impl TvmazeProvider {
             .parse::<u64>()
             .map_err(|_| ProviderError::NotFound(provider_id.into()))?;
         let show: Show = self.get(&format!("/shows/{id}")).await?;
-        let seasons = seasons(
-            self.extras(id, "seasons", replacement).await?,
-            self.extras(id, "episodes", replacement).await?,
-        );
+        if replacement && show.id != id {
+            return Err(ProviderError::ProviderFailure(
+                "mismatched TVmaze show id".into(),
+            ));
+        }
+        let rows = self.extras::<Season>(id, "seasons", replacement).await?;
+        let episodes = self.extras::<Episode>(id, "episodes", replacement).await?;
+        if replacement {
+            let mut parents = std::collections::HashSet::new();
+            if rows.iter().any(|s| !parents.insert(s.number))
+                || episodes
+                    .iter()
+                    .any(|ep| ep.number.is_none() || !parents.contains(&ep.season))
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "ambiguous TVmaze episode inventory".into(),
+                ));
+            }
+        }
+        let seasons = seasons(rows, episodes);
         let cast = self
             .extras::<Credit>(id, "cast", replacement)
             .await?
@@ -622,6 +638,35 @@ mod tests {
             Some("Hello & bye")
         );
         assert_eq!(overview(Some("   ".into())), None);
+    }
+
+    #[tokio::test]
+    async fn replacement_checks_raw_coordinates_before_grouping() {
+        for (seasons, episodes) in [
+            (
+                json!([{"id":10,"number":1},{"id":11,"number":1}]),
+                json!([]),
+            ),
+            (
+                json!([{"id":10,"number":1}]),
+                json!([{"id":2,"season":1,"number":null}]),
+            ),
+            (json!([]), json!([{"id":2,"season":1,"number":1}])),
+        ] {
+            let (server, provider, _) = setup().await;
+            for (resource, body) in [
+                ("/shows/1", json!({"id":1,"name":"Title"})),
+                ("/shows/1/seasons", seasons),
+                ("/shows/1/episodes", episodes),
+            ] {
+                Mock::given(path(resource))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            let error = provider.fetch_replacement("1", "en").await.unwrap_err();
+            assert!(error.to_string().contains("ambiguous TVmaze"), "{error}");
+        }
     }
 
     #[tokio::test]

@@ -22,6 +22,32 @@ pub use wikipedia::WikipediaEnricher;
 use crate::{MatchProvider, ProviderError, ProviderPacerRegistry};
 use std::sync::Arc;
 
+/// A scan can omit a failed supplement. A replacement would delete the
+/// previous value, so only a successful empty response means absence.
+fn supplement<T>(
+    result: Result<T, ProviderError>,
+    replacement: bool,
+) -> Result<Option<T>, ProviderError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if replacement => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+fn verify_response_id(
+    request: &str,
+    returned: Option<i64>,
+    replacement: bool,
+) -> Result<(), ProviderError> {
+    if replacement && !returned.is_some_and(|id| id > 0 && request.parse::<i64>() == Ok(id)) {
+        return Err(ProviderError::ProviderFailure(
+            "missing or mismatched response id".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Build only keyless matches requested by an enabled library pipeline.
 pub fn keyless_match_provider(
     name: &str,
