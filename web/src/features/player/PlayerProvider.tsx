@@ -1025,13 +1025,15 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     if (video?.paused && (video.ended || video.currentTime === 0)) savePosition.restart(false);
     toggleMedia();
   }, [savePosition, toggleMedia]);
-  const soloSeek = useCallback((seconds: number) => {
+  const soloSeek = useCallback((seconds: number, exact = false) => {
     if (seconds === 0) savePosition.restart(playingRef.current);
-    seek(seconds);
-  }, [savePosition, seek]);
+    if (exact) seekExact(seconds);
+    else seek(seconds);
+  }, [savePosition, seek, seekExact]);
+  const soloSeekExact = useCallback((seconds: number) => soloSeek(seconds, true), [soloSeek]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
   const seekAction = partyActive ? partySeek : soloSeek;
-  const seekExactAction = partyActive ? partySeek : seekExact;
+  const seekExactAction = partyActive ? partySeek : soloSeekExact;
   const seekByAction = partyActive ? partySeekBy : seekBy;
   const replayAction = partyActive ? partyReplay : replay;
   const forwardAction = partyActive ? partyForward : forward;

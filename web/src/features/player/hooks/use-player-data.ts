@@ -9,6 +9,7 @@ import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { homeKeys, itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { playbackWriter } from "@/features/player/lib/playback-writer";
 import { useTechnicalInfo } from "@/hooks/use-items";
+import type { components } from "@/types/api";
 
 /** Per-item data fetches (session, subtitles, trickplay, up-next, playback state);
  *  split out so the provider owns the playback lifecycle, not the fetching. */
@@ -144,6 +145,24 @@ export function useNextUp(itemId: string, enabled = true) {
 let launchSequence = 0;
 const inactive = { begin: () => {}, mutate: () => {}, retry: () => {}, restart: () => {} };
 
+/** Generated types describe the contract; validate the wire before trusting
+ * either an initial base or an acknowledgement to advance a live writer. */
+function validSnapshot(
+  value: components["schemas"]["PlaybackSyncResponse"],
+  viewerId: string,
+  itemId: string,
+) {
+  if (value.viewer_id !== viewerId || value.version !== 1 || value.transport_read_only !== true ||
+      !Number.isSafeInteger(value.revision) || value.revision < 0) return false;
+  const state = value.state;
+  if (state === null) return true;
+  return Boolean(state) && value.revision > 0 && state.media_item_id === itemId &&
+    typeof state.completed === "boolean" && Number.isSafeInteger(state.updated_at) &&
+    Number.isFinite(state.duration_seconds) && state.duration_seconds >= 0 &&
+    state.duration_seconds <= 31_536_000 && Number.isFinite(state.position_seconds) &&
+    state.position_seconds >= 0 && state.position_seconds <= state.duration_seconds;
+}
+
 export function usePlaybackLaunch(itemId: string, viewerId: string) {
   const cache = useQueryClient();
   const key = useMemo(() => playerKeys.playbackLaunch(itemId, viewerId, ++launchSequence), [itemId, viewerId]);
@@ -157,8 +176,7 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
       const result = await client.playback.items.playback_sync.get(itemId);
       if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
       const current = assertOk(result);
-      if (current.viewer_id !== viewerId || current.version !== 1 || !current.transport_read_only || current.outcome !== "current" ||
-          !Number.isSafeInteger(current.revision) || current.revision < 0) {
+      if (!validSnapshot(current, viewerId, itemId) || current.outcome !== "current") {
         throw new RangeError("Unsupported playback sync response");
       }
       return current;
@@ -171,7 +189,7 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
       if (cache.getQueryData(key) !== initial) return;
       const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: viewerId }, { keepalive: true });
       if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
-      return result.data?.viewer_id === viewerId ? result.data : undefined;
+      return result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
     }, () => {
       void cache.invalidateQueries({ queryKey: itemKeys.continueWatching });
       void cache.invalidateQueries({ queryKey: homeKeys.feed });

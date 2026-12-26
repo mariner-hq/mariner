@@ -1152,7 +1152,7 @@ describe("PlayerProvider", () => {
     expect(api("streaming.items.hls.get")).toHaveBeenCalledWith("item-1", expect.objectContaining({ start_seconds: 0 }));
   });
 
-  it("ignores trailing end/pause saves but accepts a deliberate same-item restart", async () => {
+  it.each(["seek", "seekExact"] as const)("ignores trailing end/pause saves but accepts a deliberate same-item restart via %s", async (action) => {
     const api = setupApi();
     const put = api("playback.items.playback_sync.put");
     put.mockResolvedValue({
@@ -1167,7 +1167,7 @@ describe("PlayerProvider", () => {
     fireEvent.pause(videoEl());
     act(() => { window.dispatchEvent(new Event("pagehide")); });
     expect(put).toHaveBeenCalledTimes(1);
-    act(() => { resultRef.current?.actions.seek(0); });
+    act(() => { resultRef.current?.actions[action](0); });
     fireEvent.play(videoEl());
     setMediaState(2590, 310);
     fireEvent.pause(videoEl());
