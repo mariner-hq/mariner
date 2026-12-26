@@ -1636,7 +1636,11 @@ impl TmdbProvider {
                             "missing season inventory".into(),
                         ));
                     }
+                    let mut inventory = crate::inventory::Inventory::new("tmdb");
                     for s in detail.seasons.unwrap_or_default() {
+                        if replacement {
+                            inventory.season(s.season_number, Some(&s.id.to_string()), &[])?;
+                        }
                         let mut provider_season = ProviderSeason {
                             season_number: s.season_number,
                             episode_count: s.episode_count,
@@ -1664,6 +1668,24 @@ impl TmdbProvider {
                                         return Err(ProviderError::ProviderFailure(
                                             "missing episode inventory".into(),
                                         ));
+                                    }
+                                    if replacement {
+                                        for ep in season_detail.episodes.iter().flatten() {
+                                            if ep
+                                                .season_number
+                                                .is_some_and(|n| n != s.season_number)
+                                            {
+                                                return Err(ProviderError::ProviderFailure(
+                                                    "mismatched TMDb episode season".into(),
+                                                ));
+                                            }
+                                            inventory.episode(
+                                                s.season_number,
+                                                Some(ep.episode_number),
+                                                Some(&ep.id.to_string()),
+                                                &[],
+                                            )?;
+                                        }
                                     }
                                     provider_season.episodes = season_detail
                                         .episodes
@@ -1822,7 +1844,13 @@ impl TmdbProvider {
                                             "overview",
                                             overview,
                                         );
+                                        let mut localized_ids = std::collections::HashSet::new();
                                         for lang_ep in lang_detail.episodes.unwrap_or_default() {
+                                            if replacement && !localized_ids.insert(lang_ep.id) {
+                                                return Err(ProviderError::ProviderFailure(
+                                                    "duplicate localized episode identity".into(),
+                                                ));
+                                            }
                                             let Some(ep) =
                                                 provider_season.episodes.iter_mut().find(|ep| {
                                                     ep.episode_number == lang_ep.episode_number

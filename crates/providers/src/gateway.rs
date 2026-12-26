@@ -28,20 +28,6 @@ const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
-fn complete_inventory(metadata: &ProviderMetadata) -> bool {
-    let mut seasons = HashSet::new();
-    metadata.seasons.iter().all(|season| {
-        let mut episodes = HashSet::new();
-        seasons.insert(season.season_number)
-            && season
-                .episode_count
-                .is_none_or(|count| usize::try_from(count) == Ok(season.episodes.len()))
-            && season.episodes.iter().all(|ep| {
-                ep.season_number == season.season_number && episodes.insert(ep.episode_number)
-            })
-    })
-}
-
 /// Shared provider rate-limit cooldown state. Clones across hot gateway
 /// rebuilds so a provider that just returned 429 stays skipped instead of
 /// being retried immediately after an unrelated config change.
@@ -364,14 +350,18 @@ impl Gateway {
                     && (metadata.provider_id != canonical_id
                         || !metadata.provider.eq_ignore_ascii_case(provider.name())
                         || metadata.title.trim().is_empty()
-                        || metadata.media_type.to_string() != library_type.as_str()
-                        || !complete_inventory(&metadata)) =>
+                        || metadata.media_type.to_string() != library_type.as_str()) =>
             {
                 Err(GatewayError::Aborted(ProviderError::ProviderFailure(
                     "provider returned an invalid or incomplete replacement".into(),
                 )))
             }
-            Ok(metadata) => Ok(metadata),
+            Ok(metadata) => {
+                if replacement {
+                    crate::inventory::validate(&metadata).map_err(GatewayError::Aborted)?;
+                }
+                Ok(metadata)
+            }
             Err(ProviderError::RateLimited(_)) => {
                 self.cool_down(provider.name());
                 Err(GatewayError::Exhausted)

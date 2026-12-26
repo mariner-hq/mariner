@@ -1676,12 +1676,37 @@ impl TvdbProvider {
                         "missing series inventory".into(),
                     ));
                 }
-                for ep in detail.episodes.unwrap_or_default() {
-                    if replacement && (ep.season_number.is_none() || ep.number.is_none()) {
-                        return Err(ProviderError::ProviderFailure(
-                            "missing episode coordinates".into(),
-                        ));
+                // Select one order before inspecting keys: alternate orders
+                // legitimately reuse season numbers. Do not join translations
+                // until every selected episode id has exactly one owner.
+                let selected: Vec<_> = detail
+                    .seasons
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| {
+                        let order = s.order.as_ref().and_then(|o| o.id);
+                        !matches!(
+                            (detail.default_season_type, order),
+                            (Some(default), Some(order)) if order != default
+                        )
+                    })
+                    .collect();
+                let episodes = detail.episodes.unwrap_or_default();
+                if replacement {
+                    let mut inventory = crate::inventory::Inventory::new("tvdb");
+                    for season in &selected {
+                        inventory.season(season.number, Some(&season.id.to_string()), &[])?;
                     }
+                    for ep in &episodes {
+                        let (Some(season), Some(number)) = (ep.season_number, ep.number) else {
+                            return Err(ProviderError::ProviderFailure(
+                                "missing episode coordinates".into(),
+                            ));
+                        };
+                        inventory.episode(season, Some(number), Some(&ep.id.to_string()), &[])?;
+                    }
+                }
+                for ep in episodes {
                     let sn = ep.season_number.unwrap_or_default();
                     episodes_by_show
                         .entry(sn)
@@ -1714,15 +1739,7 @@ impl TvdbProvider {
 
                 let seasons: Vec<ProviderSeason> = {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
-                    for s in detail.seasons.unwrap_or_default() {
-                        // Embedded episode coordinates follow the default
-                        // ordering. Alternate orders reuse the same numbers.
-                        if let (Some(default), Some(order)) =
-                            (detail.default_season_type, s.order.and_then(|o| o.id))
-                            && default != order
-                        {
-                            continue;
-                        }
+                    for s in selected {
                         let mut provider_season = ProviderSeason {
                             season_number: s.number,
                             provider_id: Some(s.id.to_string()),

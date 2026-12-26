@@ -546,6 +546,129 @@ async fn ambiguous_unlinked_episode_apply_never_attaches_a_different_slot() {
     );
 }
 
+async fn episode_keys(pool: &SqlitePool, id: &ItemId) -> Vec<(String, String, String)> {
+    use models::provider_id::{ProviderIdEntity, find_ids_for_entity};
+    find_ids_for_entity(pool, ProviderIdEntity::Episode, id.as_str())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.id, r.provider, r.provider_key))
+        .collect()
+}
+
+#[tokio::test]
+async fn repeated_episode_identity_across_seasons_cannot_replace_populated_rows() {
+    use serde_json::json;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+    let server = MockServer::start().await;
+    let one = json!({"id":7,"seasonNumber":1,"number":1,"name":"First"});
+    let two = json!({"id":7,"seasonNumber":2,"number":1,"name":"Second"});
+    for (endpoint, data) in [
+        (
+            "/series/42/extended",
+            json!({
+                "id":42,"name":"Conflicting","translations":{},
+                "seasons":[{"id":11,"number":1},{"id":12,"number":2}],
+                "episodes":[one,two]
+            }),
+        ),
+        ("/seasons/11/extended", json!({"id":11,"episodes":[one]})),
+        ("/seasons/12/extended", json!({"id":12,"episodes":[two]})),
+        ("/artwork/types", json!([])),
+        ("/series/42/artworks", json!([])),
+    ] {
+        Mock::given(path(endpoint))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .mount(&server)
+            .await;
+    }
+    for lang in ["eng", "ara", "deu", "spa", "fra", "por"] {
+        Mock::given(path(format!("/series/42/episodes/default/{lang}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data":{"episodes":[{"id":7,"name":"Localized"}]}
+            })))
+            .mount(&server)
+            .await;
+    }
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let lib = test_support::seed_library(h, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(h, &lib.id, "Original", None).await;
+    let mut ids = Vec::new();
+    for n in [1, 2] {
+        let season = test_support::seed_tv_season(h, &show.id, n).await;
+        ids.push(
+            insert_episode_item(
+                h,
+                &lib.id,
+                &season.id,
+                1,
+                &format!("/tv/Original.S0{n}E01.mkv"),
+            )
+            .await,
+        );
+    }
+    let svc = EnrichmentService::new(
+        p.clone(),
+        Gateway::new().with_match_providers(
+            LibraryType::Tv,
+            vec![
+                stub_provider(),
+                Arc::new(mariner_providers::TvdbProvider::for_test_server(
+                    server.uri(),
+                )),
+            ],
+        ),
+        EventBus::new(),
+        h.clone(),
+    );
+    svc.apply_provider_metadata_for_show(show.id.clone(), "stub", "stub-tv-full")
+        .await
+        .unwrap();
+    let snapshot = || async {
+        let mut rows = Vec::new();
+        for id in &ids {
+            rows.push((
+                media_metadata::find_by_media_item_id(p, id.clone())
+                    .await
+                    .unwrap(),
+                episode_keys(p, id).await,
+            ));
+        }
+        rows
+    };
+    let before = snapshot().await;
+    assert!(before.iter().all(|(_, keys)| !keys.is_empty()));
+    let generation = h.match_ticket(show.id.as_str()).await;
+    let result = svc
+        .apply_provider_metadata_for_show(show.id.clone(), "tvdb", "42")
+        .await;
+    let after = snapshot().await;
+    assert!(
+        result.is_err(),
+        "duplicate accepted: {result:?}, keys: {:?}",
+        after
+            .iter()
+            .map(|(row, keys)| (&row.provider_id, keys.len()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting provider inventory")
+    );
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests.len(),
+        1,
+        "reject duplicate keys before joining translations"
+    );
+    assert_eq!(requests[0].url.path(), "/series/42/extended");
+    assert_eq!(before, after);
+    assert!(generation.commit().await.is_ok());
+}
+
 #[tokio::test]
 async fn invalid_music_details_leave_existing_album_and_metadata_intact() {
     use mariner_providers::{
