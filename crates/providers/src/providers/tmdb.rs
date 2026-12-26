@@ -1825,8 +1825,24 @@ impl TmdbProvider {
                                                     ep.episode_number == lang_ep.episode_number
                                                 })
                                             else {
+                                                if replacement {
+                                                    return Err(ProviderError::ProviderFailure(
+                                                        "unknown localized episode slot".into(),
+                                                    ));
+                                                }
                                                 continue;
                                             };
+                                            if replacement
+                                                && (lang_ep
+                                                    .season_number
+                                                    .is_some_and(|n| n != ep.season_number)
+                                                    || ep.provider_id.as_deref()
+                                                        != Some(lang_ep.id.to_string().as_str()))
+                                            {
+                                                return Err(ProviderError::ProviderFailure(
+                                                    "mismatched localized episode identity".into(),
+                                                ));
+                                            }
                                             let (base_name, base_overview) = base_episodes
                                                 .get(&lang_ep.episode_number)
                                                 .cloned()
@@ -3148,6 +3164,45 @@ mod tests {
             .unwrap_err();
         assert!(
             error.to_string().contains("mismatched response id"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn replacement_rejects_wrong_localized_episode_identity() {
+        let (server, provider) = mock_setup().await;
+        let mut season = example_title_season1_body();
+        season["id"] = serde_json::json!(3572);
+        for (resource, body) in [
+            ("/3/tv/1396", example_tv_detail_body()),
+            (
+                "/3/tv/1396/content_ratings",
+                example_title_content_ratings_body(),
+            ),
+        ] {
+            Mock::given(path(resource))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/3/tv/1396/season/1"))
+            .and(query_param("append_to_response", "videos,translations"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&season))
+            .mount(&server)
+            .await;
+        season["episodes"][0]["id"] = serde_json::json!(999);
+        Mock::given(path("/3/tv/1396/season/1"))
+            .and(query_param_is_missing("append_to_response"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(season))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let error = provider
+            .fetch_replacement("tmdb-tv-1396", "en")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("mismatched localized episode"),
             "{error}"
         );
     }

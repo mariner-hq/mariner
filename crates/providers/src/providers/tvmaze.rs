@@ -187,7 +187,13 @@ impl TvmazeProvider {
             ));
         }
         let rows = self.extras::<Season>(id, "seasons", replacement).await?;
-        let episodes = self.extras::<Episode>(id, "episodes", replacement).await?;
+        // https://www.tvmaze.com/api#show-episode-list excludes specials by default.
+        let resource = if replacement {
+            "episodes?specials=1"
+        } else {
+            "episodes"
+        };
+        let episodes = self.extras::<Episode>(id, resource, replacement).await?;
         if replacement {
             let mut parents = std::collections::HashSet::new();
             if rows.iter().any(|s| !parents.insert(s.number))
@@ -200,7 +206,27 @@ impl TvmazeProvider {
                 ));
             }
         }
-        let seasons = seasons(rows, episodes);
+        let mut seasons = seasons(rows, episodes);
+        if replacement {
+            for season in &mut seasons {
+                // episodeOrder counts regular episodes; the gateway compares
+                // the inclusive inventory. Never assign an unnumbered special a slot.
+                let specials = season
+                    .episodes
+                    .iter()
+                    .filter(|ep| {
+                        ep.episode_type
+                            .as_deref()
+                            .is_some_and(|kind| kind.ends_with("_special"))
+                    })
+                    .count();
+                if let Some(count) = &mut season.episode_count {
+                    *count = count.checked_add(specials as i64).ok_or_else(|| {
+                        ProviderError::ProviderFailure("invalid TVmaze episode count".into())
+                    })?;
+                }
+            }
+        }
         let cast = self
             .extras::<Credit>(id, "cast", replacement)
             .await?
@@ -638,6 +664,47 @@ mod tests {
             Some("Hello & bye")
         );
         assert_eq!(overview(Some("   ".into())), None);
+    }
+
+    #[tokio::test]
+    async fn replacement_includes_numbered_specials_without_inflating_regular_order() {
+        for number in [Some(2), None] {
+            let (server, provider, _) = setup().await;
+            for (resource, body) in [
+                ("/shows/1", json!({"id":1,"name":"Title"})),
+                (
+                    "/shows/1/seasons",
+                    json!([{"id":10,"number":1,"episodeOrder":1}]),
+                ),
+                ("/shows/1/cast", json!([])),
+                ("/shows/1/images", json!([])),
+            ] {
+                Mock::given(path(resource))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            Mock::given(path("/shows/1/episodes"))
+                .and(query_param("specials", "1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                    {"id":1,"season":1,"number":1,"type":"regular"},
+                    {"id":2,"season":1,"number":number,"type":"insignificant_special"}
+                ])))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let result = provider.fetch_replacement("1", "en").await;
+            if number.is_none() {
+                assert!(result.unwrap_err().to_string().contains("ambiguous TVmaze"));
+            } else {
+                let metadata = result.unwrap();
+                assert_eq!(metadata.seasons[0].episode_count, Some(2));
+                assert_eq!(
+                    metadata.seasons[0].episodes[1].provider_id.as_deref(),
+                    Some("2")
+                );
+            }
+        }
     }
 
     #[tokio::test]

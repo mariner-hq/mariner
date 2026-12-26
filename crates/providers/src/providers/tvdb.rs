@@ -60,8 +60,16 @@ struct TvdbLoginData {
 #[derive(Debug, Deserialize)]
 struct TvdbApiResponse<T> {
     data: Option<T>,
+    links: Option<TvdbLinks>,
     #[allow(dead_code)]
     status: Option<String>,
+}
+
+// https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml#L4287-L4301
+#[derive(Debug, Deserialize, Default)]
+struct TvdbLinks {
+    next: Option<String>,
+    total_items: Option<usize>,
 }
 
 /// Deserialize an explicitly-`null` JSON value as `T::default`. `#[serde(default)]`
@@ -155,6 +163,8 @@ struct TvdbSeasonOrder {
 #[derive(Debug, Deserialize)]
 struct TvdbSeasonExtendedDetail {
     id: Option<i64>,
+    // https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml#L3727-L3744
+    episodes: Option<Vec<TvdbEpisode>>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     trailers: Vec<TvdbTrailer>,
     #[serde(default)]
@@ -201,10 +211,9 @@ struct TvdbPersonHarvest {
 
 /// Bulk localized episode list from `GET /series/{id}/episodes/default/{lang}`
 /// (Swagger: `getSeriesEpisodes` base record shape includes `episodes[]`).
-/// One request per language avoids per-episode extended + translation calls.
-#[derive(Debug, Deserialize, Default)]
+/// Each language may require multiple pages.
+#[derive(Debug, Deserialize)]
 struct TvdbLocalizedEpisodes {
-    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     episodes: Vec<TvdbLocalizedEpisode>,
 }
 
@@ -831,6 +840,14 @@ impl TvdbProvider {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, ProviderError> {
+        self.get_page(path, query).await.map(|(data, _)| data)
+    }
+
+    async fn get_page<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(T, TvdbLinks), ProviderError> {
         let response = self.send_get(path, query).await?;
         let status = response.status();
 
@@ -943,24 +960,72 @@ impl TvdbProvider {
         harvest_by_person
     }
 
-    /// Harvest localized episode names/overviews for every supported language
-    /// in one bulk request per language, keyed by TVDb episode id.
+    /// Gather a complete language before attaching any translations.
+    // https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml#L1911-L1921
+    // Page numbers start at zero. Never follow a supplied URL with our token.
+    async fn translated_pages(
+        &self,
+        series_id: &str,
+        code: &str,
+        inventory_size: usize,
+    ) -> Result<Vec<TvdbLocalizedEpisode>, ProviderError> {
+        let path = format!("series/{series_id}/episodes/default/{code}");
+        let mut rows = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut total = None;
+        // Every nonterminal page must contribute at least one distinct episode.
+        for page in 0..=inventory_size {
+            let (response, links) = self
+                .get_page::<TvdbLocalizedEpisodes>(&path, &[("page", &page.to_string())])
+                .await?;
+            if let Some(count) = links.total_items
+                && total.replace(count).is_some_and(|old| old != count)
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "TVDb translation total changed".into(),
+                ));
+            }
+            let more = links.next.is_some_and(|url| !url.is_empty());
+            if (more && response.episodes.is_empty())
+                || response.episodes.iter().any(|ep| !seen.insert(ep.id))
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "invalid TVDb translation page".into(),
+                ));
+            }
+            rows.extend(response.episodes);
+            if more && rows.len() >= inventory_size {
+                return Err(ProviderError::ProviderFailure(
+                    "TVDb pagination exceeds series inventory".into(),
+                ));
+            }
+            if !more {
+                if total.is_some_and(|n| n != rows.len()) {
+                    return Err(ProviderError::ProviderFailure(
+                        "incomplete TVDb translation pages".into(),
+                    ));
+                }
+                return Ok(rows);
+            }
+        }
+        Err(ProviderError::ProviderFailure(
+            "too many TVDb translation pages".into(),
+        ))
+    }
+
     async fn fill_episode_translations(
         &self,
         series_id: &str,
         episodes_by_show: &mut std::collections::HashMap<i64, Vec<ProviderEpisode>>,
         replacement: bool,
     ) -> Result<(), ProviderError> {
+        let inventory_size = episodes_by_show.values().map(Vec::len).sum::<usize>();
         for language in mariner_types::SUPPORTED_METADATA_LANGUAGES {
             let Some(code) = tvdb_language_code(language) else {
                 continue;
             };
             let Some(response) = super::supplement(
-                self.get_json::<TvdbLocalizedEpisodes>(
-                    &format!("series/{series_id}/episodes/default/{code}"),
-                    &[],
-                )
-                .await,
+                self.translated_pages(series_id, code, inventory_size).await,
                 replacement,
             )?
             else {
@@ -968,10 +1033,14 @@ impl TvdbProvider {
             };
             let localized: std::collections::HashMap<i64, (Option<String>, Option<String>)> =
                 response
-                    .episodes
                     .into_iter()
                     .map(|ep| (ep.id, (ep.name, ep.overview)))
                     .collect();
+            if replacement && localized.len() != inventory_size {
+                return Err(ProviderError::ProviderFailure(
+                    "incomplete TVDb localized inventory".into(),
+                ));
+            }
             for episodes in episodes_by_show.values_mut() {
                 for ep in episodes.iter_mut() {
                     let Some(episode_id) = ep
@@ -982,6 +1051,11 @@ impl TvdbProvider {
                         continue;
                     };
                     let Some((name, overview)) = localized.get(&episode_id) else {
+                        if replacement {
+                            return Err(ProviderError::ProviderFailure(
+                                "missing TVDb localized episode".into(),
+                            ));
+                        }
                         continue;
                     };
                     let base_language = "en";
@@ -1218,7 +1292,7 @@ impl TvdbProvider {
         &self,
         path: &str,
         query: &[(&str, &str)],
-    ) -> Result<T, ProviderError> {
+    ) -> Result<(T, TvdbLinks), ProviderError> {
         let response = self.send_get(path, query).await?;
         let status = response.status();
         Self::check_response(response, status, path).await
@@ -1251,7 +1325,7 @@ impl TvdbProvider {
         response: reqwest::Response,
         status: StatusCode,
         path: &str,
-    ) -> Result<T, ProviderError> {
+    ) -> Result<(T, TvdbLinks), ProviderError> {
         if status == StatusCode::NOT_FOUND {
             return Err(ProviderError::NotFound(format!(
                 "TVDb returned 404 for {path}"
@@ -1275,11 +1349,14 @@ impl TvdbProvider {
             ProviderError::ProviderFailure(format!("failed to parse TVDb response: {e}"))
         })?;
 
-        envelope.data.ok_or_else(|| {
-            ProviderError::ProviderFailure(
-                "TVDb response missing data field (status unknown)".to_string(),
-            )
-        })
+        envelope
+            .data
+            .map(|data| (data, envelope.links.unwrap_or_default()))
+            .ok_or_else(|| {
+                ProviderError::ProviderFailure(
+                    "TVDb response missing data field (status unknown)".to_string(),
+                )
+            })
     }
 }
 
@@ -1650,12 +1727,6 @@ impl TvdbProvider {
                         }
                         let mut provider_season = ProviderSeason {
                             season_number: s.number,
-                            episode_count: Some(
-                                episodes_by_show
-                                    .get(&s.number)
-                                    .map(|v| v.len() as i64)
-                                    .unwrap_or(0),
-                            ),
                             provider_id: Some(s.id.to_string()),
                             name: s.name,
                             poster_url: Self::absolutize_image_url(s.image),
@@ -1678,6 +1749,12 @@ impl TvdbProvider {
                                 season_detail.id,
                                 replacement,
                             )?;
+                            if let Some(rows) = season_detail.episodes {
+                                provider_season.episode_count = Some(rows.len() as i64);
+                                if replacement {
+                                    verify_season_inventory(&provider_season, &rows)?;
+                                }
+                            }
                             provider_season.trailers = season_detail
                                 .trailers
                                 .into_iter()
@@ -1844,6 +1921,36 @@ impl TvdbProvider {
             )),
         }
     }
+}
+
+fn verify_season_inventory(
+    season: &ProviderSeason,
+    rows: &[TvdbEpisode],
+) -> Result<(), ProviderError> {
+    let mut expected: std::collections::HashMap<_, _> = season
+        .episodes
+        .iter()
+        .filter_map(|ep| {
+            Some((
+                ep.provider_id.as_deref()?.parse::<i64>().ok()?,
+                ep.episode_number,
+            ))
+        })
+        .collect();
+    if expected.len() != season.episodes.len()
+        || rows.len() != expected.len()
+        || rows.iter().any(|ep| {
+            ep.season_number.is_some_and(|n| n != season.season_number)
+                || expected
+                    .remove(&ep.id)
+                    .is_none_or(|number| ep.number.is_some_and(|n| n != number))
+        })
+    {
+        return Err(ProviderError::ProviderFailure(
+            "contradictory TVDb season inventory".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -3040,6 +3147,82 @@ mod tests {
             .await
             .expect("search");
         assert_eq!(results.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn replacement_reconciles_season_inventory_and_all_translation_pages() {
+        use serde_json::json;
+        for scenario in ["complete", "contradiction", "wrong-slot", "failed-page"] {
+            let (server, provider) = mock_setup().await;
+            let one = json!({"id":7,"seasonNumber":1,"number":1,"name":"First"});
+            let two = json!({"id":8,"seasonNumber":1,"number":2,"name":"Second"});
+            let rows = if scenario == "contradiction" {
+                json!([one])
+            } else if scenario == "wrong-slot" {
+                json!([one,{"id":8,"seasonNumber":1,"number":3}])
+            } else {
+                json!([one, two])
+            };
+            for (endpoint, data) in [
+                (
+                    "/v4/series/42/extended",
+                    json!({"id":42,"name":"Example","translations":{},"seasons":[{"id":11,"number":1}],"episodes":rows}),
+                ),
+                (
+                    "/v4/seasons/11/extended",
+                    json!({"id":11,"episodes":[one,two]}),
+                ),
+                ("/v4/artwork/types", json!([])),
+                ("/v4/series/42/artworks", json!([])),
+            ] {
+                Mock::given(path(endpoint))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+                    .mount(&server)
+                    .await;
+            }
+            for lang in mariner_types::SUPPORTED_METADATA_LANGUAGES {
+                let Some(code) = tvdb_language_code(lang) else {
+                    continue;
+                };
+                let endpoint = format!("/v4/series/42/episodes/default/{code}");
+                let more = scenario != "contradiction";
+                let first = json!({
+                    "data":{"episodes":[one]},
+                    "links":{"next":more.then_some("next"),"total_items":if more {2} else {1}}
+                });
+                Mock::given(path(endpoint.clone()))
+                    .and(query_param("page", "0"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(first))
+                    .mount(&server)
+                    .await;
+                let second = if scenario == "failed-page" {
+                    ResponseTemplate::new(503)
+                } else {
+                    ResponseTemplate::new(200).set_body_json(json!({"data":{"episodes":[{"id":8,"name":"Zweite"}]},"links":{"next":null,"total_items":2}}))
+                };
+                Mock::given(path(endpoint))
+                    .and(query_param("page", "1"))
+                    .respond_with(second)
+                    .mount(&server)
+                    .await;
+            }
+            let result = provider.fetch_replacement("tvdb-tv-42", "en").await;
+            match scenario {
+                "complete" => assert!(
+                    result.unwrap().seasons[0].episodes[1]
+                        .translations
+                        .iter()
+                        .any(|t| t.language == "de" && t.value == "Zweite")
+                ),
+                "contradiction" | "wrong-slot" => assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("contradictory TVDb season")
+                ),
+                _ => assert!(result.unwrap_err().to_string().contains("503")),
+            }
+        }
     }
 
     #[tokio::test]
