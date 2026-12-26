@@ -205,6 +205,7 @@ pub enum EnrichmentTask {
 }
 
 mod bulk;
+mod episode;
 mod gateway;
 mod pool;
 mod queue;

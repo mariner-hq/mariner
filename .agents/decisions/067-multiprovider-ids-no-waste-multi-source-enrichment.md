@@ -38,6 +38,13 @@ every relevant provider field (not a lossy subset) for movies, TV and music.
   every local season and episode, even absent or previously verified ones.
   Protect NFO ownership and local overrides. Automatic enrichment keeps its
   bounded, additive path and must not restore a superseded identity.
+  Apply verifies the returned identity and the inventory before lossy mapping.
+  Errors fetching item/show/season artwork, ratings, credits, episodes and
+  translations abort replacement; absent optional fields on successful
+  records remain absent. Extra lookups for shared people's cross-provider
+  ids and localized names are best effort: they enrich independent people,
+  whose existing records are never cleared by Apply. Linked TV files use
+  the parent provider and exact slot; changing series requires show Apply.
 - **Id-only reconcile:** `write_cast`/`write_crew`/`write_genres`/
   `write_companies` reuse an existing row claiming any candidate id, seed
   every observed id, else create. People collapse cross-provider via the

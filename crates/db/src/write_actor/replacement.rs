@@ -1,7 +1,7 @@
 //! One actor savepoint per explicit correction. No provider or filesystem I/O.
 use super::*;
 use crate::models::media_item::MediaItemWithLibrary;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 fn rejected(message: &str) -> WriteError {
     ModelError::InvalidFieldValue {
@@ -26,7 +26,7 @@ impl WriteActor {
         show_id: &ShowId,
         library_id: &LibraryId,
         metadata: &ProviderMetadata,
-        protected: &HashSet<ItemId>,
+        checked: &CheckedEpisodes,
     ) -> Result<EnrichShowFullResult, WriteError> {
         let owner: Option<String> = sqlx::query_scalar!(
             "SELECT provider FROM tv_shows WHERE id = ? AND library_id = ?",
@@ -40,19 +40,33 @@ impl WriteActor {
 
         let seasons = tv_season::find_by_show_id(&mut self.conn, show_id.clone()).await?;
         let local = sqlx::query!(
-            "SELECT mi.id AS \"id!: ItemId\", ts.season_number AS \"season!: i64\", \
+            "SELECT mi.id AS \"id!: ItemId\", mi.path, mi.season_id AS \"season_id?: SeasonId\", \
+             mm.provider AS \"provider?: String\", ts.season_number AS \"season!: i64\", \
              mi.episode_number AS \"number?: i64\" FROM media_items mi \
              JOIN tv_seasons ts ON ts.id = mi.season_id \
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
-             WHERE ts.show_id = ? AND mi.library_id = ? AND mm.provider IS NOT 'nfo'",
+             WHERE ts.show_id = ? AND mi.library_id = ?",
             show_id,
             library_id
         )
         .fetch_all(&mut self.conn)
         .await?;
+        if local.len() != checked.len()
+            || local.iter().any(|row| {
+                checked.get(&row.id).is_none_or(|file| {
+                    file.path != row.path
+                        || file.season_id != row.season_id
+                        || file.number != row.number
+                })
+            })
+        {
+            return Err(rejected(
+                "Show files changed while checking local metadata. Refresh and retry.",
+            ));
+        }
         let local: Vec<_> = local
             .into_iter()
-            .filter(|row| !protected.contains(&row.id))
+            .filter(|row| row.provider.as_deref() != Some("nfo") && !checked[&row.id].protected)
             .map(|row| (row.id, row.season, row.number))
             .collect();
         let by_slot: HashMap<_, _> = metadata
@@ -130,17 +144,30 @@ impl WriteActor {
         if *library_type == LibraryType::Tv {
             // The picker returns series details. Never write the series title
             // or its provider id as the identity of an individual episode.
-            let season = match &item.season_id {
-                Some(id) => Some(
-                    tv_season::find_by_id(&mut self.conn, id.clone())
-                        .await?
-                        .season_number,
-                ),
-                None => parsed.and_then(|p| p.season),
+            let (season, number) = if let Some(id) = &item.season_id {
+                let parent = sqlx::query!(
+                    "SELECT s.season_number, t.provider, t.provider_id \
+                    FROM tv_seasons s JOIN tv_shows t ON t.id = s.show_id WHERE s.id = ?",
+                    id
+                )
+                .fetch_one(&mut self.conn)
+                .await?;
+                if parent.provider.as_deref() != Some(metadata.provider.as_str())
+                    || parent.provider_id.as_deref() != Some(metadata.provider_id.as_str())
+                {
+                    return Err(rejected(
+                        "This episode belongs to another or unmatched series. Apply the match on the show first.",
+                    ));
+                }
+                (Some(parent.season_number), item.episode_number)
+            } else {
+                let Some(parsed) = parsed.filter(|p| p.episodes.len() == 1) else {
+                    return Err(rejected(
+                        "Select a single episode file. Multi-episode files cannot be matched individually.",
+                    ));
+                };
+                (parsed.season, parsed.episodes.first().copied())
             };
-            let number = item
-                .episode_number
-                .or_else(|| parsed.and_then(|p| p.episodes.first().copied()));
             let ep = metadata
                 .seasons
                 .iter()

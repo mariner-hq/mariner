@@ -11,7 +11,6 @@ use mariner_db::models::metadata_refresh_state::{
 };
 use mariner_providers::GatewayError;
 use mariner_providers::gateway::Gateway;
-use std::path::Path;
 
 /// Stable catalog kind for the scheduled refresh task.
 pub const REFRESH_JOB_KIND: &str = "metadata_refresh";
@@ -175,7 +174,7 @@ impl EnrichmentService {
             .await;
         if entity_type == RefreshEntityType::Movie
             && !target.path.is_empty()
-            && mariner_providers::nfo_path_for(Path::new(&target.path)).exists()
+            && super::service::sidecar(&target.path).await?.is_some()
         {
             tracing::info!(
                 entity_type = entity_type.as_str(),
@@ -343,7 +342,13 @@ impl EnrichmentService {
                 };
                 match self
                     .write_actor_handle()
-                    .enrich_show_full(show_id.clone(), library_id, metadata, true)
+                    .enrich_checked_show(
+                        show_id.clone(),
+                        library_id,
+                        metadata,
+                        true,
+                        Some(self.checked_episodes(&show_id).await?),
+                    )
                     .await
                 {
                     Ok(result) => {
@@ -794,6 +799,8 @@ mod tests {
                     season_number: 1,
                     episode_number: 1,
                     name: Some("New Ep".into()),
+                    provider_id: Some("parent-episode".into()),
+                    still_url: Some("https://example.test/parent.jpg".into()),
                     ..Default::default()
                 },
                 ProviderEpisode {
@@ -813,6 +820,21 @@ mod tests {
         )
         .await;
         let now = t + 1;
+        let error = service
+            .apply_provider_metadata(ep1.id.clone(), "tmdb", "tmdb-tv-2")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Apply the match on the show"),
+            "{error}"
+        );
+        assert_eq!(
+            media_metadata::find_by_media_item_id(&pool, ep1.id.clone())
+                .await
+                .unwrap()
+                .title,
+            "Old Ep"
+        );
         let outcome = service
             .run_refresh_job(refresh_ctx(now))
             .await
@@ -829,6 +851,20 @@ mod tests {
             .await
             .expect("ep1 metadata");
         assert_eq!(ep1_meta.title, "New Ep");
+        let ids = mariner_db::models::provider_id::find_ids_for_entity(
+            &pool,
+            mariner_db::models::provider_id::ProviderIdEntity::Episode,
+            ep1.id.as_str(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0].provider_key, "parent-episode");
+        let stills = media_image::find_by_item_id(&pool, ep1.id.clone())
+            .await
+            .unwrap();
+        assert_eq!(stills.len(), 1);
+        assert_eq!(stills[0].url, "https://example.test/parent.jpg");
         let ep2_meta = media_metadata::find_by_media_item_id(&pool, ep2.id.clone())
             .await
             .expect("ep2 metadata");

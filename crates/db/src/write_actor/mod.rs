@@ -174,6 +174,18 @@ pub struct ShowEpisodeRef {
     pub episode_index: usize,
 }
 
+/// File ownership inspected outside the writer. Compare the same file and
+/// coordinates inside its transaction before applying a provider snapshot.
+#[derive(Clone, Debug)]
+pub struct CheckedEpisode {
+    pub path: String,
+    pub season_id: Option<crate::SeasonId>,
+    pub number: Option<i64>,
+    pub protected: bool,
+}
+
+pub type CheckedEpisodes = std::collections::HashMap<ItemId, CheckedEpisode>;
+
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
 /// Both lanes are bounded and producers await the send, so a scan burst applies
@@ -431,6 +443,19 @@ impl WriteActorHandle {
         metadata: ProviderMetadata,
         refresh: bool,
     ) -> Result<EnrichShowFullResult, WriteError> {
+        self.enrich_checked_show(show_id, library_id, metadata, refresh, None)
+            .await
+    }
+
+    pub async fn enrich_checked_show(
+        &self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        refresh: bool,
+        checked: Option<CheckedEpisodes>,
+    ) -> Result<EnrichShowFullResult, WriteError> {
+        let checked = checked.map(Arc::new);
         let metadata = Arc::new(metadata);
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::EnrichShowStart {
@@ -460,6 +485,7 @@ impl WriteActorHandle {
                             &metadata,
                             std::mem::take(&mut chunk),
                             refresh,
+                            checked.as_ref().map(Arc::clone),
                         )
                         .await?;
                 }
@@ -467,7 +493,7 @@ impl WriteActorHandle {
         }
         if !chunk.is_empty() {
             result.episodes_written += self
-                .write_show_episode_chunk(&show_id, &library_id, &metadata, chunk, refresh)
+                .write_show_episode_chunk(&show_id, &library_id, &metadata, chunk, refresh, checked)
                 .await?;
         }
         let (tx, rx) = oneshot::channel();
@@ -489,6 +515,7 @@ impl WriteActorHandle {
         metadata: &Arc<ProviderMetadata>,
         episodes: Vec<ShowEpisodeRef>,
         refresh: bool,
+        checked: Option<Arc<CheckedEpisodes>>,
     ) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::EnrichShowEpisodes {
@@ -497,6 +524,7 @@ impl WriteActorHandle {
             metadata: Arc::clone(metadata),
             episodes,
             refresh,
+            checked,
             reply: tx,
         })
         .await?;
@@ -532,7 +560,7 @@ pub enum WriteCommand {
         show_id: ShowId,
         library_id: LibraryId,
         metadata: ProviderMetadata,
-        protected: std::collections::HashSet<ItemId>,
+        checked: CheckedEpisodes,
         reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
     },
     ReplaceItemMatch {
@@ -571,6 +599,7 @@ pub enum WriteCommand {
     /// [`WriteActorHandle::enrich_show_full`] so the actor can run pending
     /// high-priority commands between chunks.
     EnrichShowEpisodes {
+        checked: Option<Arc<CheckedEpisodes>>,
         show_id: ShowId,
         library_id: LibraryId,
         metadata: Arc<ProviderMetadata>,
@@ -1500,10 +1529,10 @@ impl WriteActor {
                 show_id,
                 library_id,
                 metadata,
-                protected,
+                checked,
                 ..
             } => self
-                .replace_show_match(show_id, library_id, metadata, protected)
+                .replace_show_match(show_id, library_id, metadata, checked)
                 .await
                 .map(CommandOutcome::EnrichShow),
             WriteCommand::ReplaceItemMatch {
@@ -1532,6 +1561,7 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::EnrichShow),
             WriteCommand::EnrichShowEpisodes {
+                checked,
                 show_id,
                 library_id,
                 metadata,
@@ -1545,6 +1575,7 @@ impl WriteActor {
                     metadata.as_ref(),
                     episodes,
                     *refresh,
+                    checked.as_deref(),
                 )
                 .await
                 .map(CommandOutcome::Rows),

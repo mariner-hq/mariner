@@ -3,10 +3,52 @@
 use super::*;
 use crate::services::QueueService;
 
+/// Older releases removed a second extension. Only accept that fallback
+/// when the media file is the sole possible owner in its directory.
+pub(super) async fn sidecar(path: &str) -> Result<Option<std::path::PathBuf>, EnrichmentError> {
+    let path = Path::new(path);
+    let exact = mariner_providers::nfo_path_for(path);
+    let io = |e: std::io::Error| EnrichmentError::Nfo(NfoError::IoError(e.to_string()));
+    if tokio::fs::try_exists(&exact).await.map_err(io)? {
+        return Ok(Some(exact));
+    }
+    let legacy = path.with_extension("").with_extension("nfo");
+    if legacy == exact || !tokio::fs::try_exists(&legacy).await.map_err(io)? {
+        return Ok(None);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut entries = tokio::fs::read_dir(parent).await.map_err(io)?;
+    let mut found = false;
+    while let Some(entry) = entries.next_entry().await.map_err(io)? {
+        let other = entry.path();
+        if other.file_name() == path.file_name() {
+            found = true;
+            continue;
+        }
+        let Some(ext) = other.extension().and_then(|ext| ext.to_str()) else {
+            continue;
+        };
+        if [LibraryType::Tv, LibraryType::Music]
+            .into_iter()
+            .any(|kind| {
+                crate::scanner::matching_extensions(kind)
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(ext))
+            })
+            && (other.with_extension("nfo").file_name() == legacy.file_name()
+                || other.with_extension("").with_extension("nfo").file_name() == legacy.file_name())
+        {
+            return Ok(None);
+        }
+    }
+    Ok(found.then_some(legacy))
+}
+
 async fn has_sidecar(path: &str) -> Result<bool, EnrichmentError> {
-    tokio::fs::try_exists(mariner_providers::nfo_path_for(Path::new(path)))
-        .await
-        .map_err(|e| EnrichmentError::Nfo(NfoError::IoError(e.to_string())))
+    Ok(sidecar(path).await?.is_some())
 }
 
 fn nfo_owner() -> EnrichmentError {
@@ -48,6 +90,29 @@ pub struct EnrichmentService {
 }
 
 impl EnrichmentService {
+    pub(super) fn event_bus(&self) -> &EventBus {
+        &self.events
+    }
+
+    pub(super) async fn checked_episodes(
+        &self,
+        show_id: &ShowId,
+    ) -> Result<mariner_db::write_actor::CheckedEpisodes, EnrichmentError> {
+        let mut checked = HashMap::new();
+        for item in media_item::find_by_show_id(&self.pool, show_id.clone()).await? {
+            let protected = has_sidecar(&item.path).await?;
+            checked.insert(
+                item.id,
+                mariner_db::write_actor::CheckedEpisode {
+                    path: item.path,
+                    season_id: item.season_id,
+                    number: item.episode_number,
+                    protected,
+                },
+            );
+        }
+        Ok(checked)
+    }
     // Filename search can still return the old match on a later scan. Do not
     // let that candidate append relationships to a verified identity.
     async fn accepts_candidate(
@@ -678,6 +743,9 @@ impl EnrichmentService {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
 
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        if let Some(season) = &item.season_id {
+            return self.enrich_linked_episode(&item, season).await.map(|_| ());
+        }
         let ticket = self.item_ticket(&item).await?;
         let library_id = item.library_id;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
@@ -1005,12 +1073,7 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)?;
 
         metadata.needs_review = false;
-        let mut protected = std::collections::HashSet::new();
-        for item in media_item::find_by_show_id(&self.pool, show_id.clone()).await? {
-            if has_sidecar(&item.path).await? {
-                protected.insert(item.id);
-            }
-        }
+        let checked = self.checked_episodes(&show_id).await?;
         let lease = ticket.commit().await?;
         let (reply, rx) = oneshot::channel();
         self.write_actor
@@ -1019,7 +1082,7 @@ impl EnrichmentService {
                 show_id: show_id.clone(),
                 library_id,
                 metadata,
-                protected,
+                checked,
                 reply,
             })
             .await
@@ -1142,7 +1205,13 @@ impl EnrichmentService {
         let _lease = ticket.commit().await?;
         let res = self
             .write_actor
-            .enrich_show_full(show_id.clone(), library_id, metadata, false)
+            .enrich_checked_show(
+                show_id.clone(),
+                library_id,
+                metadata,
+                false,
+                Some(self.checked_episodes(&show_id).await?),
+            )
             .await
             .map_err(show_write_error)?;
         self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
@@ -1157,6 +1226,11 @@ impl EnrichmentService {
         item_id: ItemId,
     ) -> Result<EnrichItemFullResult, EnrichmentError> {
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        if let Some(season) = &item.season_id {
+            return Ok(EnrichItemFullResult {
+                items_written: self.enrich_linked_episode(&item, season).await?,
+            });
+        }
         let ticket = self.item_ticket(&item).await?;
         let library_id = item.library_id;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
@@ -1369,9 +1443,7 @@ impl EnrichmentService {
         library_type: &LibraryType,
         language: &str,
     ) -> Result<ProviderMetadata, EnrichmentError> {
-        let nfo_path = mariner_providers::nfo_path_for(Path::new(path));
-        if nfo_path.exists() {
-            let nfo_path_clone = nfo_path.clone();
+        if let Some(nfo_path_clone) = sidecar(path).await? {
             let nfo_result =
                 tokio::task::spawn_blocking(move || mariner_providers::import(&nfo_path_clone))
                     .await

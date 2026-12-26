@@ -1,6 +1,16 @@
 use super::*;
 use crate::models::provider_score::ScoreEntity;
 
+#[derive(sqlx::FromRow)]
+struct LocalEpisode {
+    season_number: i64,
+    episode_number: i64,
+    id: ItemId,
+    path: String,
+    season_id: SeasonId,
+    unbound_user_title: bool,
+}
+
 impl WriteActor {
     pub(super) async fn execute_enrich_item(
         &mut self,
@@ -454,6 +464,7 @@ impl WriteActor {
         metadata: &ProviderMetadata,
         episodes: &[ShowEpisodeRef],
         refresh: bool,
+        checked: Option<&CheckedEpisodes>,
     ) -> Result<u64, WriteError> {
         let mut selected = Vec::with_capacity(episodes.len());
         for ep_ref in episodes {
@@ -483,13 +494,23 @@ impl WriteActor {
         for ep in selected {
             // Provider/local numbering mismatches are reported as gaps for the
             // admin, never guessed: only an exact `(season, episode)` match maps.
-            let Some((item_id, unbound_user_title)) = local_episodes
-                .get(&(ep.season_number, ep.episode_number))
-                .cloned()
-            else {
+            let Some(local) = local_episodes.get(&(ep.season_number, ep.episode_number)) else {
                 continue;
             };
-            if !refresh && unbound_user_title {
+            if let Some(files) = checked {
+                let Some(file) = files.get(&local.id) else {
+                    continue;
+                };
+                if file.protected
+                    || file.path != local.path
+                    || file.season_id.as_ref() != Some(&local.season_id)
+                    || file.number != Some(local.episode_number)
+                {
+                    continue;
+                }
+            }
+            let item_id = local.id.clone();
+            if !refresh && local.unbound_user_title {
                 // A verified local title can gain its first provider links
                 // without becoming a provider-owned row or a counted write.
                 self.write_episode_associations(&item_id, metadata, ep)
@@ -601,16 +622,11 @@ impl WriteActor {
 
         // Persist the provider-only episode gaps; Media Health combines this with
         // the live count of local episodes lacking metadata.
-        let mut provider_gaps: Vec<(i64, i64, Option<String>)> = Vec::new();
+        let mut provider_gaps = Vec::new();
         for s in &metadata.seasons {
             for ep in &s.episodes {
                 if !local_episodes.contains_key(&(ep.season_number, ep.episode_number)) {
-                    provider_gaps.push((ep.season_number, ep.episode_number, ep.name.clone()));
-                    tracing::warn!(
-                        season = ep.season_number,
-                        episode = ep.episode_number,
-                        "show enrichment: no local episode file for provider episode — skipped (D3)"
-                    );
+                    provider_gaps.push(ep);
                 }
             }
         }
@@ -642,23 +658,31 @@ impl WriteActor {
             .bind(show_id.as_str())
             .execute(&mut self.conn)
             .await?;
-        for (season_number, episode_number, name) in &provider_gaps {
-            sqlx::query(
+        if !provider_gaps.is_empty() {
+            tracing::warn!(%show_id, count = provider_gaps.len(), "show enrichment: provider episodes without a local file (D3)");
+        }
+        for batch in provider_gaps.chunks(500) {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT INTO show_provider_episode_gaps \
-                     (show_id, season_number, episode_number, name, provider, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-                 ON CONFLICT(show_id, season_number, episode_number) DO UPDATE SET \
+                     (show_id, season_number, episode_number, name, provider, updated_at) ",
+            );
+            query.push_values(batch, |mut row, ep| {
+                row.push_bind(&show_id)
+                    .push_bind(ep.season_number)
+                    .push_bind(ep.episode_number)
+                    .push_bind(ep.name.as_deref())
+                    .push_bind(non_empty(metadata.provider.as_str()))
+                    .push_bind(now);
+            });
+            query
+                .push(
+                    " ON CONFLICT(show_id, season_number, episode_number) DO UPDATE SET \
                      name = excluded.name, provider = excluded.provider, \
                      updated_at = excluded.updated_at",
-            )
-            .bind(show_id.as_str())
-            .bind(*season_number)
-            .bind(*episode_number)
-            .bind(name.as_deref())
-            .bind(non_empty(metadata.provider.as_str()))
-            .bind(now)
-            .execute(&mut self.conn)
-            .await?;
+                )
+                .build()
+                .execute(&mut self.conn)
+                .await?;
         }
 
         Ok(provider_gaps.len() as u64)
@@ -669,12 +693,12 @@ impl WriteActor {
         show_id: &ShowId,
         library_id: &LibraryId,
         episodes: &[&ProviderEpisode],
-    ) -> Result<std::collections::HashMap<(i64, i64), (ItemId, bool)>, WriteError> {
+    ) -> Result<std::collections::HashMap<(i64, i64), LocalEpisode>, WriteError> {
         let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "SELECT ts.season_number, mi.episode_number, mi.id, \
+            "SELECT ts.season_number, mi.episode_number, mi.id, mi.path, mi.season_id, \
              CASE WHEN mm.provider = 'user' AND mm.needs_review = 0 AND mm.provider_id IS NULL \
              THEN NOT EXISTS (SELECT 1 FROM provider_ids p \
-                 WHERE p.entity_type = 'episode' AND p.entity_id = mi.id) ELSE 0 END \
+                 WHERE p.entity_type = 'episode' AND p.entity_id = mi.id) ELSE 0 END AS unbound_user_title \
              FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE ts.show_id = ",
@@ -696,10 +720,10 @@ impl WriteActor {
             query.push(")");
         }
         query.push(")");
-        let rows: Vec<(i64, i64, ItemId, bool)> = query.build_query_as().fetch_all(conn).await?;
+        let rows: Vec<LocalEpisode> = query.build_query_as().fetch_all(conn).await?;
         Ok(rows
             .into_iter()
-            .map(|(s, e, id, unbound)| ((s, e), (id, unbound)))
+            .map(|row| ((row.season_number, row.episode_number), row))
             .collect())
     }
 
@@ -762,6 +786,7 @@ impl WriteActor {
                             metadata,
                             &std::mem::take(&mut chunk),
                             refresh,
+                            None,
                         )
                         .await?;
                 }
@@ -775,6 +800,7 @@ impl WriteActor {
                     metadata,
                     &chunk,
                     refresh,
+                    None,
                 )
                 .await?;
         }
