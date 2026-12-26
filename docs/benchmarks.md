@@ -14,19 +14,25 @@ in this document, as above.
 
 ### Related movie candidate retrieval
 
-On 2026-12-26, a single local unoptimized test run on Apple M5 took **1.96 ms**
+On 2026-12-26, a single local unoptimized test run on Apple M5 took **3.58 ms**
 for the seed and candidate queries (SQLite in memory, including signal decoding;
 excluding setup, ranking, summary hydration and HTTP). Reproduce with
 `cargo test -p mariner-db --lib related_movies_bound -- --nocapture`.
 All 10,000 synthetic movies share one genre. The query returned 98 candidates:
 96 genre hits plus one franchise and one lead hit outside that window.
-`EXPLAIN QUERY PLAN` showed covering seeks on `idx_movie_franchise`,
+In the restricted variant **9,996** movies are ineligible by grant, rating,
+missing file or unusable title. They precede all three eligible matches in
+the respective indexes. Retrieval took **42.43 ms** for the three matches
+(one per lane), with the source excluded.
+Both `EXPLAIN QUERY PLAN` outputs showed covering seeks on `idx_movie_franchise`,
 `idx_person_affinity`, `idx_genre_affinity` and `idx_movie_billing`, one
 temporary B-tree for bounded `DISTINCT`, and no temporary ordering sort.
 The test gates the plan and candidate count, not elapsed time. The maximum
-window before deduplication and visibility filtering is 64 franchise hits,
-5 × 64 billed cast hits and 8 × 96 genre hits. This trades exhaustive recall
-for bounded work: unavailable items can leave a window short.
+window after visibility filtering and before deduplication is 64 franchise
+hits, 5 × 64 billed cast hits and 8 × 96 genre hits. Signal decoding and
+ranking are bounded, but each seek can walk the entire matching index range
+when few movies are eligible. Visible weak matches can still crowd out
+stronger matches beyond those windows.
 
 ### Filename parser micro-benchmarks
 

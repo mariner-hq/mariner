@@ -1,4 +1,5 @@
 use super::*;
+use crate::parental::ContentRestriction;
 use crate::services::browse::LibraryItem;
 use crate::test_support::{TestDb, seed_library, seed_media_item, test_db};
 use crate::{LibraryId, LibraryType, UserId, WriteCommand};
@@ -264,4 +265,62 @@ async fn related_movies_cap_ties_and_prefer_matching_original_language() {
         .map(|(_, title)| title)
         .collect();
     assert_eq!(c.rail(&id).await, titles);
+}
+
+#[tokio::test]
+async fn related_movies_preserve_independent_signals_when_a_genre_window_is_exhausted() {
+    let mut c = Catalog::new().await;
+    c.viewer = Viewer::standard(
+        UserId::new(),
+        Some(ContentRestriction::from_max_rating("PG")),
+        vec![c.library_id.clone()],
+    );
+    let eg = ("EG", "ar");
+    let lead = Some(("23", "Ahmed El Sakka"));
+    let seed = c
+        .add(film(
+            "Source",
+            2007,
+            eg,
+            &["Action", "Crime"],
+            Some("9"),
+            lead,
+        ))
+        .await;
+
+    // Both high-confidence matches will be outside the common genre window.
+    c.add(film("Sequel", 2014, eg, &["Action"], Some("9"), None))
+        .await;
+    c.add(film("Lead", 2004, eg, &["Action"], None, lead)).await;
+    let mut restricted = film("Restricted sequel", 2010, eg, &["Crime"], Some("9"), lead);
+    restricted.content_rating = Some("R".into());
+    c.add(restricted).await;
+
+    // A second genre still supplies regional matches. Each pair differs on
+    // only one origin axis; the bilingual match has the least favorable year.
+    for (name, year, origin) in [
+        ("Both", 1970, ("eg", "ara")),
+        ("Country", 2007, ("EG", "fr")),
+        ("Language", 2007, ("LB", "ar")),
+    ] {
+        c.add(film(name, year, origin, &["Crime"], None, None))
+            .await;
+    }
+
+    for i in 0..120 {
+        let origin = match i % 3 {
+            0 => eg,
+            1 => ("US", "en"),
+            _ => ("", ""),
+        };
+        let mut movie = film(&format!("Other {i}"), 2007, origin, &["Action"], None, None);
+        if origin == eg {
+            movie.content_rating = Some("R".into());
+        }
+        c.add(movie).await;
+    }
+    assert_eq!(
+        c.rail(&seed).await,
+        ["Sequel", "Lead", "Both", "Country", "Language"]
+    );
 }
