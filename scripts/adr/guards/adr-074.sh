@@ -15,7 +15,7 @@ found = set()
 for path in sorted(Path("migrations").glob("*.sql")):
     sql = path.read_text()
     for match in re.finditer(
-        r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(\w+)\s*\((.*?)\)\s*;",
+        r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(\w+)\s*\((.*?)\)\s*(?:WITHOUT\s+ROWID\s*)?;",
         sql,
         re.S | re.I,
     ):

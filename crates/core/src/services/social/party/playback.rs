@@ -2,15 +2,35 @@
 //!
 //! The party owns the authoritative playback clock and the connected-seat set;
 //! `PlaybackService` owns every persistence rule. This module only snapshots
-//! the party state into viewer contexts and calls the shared playback-status
-//! entry points (`start_session` for a true begin, `update_position` for
-//! progress). Every write is best-effort and never runs under the room lock.
+//! the party state into viewer contexts. Writes serialize per seat, never
+//! under the room lock, and never adopt another writer's revision.
 
 use super::*;
 use crate::services::PlaybackSessionOptions;
+use crate::services::playback::PartyCheckpoint;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+pub(super) struct SeatHistory {
+    sequence: AtomicU64,
+    cursor: Mutex<Cursor>,
+}
+
+#[derive(Default)]
+struct Cursor {
+    processed: u64,
+    revision: Option<i64>,
+    fenced: bool,
+}
+
+/// A delayed disconnect must never release a replacement seat.
+pub struct PartyConnection(pub(super) Arc<SeatHistory>);
 
 /// One participant's playback context captured from the party clock.
 pub(super) struct PlaybackSnapshot {
+    membership: std::sync::Weak<()>,
+    history: Arc<SeatHistory>,
+    sequence: u64,
     pub(super) user_id: UserId,
     pub(super) is_admin: bool,
     pub(super) restriction: Option<ContentRestriction>,
@@ -26,6 +46,9 @@ impl PlaybackSnapshot {
         }
         let session = party.session.as_ref()?;
         Some(Self {
+            membership: Arc::downgrade(&seat.membership),
+            history: Arc::clone(&seat.history),
+            sequence: seat.history.sequence.fetch_add(1, Ordering::Relaxed) + 1,
             user_id: seat.user_id.clone(),
             is_admin: seat.is_admin,
             restriction: seat.restriction.clone(),
@@ -33,6 +56,37 @@ impl PlaybackSnapshot {
             position_seconds: session.position_at(now),
             duration_seconds: party.duration_seconds,
         })
+    }
+
+    async fn save(self, playback: &PlaybackService, anchor: bool) {
+        let mut cursor = self.history.cursor.lock().await;
+        if cursor.fenced || self.sequence <= cursor.processed {
+            return;
+        }
+        if !anchor && (cursor.revision.is_none() || self.duration_seconds <= 0.0) {
+            return;
+        }
+        cursor.processed = self.sequence;
+        let checkpoint = PartyCheckpoint {
+            user: &self.user_id,
+            item: &self.item_id,
+            is_admin: self.is_admin,
+            restriction: self.restriction.as_ref(),
+            expected: cursor.revision,
+            membership: &self.membership,
+            anchor,
+            sample: PlaybackSessionOptions {
+                position_seconds: self.position_seconds,
+                duration_seconds: self.duration_seconds,
+            },
+        };
+        match playback.party_checkpoint(checkpoint).await {
+            Ok(Some(revision)) => cursor.revision = Some(revision),
+            Ok(None) => cursor.fenced = true,
+            Err(error) => {
+                tracing::debug!(user_id=%self.user_id, item_id=%self.item_id, %error, "party playback skipped")
+            }
+        }
     }
 }
 
@@ -67,26 +121,7 @@ impl PartyService {
         snapshots: Vec<PlaybackSnapshot>,
     ) {
         for snapshot in snapshots {
-            if let Err(error) = playback
-                .start_session(
-                    snapshot.user_id.clone(),
-                    snapshot.item_id.clone(),
-                    PlaybackSessionOptions {
-                        position_seconds: snapshot.position_seconds,
-                        duration_seconds: snapshot.duration_seconds,
-                    },
-                    snapshot.is_admin,
-                    snapshot.restriction.as_ref(),
-                )
-                .await
-            {
-                tracing::debug!(
-                    user_id = %snapshot.user_id,
-                    item_id = %snapshot.item_id,
-                    error = %error,
-                    "party playback begin skipped"
-                );
-            }
+            snapshot.save(playback, true).await;
         }
     }
 
@@ -96,29 +131,7 @@ impl PartyService {
         snapshots: Vec<PlaybackSnapshot>,
     ) {
         for snapshot in snapshots {
-            // `update_position` rejects non-positive durations; an unprobed
-            // item's begin-created row simply stays untouched until probed.
-            if snapshot.duration_seconds <= 0.0 {
-                continue;
-            }
-            if let Err(error) = playback
-                .update_position(
-                    snapshot.user_id.clone(),
-                    snapshot.item_id.clone(),
-                    snapshot.position_seconds,
-                    snapshot.duration_seconds,
-                    snapshot.is_admin,
-                    snapshot.restriction.as_ref(),
-                )
-                .await
-            {
-                tracing::debug!(
-                    user_id = %snapshot.user_id,
-                    item_id = %snapshot.item_id,
-                    error = %error,
-                    "party playback progress skipped"
-                );
-            }
+            snapshot.save(playback, false).await;
         }
     }
 

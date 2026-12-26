@@ -58,7 +58,7 @@ impl ActivityFeedSubscriber {
         let worker_shutdown = shutdown.clone();
 
         let handle = tokio::spawn(async move {
-            let mut cancelled = Box::pin(worker_shutdown.cancelled_owned());
+            let mut cancelled = std::pin::pin!(worker_shutdown.cancelled_owned());
             loop {
                 tokio::select! {
                     biased;

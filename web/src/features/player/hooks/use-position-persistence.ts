@@ -1,8 +1,8 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { RefObject } from "react";
-import type { QueryClient, UseMutationResult } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 
-import { client } from "@/lib/client";
+import type { PositionSample } from "@/features/player/lib/playback-writer";
 import { POSITION_SAVE_INTERVAL_MS } from "@/features/player/lib/player-constants";
 import type { LiveState } from "@/features/player/lib/player-utils";
 import { itemKeys } from "@/lib/query-keys";
@@ -14,8 +14,7 @@ interface PositionPersistenceParams {
   totalDurationRef: RefObject<number>;
   wasPlayingRef: RefObject<boolean>;
   unmountRef: RefObject<{ itemId: string; duration: number; startSeconds: number }>;
-  /** The playback-state mutation — its `mutate` is identity-stable. */
-  savePosition: UseMutationResult<void, Error, { positionSeconds: number; durationSeconds: number }>;
+  savePosition: { mutate: (sample: PositionSample) => void };
   queryClient: QueryClient;
   /** True while an item is open — the pagehide save/end only fires then. */
   itemActive: boolean;
@@ -48,18 +47,10 @@ export function usePositionPersistence({
     const { itemId, totalDuration, startSeconds } = liveRef.current;
     const pos = (videoRef.current?.currentTime ?? positionRef.current) + startSeconds;
     if (itemId.length > 0 && pos > 0 && totalDuration > 0) {
-      void client.playback.items.playback_state
-        .put(
-          itemId,
-          { position_seconds: pos, duration_seconds: totalDuration },
-          { keepalive: true },
-        )
-        .catch(() => {
-          // Position lost for this session — acceptable.
-        });
+      savePosition.mutate({ positionSeconds: pos, durationSeconds: totalDuration });
     }
     void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
-  }, [enabled, queryClient, liveRef, positionRef, videoRef]);
+  }, [enabled, queryClient, liveRef, positionRef, videoRef, savePosition]);
 
   /* ---- Persist + end the session on pagehide. React cleanup does not run on
      tab close, so direct mode would lose its final position (`endSession` is a
@@ -103,6 +94,8 @@ export function usePositionPersistence({
   }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef]);
 
   /* ---- Persist on real unmount — fire-and-forget, cleanup can't await. ---- */
+  const lastWriter = useRef(savePosition);
+  useEffect(() => { lastWriter.current = savePosition; }, [savePosition]);
   useEffect(() => {
     const video = videoRef.current;
     // Copy the ref objects, not their values: cleanup reads the latest position
@@ -113,13 +106,8 @@ export function usePositionPersistence({
       if (!enabled) return;
       const { itemId: id, duration: dur, startSeconds: start } = unmount.current;
       const pos = (video?.currentTime ?? position.current) + start;
-      if (pos > 0 && dur > 0) {
-        // keepalive: the browser cancels plain fetches on pagehide/close.
-        void client.playback.items.playback_state
-          .put(id, { position_seconds: pos, duration_seconds: dur }, { keepalive: true })
-          .catch(() => {
-            // Position lost for this session — acceptable.
-          });
+      if (id && pos > 0 && dur > 0) {
+        lastWriter.current.mutate({ positionSeconds: pos, durationSeconds: dur });
       }
     };
   }, [enabled, videoRef, positionRef, unmountRef]);

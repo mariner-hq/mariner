@@ -4,12 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 
 import { apiOk } from "@/test/api";
+import { snapshot } from "./playback-snapshot";
 import { makeItem } from "@/test/factories";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import {
   useHlsSession,
   useNextUp,
-  usePlaybackState,
+  usePlaybackLaunch,
   useSubtitleTracks,
   useTrickplayManifest,
 } from "@/features/player/hooks/use-player-data";
@@ -29,7 +30,7 @@ const hlsGetMock = mocks("streaming.items.hls.get");
 const subtitlesGetMock = mocks("subtitles.items.subtitles.get");
 const trickplayGetMock = mocks("items.trickplay.get");
 const nextUpGetMock = mocks("playback.items.next_up.get");
-const playbackStateGetMock = mocks("playback.items.playback_state.get");
+const playbackStateGetMock = mocks("playback.items.playback_sync.get");
 
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 
@@ -224,20 +225,51 @@ describe("useNextUp", () => {
   });
 });
 
-describe("usePlaybackState", () => {
+describe("usePlaybackLaunch", () => {
+  const state = { media_item_id: "item-1", completed: false, position_seconds: 31, duration_seconds: 100, updated_at: 1 };
+  const malformed = [
+    { ...snapshot(), state: undefined },
+    snapshot({ ...state, media_item_id: "other" }),
+    snapshot({ ...state, duration_seconds: 0 }),
+    snapshot({ ...state, position_seconds: -1 }),
+    { ...snapshot(state), state: { ...state, completed: "false" } },
+    snapshot(state, 0),
+  ];
+
+  it.each(malformed)("rejects malformed or cross-item discovery %#", async (wire) => {
+    playbackStateGetMock.mockResolvedValue(apiOk(wire));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.query.isError).toBe(true));
+    expect(result.current.query.data).toBeUndefined();
+  });
+
+  it.each([...malformed, { ...snapshot(state), viewer_id: "other" }])("fences an invalid acknowledgement %#", async (wire) => {
+    const put = mocks("playback.items.playback_sync.put");
+    put.mockReset();
+    put.mockResolvedValue(apiOk({ ...wire, outcome: "applied" }));
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    await act(async () => {
+      result.current.writer.mutate({ positionSeconds: 31, durationSeconds: 100 });
+      result.current.writer.mutate({ positionSeconds: 54, durationSeconds: 100 });
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
   it("surfaces the saved playback position", async () => {
     playbackStateGetMock.mockResolvedValue(
-      apiOk({ completed: false, position_seconds: 90, duration_seconds: 2_590, updated_at: 0 }),
+      apiOk(snapshot({ media_item_id: "item-1", completed: false, position_seconds: 90, duration_seconds: 2_590, updated_at: 0 })),
     );
-    const { result } = renderHook(() => usePlaybackState("item-1"), { wrapper: wrapper() });
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data?.position_seconds).toBe(90));
+    await waitFor(() => expect(result.current.query.data?.state?.position_seconds).toBe(90));
   });
 
   it("resolves null when no row exists yet", async () => {
-    playbackStateGetMock.mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-    const { result } = renderHook(() => usePlaybackState("item-1"), { wrapper: wrapper() });
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data).toBeNull());
+    await waitFor(() => expect(result.current.query.data?.state).toBeNull());
   });
 });

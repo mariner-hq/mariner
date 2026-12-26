@@ -27,6 +27,8 @@ media_technical_info.media_item_id
 person_translations.person_id
 playback_state.media_item_id
 playback_state.user_id
+playback_sync.media_item_id
+playback_sync.user_id
 profile_preferences.profile_id
 scan_collisions.library_id
 scan_collisions.winner_item_id

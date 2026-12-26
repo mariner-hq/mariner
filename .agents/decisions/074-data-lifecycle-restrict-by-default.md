@@ -63,6 +63,11 @@ home.
 
 ## Amendments
 
+- 2026-12-26 — `playback_sync.user_id` and `playback_sync.media_item_id`
+  cascade with the account and media item respectively. A history reset removes
+  playback state and play counts but retains one fence and at most one receipt
+  per pair for the parents' lifetime so delayed offline writes stay stale.
+
 - 2026-10-30 — named exceptions for the on-demand queue:
   `jobs.owner_user_id` and `job_runs.job_id` cascade with their owner (a one-off
   job and its attempts have no identity without it). `job_runs` is capped at 50

@@ -168,6 +168,7 @@ mod actor;
 mod error;
 mod model;
 mod playback;
+pub use playback::PartyConnection;
 mod registry;
 mod service;
 

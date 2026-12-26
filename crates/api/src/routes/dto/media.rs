@@ -350,6 +350,103 @@ impl SubtitleDownloadRequest {
     }
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackSyncOutcome {
+    Current,
+    Applied,
+    Conflict,
+    Duplicate,
+    BelowFloor,
+}
+
+/// The current authenticated viewer's authoritative playback snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlaybackSyncResponse {
+    /// Authenticated account, not profile. Bind writes with expected_viewer.
+    #[schema(format = "uuid")]
+    pub viewer_id: Option<String>,
+    /// Protocol version. Clients must recognize this before attempting sync writes.
+    pub version: i32,
+    /// Send playback_sync=true on authenticated stream and HLS session GETs.
+    pub transport_read_only: bool,
+    /// Maximum distinct items per playback snapshots request.
+    pub batch_limit: usize,
+    /// Zero only if never recorded. Resets also advance this fence.
+    pub revision: i64,
+    /// Null for no state; a nonzero revision then denotes a reset. Legacy
+    /// anchors with unknown or invalid duration use 0/0; invalid positions use
+    /// zero with valid duration preserved. These are non-resumable, not resets.
+    /// Never infer completion from position, even at the exact end.
+    #[schema(required)]
+    pub state: Option<PlaybackStateResponse>,
+    pub outcome: PlaybackSyncOutcome,
+}
+
+impl PlaybackSyncResponse {
+    pub fn from_sync(
+        sync: &mariner_core::services::playback::PlaybackSync,
+        viewer: &mariner_core::UserId,
+    ) -> Self {
+        use mariner_core::services::playback::SyncOutcome;
+        Self {
+            version: 1,
+            transport_read_only: true,
+            viewer_id: Some(viewer.to_string()),
+            batch_limit: mariner_core::services::playback::BATCH_LIMIT,
+            revision: sync.revision,
+            state: sync
+                .state
+                .as_ref()
+                .map(PlaybackStateResponse::from_sync_state),
+            outcome: match sync.outcome {
+                SyncOutcome::Current => PlaybackSyncOutcome::Current,
+                SyncOutcome::Applied => PlaybackSyncOutcome::Applied,
+                SyncOutcome::Conflict => PlaybackSyncOutcome::Conflict,
+                SyncOutcome::Duplicate => PlaybackSyncOutcome::Duplicate,
+                SyncOutcome::BelowFloor => PlaybackSyncOutcome::BelowFloor,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlaybackSnapshotItem {
+    pub media_item_id: String,
+    /// Null means unavailable, never evidence of deletion or completion.
+    #[schema(required)]
+    pub snapshot: Option<PlaybackSyncResponse>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlaybackSnapshotsResponse {
+    pub version: i32,
+    pub items: Vec<PlaybackSnapshotItem>,
+}
+
+impl PlaybackSnapshotsResponse {
+    pub fn from_snapshots(
+        rows: Vec<(
+            mariner_core::ItemId,
+            Option<mariner_core::services::playback::PlaybackSync>,
+        )>,
+        viewer: &mariner_core::UserId,
+    ) -> Self {
+        Self {
+            version: 1,
+            items: rows
+                .into_iter()
+                .map(|(id, sync)| PlaybackSnapshotItem {
+                    media_item_id: id.to_string(),
+                    snapshot: sync
+                        .as_ref()
+                        .map(|value| PlaybackSyncResponse::from_sync(value, viewer)),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// A playback resume state as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PlaybackStateResponse {
@@ -361,6 +458,14 @@ pub struct PlaybackStateResponse {
 }
 
 impl PlaybackStateResponse {
+    fn from_sync_state(state: &PlaybackState) -> Self {
+        let mut dto = Self::from_state(state);
+        let (position, duration) = sync_seconds(dto.position_seconds, dto.duration_seconds);
+        dto.position_seconds = position;
+        dto.duration_seconds = duration;
+        dto
+    }
+
     /// Build a `PlaybackStateResponse` from a domain playback state row.
     pub fn from_state(state: &PlaybackState) -> Self {
         PlaybackStateResponse {
@@ -371,6 +476,16 @@ impl PlaybackStateResponse {
             updated_at: state.updated_at,
         }
     }
+}
+
+fn sync_seconds(position: f64, duration: f64) -> (f64, f64) {
+    if !(duration > 0.0 && duration <= mariner_core::services::playback::ProgressSample::LIMIT) {
+        return (0.0, 0.0);
+    }
+    if !(0.0..=duration).contains(&position) {
+        return (0.0, duration);
+    }
+    (position, duration)
 }
 
 /// Trickplay manifest returned to the client.
@@ -857,6 +972,17 @@ impl HlsSessionResponse {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn sync_anchors_never_synthesize_a_seek_to_the_end() {
+        for duration in [0.0, -1.0, 31_536_001.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(sync_seconds(20.0, duration), (0.0, 0.0));
+        }
+        for position in [-1.0, 150.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(sync_seconds(position, 100.0), (0.0, 100.0));
+        }
+        assert_eq!(sync_seconds(100.0, 100.0), (100.0, 100.0));
+    }
 
     fn info() -> HlsSessionInfo {
         HlsSessionInfo {

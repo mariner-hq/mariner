@@ -125,10 +125,10 @@ pub use mariner_types::{
     JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
     MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PROBE_VERSION, PartyEventName,
-    PartyId, PersonId, PlaybackStateId, PresenceEventName, ProfileId, ProgressUnit,
-    ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShareTokenId, ShowId, SmartPlaylistId,
-    SubtitleId, TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WaitingReason,
-    WebhookConfigId,
+    PartyId, PersonId, PlaybackMutationId, PlaybackStateId, PresenceEventName, ProfileId,
+    ProgressUnit, ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShareTokenId, ShowId,
+    SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId,
+    WaitingReason, WebhookConfigId,
 };
 pub use mariner_types::{
     SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_hdr_transfer,

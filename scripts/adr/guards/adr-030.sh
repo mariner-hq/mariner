@@ -11,7 +11,7 @@ from pathlib import Path
 bad = []
 for path in sorted(Path("migrations").glob("*.sql")):
     sql = path.read_text()
-    for match in re.finditer(r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(\w+)\s*\((.*?)\)\s*;", sql, re.S | re.I):
+    for match in re.finditer(r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(\w+)\s*\((.*?)\)\s*(?:WITHOUT\s+ROWID\s*)?;", sql, re.S | re.I):
         table, body = match.group(1), match.group(2)
         if re.search(r"PRIMARY\s+KEY", body, re.I):
             continue
@@ -21,6 +21,8 @@ if bad:
         print("ERROR: " + line, file=sys.stderr)
     sys.exit(1)
 PY
+
+python3 scripts/adr/composite-keys.py
 
 grep -q 'id_type!' crates/types/src/domain.rs || fail "id newtypes must use the id_type! macro"
 hits="$(rust_grep 'Uuid::new_v4\(\)' crates/types/src/domain.rs)"

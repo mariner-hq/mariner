@@ -1,0 +1,152 @@
+import { describe, expect, it, vi } from "vitest";
+import { playbackWriter } from "@/features/player/lib/playback-writer";
+import { snapshot } from "./playback-snapshot";
+
+const sample = (positionSeconds: number) => ({ positionSeconds, durationSeconds: 100 });
+const accepted = (position: number, revision: number) => ({
+  ...snapshot({
+    position_seconds: position, duration_seconds: 100, completed: position >= 95,
+    media_item_id: "item", updated_at: 0,
+  }, revision),
+  outcome: "applied" as const,
+});
+
+describe("playbackWriter", () => {
+  it("serializes samples, retries a lost acknowledgement unchanged, then drains only the newest sample", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError("lost ack"))
+      .mockResolvedValueOnce({ ...accepted(31, 1), outcome: "duplicate" })
+      .mockResolvedValueOnce(accepted(98, 2));
+    const changed = vi.fn();
+    const writer = playbackWriter(snapshot(), send, changed);
+    writer.mutate(sample(31));
+    writer.mutate(sample(60));
+    writer.mutate(sample(98));
+    expect(send).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+    expect(send).toHaveBeenNthCalledWith(3, expect.objectContaining({ base_revision: 1, position_seconds: 98 }));
+    writer.mutate(sample(31));
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["conflict", "revoked"])("fences late web progress after %s", async (failure) => {
+    const send = vi.fn().mockResolvedValue(failure === "revoked" ? undefined : { ...accepted(98, 2), outcome: "conflict" });
+    const writer = playbackWriter(snapshot(null, 1), send, vi.fn());
+    writer.mutate(sample(31));
+    writer.mutate(sample(35));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    writer.begin();
+    writer.mutate(sample(44));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ intent: "progress", base_revision: 1 }));
+  });
+
+  it.each(["duplicate", "conflict"])("resolves an ambiguous command before newer samples on reconnect: %s", async (outcome) => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError("lost ack"))
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce({ ...accepted(outcome === "duplicate" ? 31 : 98, 1), outcome })
+      .mockResolvedValueOnce(accepted(70, 2));
+    const changed = vi.fn();
+    const writer = playbackWriter(snapshot(), send, changed);
+    writer.mutate(sample(31));
+    writer.mutate(sample(60));
+    writer.mutate(sample(70));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    writer.retry();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
+    if (outcome === "duplicate") {
+      expect(send).toHaveBeenNthCalledWith(4, expect.objectContaining({ base_revision: 1, position_seconds: 70 }));
+    } else {
+      writer.restart(true);
+      writer.mutate(sample(80));
+      expect(send).toHaveBeenCalledTimes(3);
+    }
+  });
+
+  it("retries on a later tick even if there is no online event", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new TypeError()).mockRejectedValueOnce(new TypeError())
+      .mockResolvedValueOnce(accepted(31, 1)).mockResolvedValueOnce(accepted(45, 2));
+    const writer = playbackWriter(snapshot(), send, vi.fn());
+    writer.mutate(sample(31));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    writer.mutate(sample(45));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(4));
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ base_revision: 1, position_seconds: 45 }));
+  });
+
+  it.each(["applied", "duplicate"])("keeps a deliberate restart across a delayed %s completion", async (outcome) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      if (outcome === "duplicate") throw new TypeError("lost ack");
+      return accepted(98, 1);
+    });
+    if (outcome === "duplicate") send.mockResolvedValueOnce({ ...accepted(98, 1), outcome });
+    send.mockResolvedValueOnce(accepted(12, 2));
+    const changed = vi.fn();
+    const writer = playbackWriter(snapshot(), send, changed);
+    writer.mutate(sample(98));
+    writer.mutate(sample(100));
+    writer.restart(false);
+    writer.mutate(sample(99)); // late pause before the new play
+    writer.begin();
+    writer.mutate(sample(12));
+    expect(send).toHaveBeenCalledTimes(1);
+    release();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+    if (outcome === "duplicate") expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+    expect(send).toHaveBeenCalledTimes(outcome === "duplicate" ? 3 : 2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      intent: "replay", base_revision: 1, position_seconds: 12,
+    }));
+  });
+
+  it.each([false, true])("saves queued completion before replay behind a held tick (lost ack: %s)", async (lost) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(70, 1);
+    });
+    if (lost) send.mockRejectedValueOnce(new TypeError("lost completion"));
+    send.mockResolvedValueOnce({ ...accepted(98, 2), outcome: lost ? "duplicate" : "applied" })
+      .mockResolvedValueOnce(accepted(18, 3));
+    const changed = vi.fn();
+    const writer = playbackWriter(snapshot(), send, changed);
+    writer.mutate(sample(70));
+    writer.mutate(sample(98));
+    writer.restart(false);
+    writer.begin();
+    writer.mutate(sample(7));
+    writer.mutate(sample(18));
+    release();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(3));
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      intent: "progress", base_revision: 1, position_seconds: 98,
+    }));
+    if (lost) expect(send.mock.calls[1]).toEqual(send.mock.calls[2]);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      intent: "replay", base_revision: 2, position_seconds: 18,
+    }));
+  });
+
+  it("requires actual play to reopen a known completion and keeps replay intent below the floor", async () => {
+    const done = accepted(98, 4);
+    const send = vi.fn().mockResolvedValueOnce({ ...done, outcome: "below_floor" })
+      .mockResolvedValueOnce(accepted(12, 5)).mockResolvedValueOnce(accepted(22, 6));
+    const writer = playbackWriter(done, send, vi.fn());
+    writer.mutate(sample(31));
+    expect(send).not.toHaveBeenCalled();
+    writer.begin();
+    writer.mutate(sample(3));
+    writer.mutate(sample(12));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    writer.mutate(sample(22));
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ intent: "replay", base_revision: 4 }));
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ intent: "replay", base_revision: 4 }));
+    expect(send).toHaveBeenNthCalledWith(3, expect.objectContaining({ intent: "progress", base_revision: 5 }));
+  });
+});

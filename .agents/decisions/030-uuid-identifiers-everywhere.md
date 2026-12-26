@@ -33,6 +33,25 @@ enforced_by:
 
 ## Sanctioned composite / natural-key exceptions
 
+The ordered composite-key registry below is read by the guard. Use the
+`events.` prefix for sidecar tables. Each row represents state owned by
+its parent pair, a keyed metadata fact, or a scanner observation; none
+has a separate entity identity.
+
+```composite-keys
+alternate_titles(entity_type,entity_id,source,language,normalized_title)
+marker_analysis(show_id,season_id)
+metadata_refresh_state(entity_type,entity_id)
+metadata_translations(entity_type,entity_id,language,field)
+person_translations(person_id,language,field)
+playback_sync(user_id,media_item_id)
+profile_preferences(profile_id,key)
+scan_collisions(library_id,loser_path)
+search_index_rows(entity_type,entity_id)
+show_provider_episode_gaps(show_id,season_number,episode_number)
+user_libraries(user_id,library_id)
+```
+
 - `share_tokens` — token is the primary key (bearer credential).
 - `user_libraries` — composite `(user_id, library_id)`.
 - `profile_preferences` — composite `(profile_id, key)`.
@@ -51,10 +70,14 @@ enforced_by:
 
 ## Enforcement
 
-- `scripts/adr/guards/adr-030.sh` — no autoincrement, TEXT PKs, v7 entity ids,
-  v4 tokens, newtypes only.
+- `scripts/adr/guards/adr-030.sh` — no autoincrement, TEXT PKs, exact
+  composite key registration, v7 entity ids, v4 tokens, newtypes only.
 
 ## Amendments
+
+- 2026-12-26 — `playback_sync` uses the composite UUID primary key
+  `(user_id, media_item_id)` WITHOUT ROWID. A revision fence has no independent
+  identity. Its optional last mutation UUID identifies a retry, not an entity.
 
 - 2026-09-02 — `marker_analysis` composite-PK exception.
 - 2026-10-03 — the newtype count changed (38); the rule is unchanged.

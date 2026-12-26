@@ -1,13 +1,15 @@
 import { useMemo } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
 import { selectChapters } from "@/features/player/lib/chapters";
 import { clientSessionId } from "@/features/player/lib/client-session";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
-import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
+import { homeKeys, itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
+import { playbackWriter } from "@/features/player/lib/playback-writer";
 import { useTechnicalInfo } from "@/hooks/use-items";
+import type { components } from "@/types/api";
 
 /** Per-item data fetches (session, subtitles, trickplay, up-next, playback state);
  *  split out so the provider owns the playback lifecycle, not the fetching. */
@@ -29,10 +31,11 @@ export function useHlsSession(
 ) {
   return useQuery({
     queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr),
-    queryFn: async () =>
+    queryFn: startSeconds === null || partyMode ? skipToken : async () =>
       assertOk(
         await client.streaming.items.hls.get(itemId, {
-          start_seconds: startSeconds ?? 0,
+          playback_sync: true,
+          start_seconds: startSeconds,
           client_session_id: clientSessionId(),
           ...(subtitleTrackId ? { subtitle_track_id: subtitleTrackId } : {}),
           ...(hdr ? { hdr: true } : {}),
@@ -139,29 +142,67 @@ export function useNextUp(itemId: string, enabled = true) {
   });
 }
 
-export function usePlaybackState(itemId: string, enabled = true) {
-  return useQuery({
-    queryKey: playerKeys.playbackState(itemId),
+let launchSequence = 0;
+const inactive = { begin: () => {}, mutate: () => {}, retry: () => {}, restart: () => {} };
+
+/** Generated types describe the contract; validate the wire before trusting
+ * either an initial base or an acknowledgement to advance a live writer. */
+function validSnapshot(
+  value: components["schemas"]["PlaybackSyncResponse"],
+  viewerId: string,
+  itemId: string,
+) {
+  if (value.viewer_id !== viewerId || value.version !== 1 || value.transport_read_only !== true ||
+      !Number.isSafeInteger(value.revision) || value.revision < 0) return false;
+  const state = value.state;
+  if (state === null) return true;
+  return Boolean(state) && value.revision > 0 && state.media_item_id === itemId &&
+    typeof state.completed === "boolean" && Number.isSafeInteger(state.updated_at) &&
+    Number.isFinite(state.duration_seconds) && state.duration_seconds >= 0 &&
+    state.duration_seconds <= 31_536_000 && Number.isFinite(state.position_seconds) &&
+    state.position_seconds >= 0 && state.position_seconds <= state.duration_seconds;
+}
+
+export function usePlaybackLaunch(itemId: string, viewerId: string) {
+  const cache = useQueryClient();
+  const key = useMemo(() => playerKeys.playbackLaunch(itemId, viewerId, ++launchSequence), [itemId, viewerId]);
+  const query = useQuery({
+    queryKey: key,
+    enabled: Boolean(itemId),
+    staleTime: "static",
+    retry: (count, error) => count < 1 && !isApiError(error) && !(error instanceof RangeError),
+    retryDelay: 250,
     queryFn: async () => {
-      try {
-        return assertOk(await client.playback.items.playback_state.get(itemId));
-      } catch {
-        // No saved row yet — nothing to resume from.
-        return null;
+      const result = await client.playback.items.playback_sync.get(itemId);
+      if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
+      const current = assertOk(result);
+      if (!validSnapshot(current, viewerId, itemId) || current.outcome !== "current") {
+        throw new RangeError("Unsupported playback sync response");
       }
+      return current;
     },
-    enabled: itemId.length > 0 && enabled,
-    staleTime: 0,
-    // The player writes its own position while open, so a focus refetch would race
-    // the local saves; the resume decision reads this once, before playback.
-    ...SESSION_SCOPED,
   });
+  const initial = query.data;
+  const writer = useMemo(() => {
+    if (!initial) return inactive;
+    return playbackWriter(initial, async (body) => {
+      if (cache.getQueryData(key) !== initial) return;
+      const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: viewerId }, { keepalive: true });
+      if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
+      return result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
+    }, () => {
+      void cache.invalidateQueries({ queryKey: itemKeys.continueWatching });
+      void cache.invalidateQueries({ queryKey: homeKeys.feed });
+    });
+  }, [cache, initial, itemId, key, viewerId]);
+  return { query, writer };
 }
 
 /** Every piece of server data the player needs; the provider owns the playback
  *  lifecycle, not the fetching. */
 export function usePlayerData(
   activeItemId: string,
+  viewerId: string,
   /** Party mode: the shared session drives attach, so up-next is disabled too
    *  (a party has no queue, so no member is offered a solo advance). */
   partyMode = false,
@@ -188,10 +229,7 @@ export function usePlayerData(
       ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
       : undefined;
   // Party mode never offers the resume dialog (the shared session decides the window).
-  const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(
-    activeItemId,
-    !partyMode,
-  );
+  const { query: launch, writer: savePosition } = usePlaybackLaunch(partyMode ? "" : activeItemId, viewerId);
 
   // The item response carries season_id, never the number — one cached fetch.
   const seasonId = item?.season_id ?? "";
@@ -210,20 +248,11 @@ export function usePlayerData(
     ...SESSION_SCOPED,
   });
 
-  const savePosition = useMutation({
-    mutationFn: async ({ positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number }) => {
-      await client.playback.items.playback_state.put(activeItemId, {
-        position_seconds: positionSeconds,
-        duration_seconds: durationSeconds,
-      });
-    },
-  });
-
   return {
     item,
     itemLoading,
-    itemError,
-    refetchItem,
+    itemError: itemError || launch.isError,
+    refetchItem: launch.isError ? launch.refetch : refetchItem,
     technicalInfo,
     technicalInfoError,
     subtitleTracks,
@@ -233,8 +262,9 @@ export function usePlayerData(
     nextUp,
     nextUpFetched,
     nextUpDurationMinutes,
-    playbackState,
-    playbackStateLoading,
+    playbackState: launch.data?.state,
+    playbackStateLoading: !partyMode && !launch.data,
+    playbackRevision: launch.data?.revision,
     season,
     nextUpSeason,
     savePosition,

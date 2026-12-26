@@ -1,3 +1,4 @@
+import { snapshot } from "./playback-snapshot";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -134,8 +135,8 @@ function setupApi() {
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_state.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-  api("playback.items.playback_state.put").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.playback_sync.get").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
 }
 
@@ -158,7 +159,7 @@ function renderWithPlayer() {
   }
   const rootRoute = createRootRoute({
     component: () => (
-      <PlayerProvider>
+      <PlayerProvider viewerId="viewer">
         <Outlet />
       </PlayerProvider>
     ),

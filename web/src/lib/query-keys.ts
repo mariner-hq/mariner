@@ -137,7 +137,7 @@ export const playerKeys = {
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
   markers: (itemId: string) => ["player", itemId, "markers"] as const,
   nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,
-  playbackState: (itemId: string) => ["player", itemId, "playback-state"] as const,
+  playbackLaunch: (itemId: string, viewerId: string, launch: number) => ["player", itemId, "launch", viewerId, launch] as const,
 };
 
 export const adminUserKeys = {

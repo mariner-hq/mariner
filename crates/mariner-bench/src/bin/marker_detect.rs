@@ -594,14 +594,23 @@ struct Score {
 impl Score {
     /// `None` when nothing was expected — recall is undefined, not 0.
     fn recall(&self) -> Option<f64> {
-        (self.expected > 0).then(|| self.tp as f64 / self.expected as f64)
+        if self.expected == 0 {
+            return None;
+        }
+        Some(self.tp as f64 / self.expected as f64)
     }
     fn precision(&self) -> Option<f64> {
         let det = self.tp + self.fp;
-        (det > 0).then(|| self.tp as f64 / det as f64)
+        if det == 0 {
+            return None;
+        }
+        Some(self.tp as f64 / det as f64)
     }
     fn mean_iou(&self) -> Option<f64> {
-        (self.iou_n > 0).then(|| self.iou_sum / self.iou_n as f64)
+        if self.iou_n == 0 {
+            return None;
+        }
+        Some(self.iou_sum / self.iou_n as f64)
     }
 }
 

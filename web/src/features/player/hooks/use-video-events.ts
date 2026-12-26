@@ -16,6 +16,7 @@ interface VideoEventsParams {
   persistPosition: (vars: { positionSeconds: number; durationSeconds: number }) => void;
   /** Party mode makes the server the single writer; the ended save is suppressed. */
   persistPositionEnabled: boolean;
+  onPlaybackStart?: () => void;
   dispatch: MediaDispatch;
   volumeRef: RefObject<number>;
   mutedRef: RefObject<boolean>;
@@ -45,6 +46,7 @@ export function useVideoEvents({
   activeItemId,
   persistPosition,
   persistPositionEnabled,
+  onPlaybackStart,
   dispatch,
   volumeRef,
   mutedRef,
@@ -71,7 +73,10 @@ export function useVideoEvents({
     video.volume = volumeRef.current / 100;
     video.muted = mutedRef.current;
 
-    const onPlay = () => dispatch({ type: "play" });
+    const onPlay = () => {
+      if (persistPositionEnabled) onPlaybackStart?.();
+      dispatch({ type: "play" });
+    };
     const onPause = () => dispatch({ type: "pause" });
     const onTimeUpdate = () => {
       positionRef.current = video.currentTime;
@@ -181,6 +186,7 @@ export function useVideoEvents({
     activeItemId,
     persistPosition,
     persistPositionEnabled,
+    onPlaybackStart,
     dispatch,
     videoRef,
     volumeRef,

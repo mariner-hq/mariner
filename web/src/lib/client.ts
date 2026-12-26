@@ -602,6 +602,18 @@ export const client = {
         put: (id: string, body: components["schemas"]["PlaybackUpdateRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.PUT("/api/v1/items/{id}/playback-state", { params: { path: { id } }, body, ...init }),
       },
+      playback_sync: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, ...init }),
+        put: (id: string, body: components["schemas"]["PlaybackSyncRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.PUT("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, body, ...init }),
+      },
+    },
+    playback_sync: {
+      snapshots: {
+        post: (body: components["schemas"]["PlaybackSnapshotsRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/playback-sync/snapshots", { body, ...init }),
+      },
     },
   },
   scheduled_tasks: {
