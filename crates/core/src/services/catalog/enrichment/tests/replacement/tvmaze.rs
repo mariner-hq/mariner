@@ -9,7 +9,16 @@ use wiremock::{
 
 // https://api.tvmaze.com/shows/526/seasons and /shows/526/episodes?specials=1
 // https://api.tvmaze.com/shows/1292/seasons and /shows/1292/episodes?specials=1
-async fn office_server(us: bool, conflict: bool) -> MockServer {
+#[derive(Clone, Copy, PartialEq)]
+enum Inventory {
+    Complete,
+    Conflict,
+    Truncated,
+    MissingSeason,
+    Unavailable,
+}
+
+async fn office_server(us: bool, scenario: Inventory) -> MockServer {
     let server = MockServer::start().await;
     let (id, first_season, mut episode, counts, orders) = if us {
         (
@@ -50,22 +59,35 @@ async fn office_server(us: bool, conflict: bool) -> MockServer {
         }
         episodes.extend_from_slice(&rows);
         // https://api.tvmaze.com/seasons/2093/episodes and /seasons/2095/episodes
-        if count != order {
-            if conflict && season == 9 {
-                // Same length and IDs; two coordinates contradict the show response.
-                rows[0]["number"] = json!(2);
-                rows[1]["number"] = json!(1);
-            }
-            Mock::given(path(format!("/seasons/{season_id}/episodes")))
-                .respond_with(ResponseTemplate::new(200).set_body_json(rows))
-                .expect(1)
-                .mount(&server)
-                .await;
+        if scenario == Inventory::Conflict && season == 9 {
+            // Same length and IDs; two coordinates contradict the show response.
+            rows[0]["number"] = json!(2);
+            rows[1]["number"] = json!(1);
         }
+        let response = if scenario == Inventory::Unavailable && season == 7 {
+            ResponseTemplate::new(503)
+        } else {
+            ResponseTemplate::new(200).set_body_json(rows)
+        };
+        Mock::given(path(format!("/seasons/{season_id}/episodes")))
+            .respond_with(response)
+            .expect(match scenario {
+                Inventory::MissingSeason => 0,
+                Inventory::Truncated | Inventory::Unavailable if season > 7 => 0,
+                _ => 1,
+            })
+            .mount(&server)
+            .await;
     }
     assert_eq!(episodes.len(), if us { 203 } else { 14 });
+    let embedded = json!({"seasons":seasons});
+    if scenario == Inventory::Truncated {
+        episodes.retain(|ep| ep["id"] != 47791);
+    } else if scenario == Inventory::MissingSeason {
+        seasons.retain(|s| s["number"] != 7);
+        episodes.retain(|ep| ep["season"] != 7);
+    }
     for (suffix, body) in [
-        ("", json!({"id":id,"name":"The Office"})),
         ("/seasons", json!(seasons)),
         ("/cast", json!([])),
         ("/images", json!([])),
@@ -75,6 +97,15 @@ async fn office_server(us: bool, conflict: bool) -> MockServer {
             .mount(&server)
             .await;
     }
+    Mock::given(path(format!("/shows/{id}")))
+        .and(query_param("embed", "seasons"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id":id,"name":"The Office","_embedded":embedded})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(path(format!("/shows/{id}/episodes")))
         .and(query_param("specials", "1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(episodes))
@@ -127,7 +158,7 @@ async fn office_reconciles_both_disputed_orders_and_preserves_owned_files() {
             h.clone(),
         )
     };
-    let uk = office_server(false, false).await;
+    let uk = office_server(false, Inventory::Complete).await;
     service(&uk)
         .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "1292")
         .await
@@ -137,7 +168,7 @@ async fn office_reconciles_both_disputed_orders_and_preserves_owned_files() {
         .await
         .unwrap();
     assert_eq!(old.provider_id.as_deref(), Some("110273"));
-    let inconsistent = office_server(true, true).await;
+    let inconsistent = office_server(true, Inventory::Conflict).await;
     let err = service(&inconsistent)
         .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "526")
         .await
@@ -157,7 +188,7 @@ async fn office_reconciles_both_disputed_orders_and_preserves_owned_files() {
             .as_deref(),
         Some("1292")
     );
-    let us = office_server(true, false).await;
+    let us = office_server(true, Inventory::Complete).await;
     let result = service(&us)
         .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "526")
         .await
@@ -188,10 +219,77 @@ async fn office_reconciles_both_disputed_orders_and_preserves_owned_files() {
         "Personal"
     );
 
+    let before = media_metadata::find_by_media_item_id(p, files[2].clone())
+        .await
+        .unwrap();
+    let registry = || episode_keys(p, &files[2]);
+    let keys = registry().await;
+    assert!(!keys.is_empty());
+    for scenario in [
+        Inventory::Truncated,
+        Inventory::MissingSeason,
+        Inventory::Unavailable,
+    ] {
+        let incomplete = office_server(true, scenario).await;
+        let generation = h.match_ticket(show.id.as_str()).await;
+        let outcome = service(&incomplete)
+            .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "526")
+            .await;
+        let after = media_metadata::find_by_media_item_id(p, files[2].clone())
+            .await
+            .unwrap();
+        assert!(
+            outcome.is_err(),
+            "truncated Office accepted: {outcome:?}, S7E27 {:?} -> {:?}",
+            before.provider_id,
+            after.provider_id
+        );
+        let err = outcome.unwrap_err().to_string();
+        let expected = match scenario {
+            Inventory::Unavailable => "503",
+            Inventory::MissingSeason => "contradictory TVmaze season index",
+            _ => "contradictory TVmaze season inventory",
+        };
+        assert!(err.contains(expected), "{err}");
+        assert_eq!(after, before);
+        assert_eq!(registry().await, keys);
+        assert!(generation.commit().await.is_ok());
+    }
+    // Both indexes and the full list agree that UK has no season 7.
+    // A verified absence must still clear stale provider metadata.
+    let verified = office_server(false, Inventory::Complete).await;
+    service(&verified)
+        .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "1292")
+        .await
+        .unwrap();
+    let cleared = media_metadata::find_by_media_item_id(p, files[2].clone())
+        .await
+        .unwrap();
+    assert!(cleared.provider_id.is_none() && cleared.needs_review);
+    assert!(registry().await.is_empty());
+    let restored = office_server(true, Inventory::Complete).await;
+    service(&restored)
+        .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "526")
+        .await
+        .unwrap();
+    assert_eq!(
+        media_metadata::find_by_media_item_id(p, files[1].clone())
+            .await
+            .unwrap()
+            .title,
+        "Local"
+    );
+    assert_eq!(
+        models::metadata_override::find_by_media_item_id_and_field(p, files[0].clone(), "title")
+            .await
+            .unwrap()
+            .override_value,
+        "Personal"
+    );
     let specials = test_support::seed_tv_season(h, &show.id, 0).await;
     let special = insert_episode_item(h, &lib.id, &specials.id, 1, "/tv/Office.S00E01.mkv").await;
     test_support::seed_media_metadata(h, &special, "Local special").await;
-    let retry = office_server(false, false).await;
+    let retry = office_server(false, Inventory::Complete).await;
     let err = service(&retry)
         .apply_provider_metadata_for_show(show.id.clone(), "tvmaze", "1292")
         .await

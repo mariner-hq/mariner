@@ -1006,11 +1006,18 @@ the previous generation and writer available. The remaining fifth is a
 margin, not a guarantee: a stuck SQLite step, rollback or commit still has
 the terminal hard watchdog described below.
 
+Before joining localized text, replacement validates each provider's selected
+inventory. The gateway rechecks the mapped records, including aliases: a
+season or episode key has one owner per entity kind and lowercased source
+across the entire snapshot. Multiple local files can still share a slot.
+
 TVmaze Apply includes specials. Typed specials with no number are retained
 as evidence, never assigned a slot. An unprotected local season-zero,
 unnumbered, previously special or extra same-season file makes such a
-replacement ambiguous. Missing or disputed order hints require a matching
-independent season inventory, including special identities and coordinates.
+replacement ambiguous. The embedded season index must agree with the
+standalone season list. Every season's paced episode lookup must match the
+inclusive show list, including special identities and coordinates, even
+when the count matches the order hint. All lookups precede writer admission.
 TVDb series and season records establish coverage; the translated endpoint
 does not guarantee one row per episode. Missing text and omitted localized
 rows are optional, but unknown IDs, inconsistent totals, repeated rows and

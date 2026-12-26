@@ -193,7 +193,11 @@ impl TvmazeProvider {
         let id = provider_id
             .parse::<u64>()
             .map_err(|_| ProviderError::NotFound(provider_id.into()))?;
-        let show: Show = self.get(&format!("/shows/{id}")).await?;
+        // https://www.tvmaze.com/api#embedding and
+        // https://api.tvmaze.com/shows/526?embed=seasons
+        // A second season index catches a whole season omitted from both lists.
+        let embed = if replacement { "?embed=seasons" } else { "" };
+        let show: Show = self.get(&format!("/shows/{id}{embed}")).await?;
         if replacement && show.id != id {
             return Err(ProviderError::ProviderFailure(
                 "mismatched TVmaze show id".into(),
@@ -208,7 +212,8 @@ impl TvmazeProvider {
         };
         let episodes = self.extras::<Episode>(id, resource, replacement).await?;
         if replacement {
-            self.verify_inventory(&rows, &episodes).await?;
+            self.verify_inventory(&rows, &episodes, show.embedded)
+                .await?;
         }
         let seasons = seasons(rows, episodes, replacement);
         let cast = self
@@ -293,33 +298,40 @@ impl TvmazeProvider {
         &self,
         seasons: &[Season],
         episodes: &[Episode],
+        embedded: Option<Embedded>,
     ) -> Result<(), ProviderError> {
         let invalid =
             || ProviderError::ProviderFailure("ambiguous TVmaze episode inventory".into());
         let mut parents = BTreeMap::new();
-        let mut season_ids = HashSet::new();
+        let mut inventory = crate::inventory::Inventory::new(NAME);
         for season in seasons {
-            if !season_ids.insert(season.id) || parents.insert(season.number, Vec::new()).is_some()
-            {
-                return Err(invalid());
-            }
+            inventory
+                .season(season.number, Some(&season.id.to_string()), &[])
+                .map_err(|_| invalid())?;
+            parents.insert(season.number, Vec::new());
         }
-        let mut ids = HashSet::new();
         for ep in episodes {
-            if !ids.insert(ep.id) || (ep.number.is_none() && !ep.is_special()) {
+            if ep.number.is_none() && !ep.is_special() {
                 return Err(invalid());
             }
+            inventory
+                .episode(ep.season, ep.number, Some(&ep.id.to_string()), &[])
+                .map_err(|_| invalid())?;
             parents.get_mut(&ep.season).ok_or_else(invalid)?.push(ep);
         }
+        let embedded = embedded.and_then(|e| e.seasons).ok_or_else(invalid)?;
+        let mut index: HashSet<_> = seasons.iter().map(|s| (s.id, s.number)).collect();
+        if embedded.len() != index.len()
+            || embedded.iter().any(|s| !index.remove(&(s.id, s.number)))
+        {
+            return Err(ProviderError::ProviderFailure(
+                "contradictory TVmaze season index".into(),
+            ));
+        }
+        // Even an exact order match can hide a truncated list. Verify every
+        // season while still in paced preparation, before writer admission.
         for season in seasons {
             let rows = &parents[&season.number];
-            let regular = rows.iter().filter(|ep| !ep.is_special()).count();
-            if season
-                .episode_order
-                .is_some_and(|n| usize::try_from(n) == Ok(regular))
-            {
-                continue;
-            }
             let independent: Vec<Episode> = self
                 .get(&format!("/seasons/{}/episodes", season.id))
                 .await?;
@@ -441,6 +453,8 @@ struct Hit {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Show {
+    #[serde(rename = "_embedded")]
+    embedded: Option<Embedded>,
     id: u64,
     name: String,
     premiered: Option<String>,
@@ -454,6 +468,11 @@ struct Show {
     rating: Option<Rating>,
     #[serde(default)]
     genres: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Embedded {
+    seasons: Option<Vec<Season>>,
 }
 
 #[derive(Deserialize)]
@@ -725,7 +744,10 @@ mod tests {
         for number in [Some(2), None] {
             let (server, provider, _) = setup().await;
             for (resource, body) in [
-                ("/shows/1", json!({"id":1,"name":"Title"})),
+                (
+                    "/shows/1",
+                    json!({"id":1,"name":"Title","_embedded":{"seasons":[{"id":10,"number":1}]}}),
+                ),
                 (
                     "/shows/1/seasons",
                     json!([{"id":10,"number":1,"episodeOrder":1}]),
@@ -738,12 +760,18 @@ mod tests {
                     .mount(&server)
                     .await;
             }
+            let rows = json!([
+                {"id":1,"season":1,"number":1,"type":"regular"},
+                {"id":2,"season":1,"number":number,"type":"insignificant_special"}
+            ]);
+            Mock::given(path("/seasons/10/episodes"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&rows))
+                .expect(1)
+                .mount(&server)
+                .await;
             Mock::given(path("/shows/1/episodes"))
                 .and(query_param("specials", "1"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-                    {"id":1,"season":1,"number":1,"type":"regular"},
-                    {"id":2,"season":1,"number":number,"type":"insignificant_special"}
-                ])))
+                .respond_with(ResponseTemplate::new(200).set_body_json(rows))
                 .expect(1)
                 .mount(&server)
                 .await;
