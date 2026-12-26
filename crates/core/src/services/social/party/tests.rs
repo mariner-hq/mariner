@@ -2925,6 +2925,151 @@ async fn party_disconnect_snapshots_and_reconnect_begins_at_current_clock() {
 }
 
 #[tokio::test]
+async fn party_initialization_late_second_anchor_cannot_overwrite_a_seek() {
+    late_anchor_after_seek(false).await;
+}
+
+#[tokio::test]
+async fn party_initialization_late_anchor_recovers_a_buffered_seek() {
+    late_anchor_after_seek(true).await;
+}
+
+async fn late_anchor_after_seek(fail_seek: bool) {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let bob = test_support::seed_user(&ctx.handle, "bob", true).await;
+    let (_, item) = seed_item(&ctx, "/movies/late.mkv").await;
+    let svc = ctx.service(FakeOps::default());
+    let actor = admin_actor(&alice.id);
+    let id = svc.create(&actor, item.clone()).await.unwrap().id;
+    svc.join(&admin_actor(&bob.id), &id).await.unwrap();
+    assert!(svc.note_connect(&id, &alice.id, &ctx.playback).await);
+    assert!(svc.note_connect(&id, &bob.id, &ctx.playback).await);
+    let room = svc.room(&id).await.unwrap();
+    let history = Arc::clone(&room.lock().await.seats[0].history);
+    let hold = history.hold_writes().await;
+    let mut events = subscribe(&ctx, &id).await;
+    let seek = async {
+        events.recv().await.unwrap();
+        let newer = {
+            let mut party = room.lock().await;
+            let now = Instant::now();
+            let session = party.session.as_mut().unwrap();
+            session.playing = false;
+            session.base_seconds = 1500.0;
+            PartyService::seat_playback_snapshot(&party, &party.seats[1], now).unwrap()
+        };
+        let unavailable = PlaybackService::new(ctx._db.pool.clone());
+        let playback = if fail_seek {
+            &unavailable
+        } else {
+            &ctx.playback
+        };
+        PartyService::record_playback(playback, vec![newer]).await;
+        drop(hold);
+    };
+    let (result, ()) = tokio::join!(
+        svc.start(&actor, &id, &ctx.stream, &ctx.playback, &ctx.events),
+        seek
+    );
+    result.unwrap();
+    assert_eq!(
+        playback_row(&ctx, &bob.id, &item).await.position_seconds,
+        1500.0
+    );
+}
+
+#[tokio::test]
+async fn party_initialization_live_join_recovers_anchor_even_below_the_progress_floor() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let (_, item) = seed_item(&ctx, "/movies/live-join.mkv").await;
+    let svc = ctx.service(FakeOps::default());
+    let actor = admin_actor(&alice.id);
+    let id = svc.create(&actor, item.clone()).await.unwrap().id;
+    svc.start(&actor, &id, &ctx.stream, &ctx.playback, &ctx.events)
+        .await
+        .unwrap();
+    let room = svc.room(&id).await.unwrap();
+    {
+        let mut party = room.lock().await;
+        let session = party.session.as_mut().unwrap();
+        session.playing = false;
+        session.base_seconds = 42.0;
+    }
+    let unavailable = PlaybackService::new(ctx._db.pool.clone());
+    assert!(svc.note_connect(&id, &alice.id, &unavailable).await);
+    let tick = {
+        let mut party = room.lock().await;
+        party.session.as_mut().unwrap().base_seconds = 70.0;
+        PartyService::connected_playback_snapshots(&party, Instant::now())
+    };
+    PartyService::record_playback(&ctx.playback, tick).await;
+    assert_eq!(
+        playback_row(&ctx, &alice.id, &item).await.position_seconds,
+        42.0
+    );
+}
+
+#[tokio::test]
+async fn party_initialization_failed_anchor_recovers_only_on_its_original_base() {
+    use mariner_db::models::playback_state::{self, PlaybackChange, PlaybackMutation};
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let bob = test_support::seed_user(&ctx.handle, "bob", true).await;
+    let (_, item) = seed_item(&ctx, "/movies/recover.mkv").await;
+    let svc = ctx.service(FakeOps::default());
+    let actor = admin_actor(&alice.id);
+    let id = svc.create(&actor, item.clone()).await.unwrap().id;
+    svc.join(&admin_actor(&bob.id), &id).await.unwrap();
+    for user in [&alice.id, &bob.id] {
+        assert!(svc.note_connect(&id, user, &ctx.playback).await);
+        ctx.playback
+            .update_position(user.clone(), item.clone(), 900.0, 7200.0, true, None)
+            .await
+            .unwrap();
+    }
+    // Reads work during start, but the actor is unavailable for both anchors.
+    let unavailable = PlaybackService::new(ctx._db.pool.clone());
+    svc.start(&actor, &id, &ctx.stream, &unavailable, &ctx.events)
+        .await
+        .unwrap();
+    assert!(
+        playback_state::compare_and_set(
+            &ctx.handle,
+            PlaybackMutation {
+                expected_revision: 1,
+                receipt: None,
+                change: PlaybackChange::Reset(bob.id.clone(), item.clone()),
+            }
+        )
+        .await
+        .unwrap()
+    );
+    let room = svc.room(&id).await.unwrap();
+    let tick = {
+        let mut party = room.lock().await;
+        let now = Instant::now();
+        let session = party.session.as_mut().unwrap();
+        session.base_seconds = 1500.0;
+        session.base_timestamp = now;
+        PartyService::connected_playback_snapshots(&party, now)
+    };
+    PartyService::record_playback(&ctx.playback, tick).await;
+    assert_eq!(
+        playback_row(&ctx, &alice.id, &item).await.position_seconds,
+        1500.0
+    );
+    assert!(
+        ctx.playback
+            .get_state(bob.id, item, true, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn party_seat_fences_out_of_order_ticks_solo_completion_and_obsolete_disconnects() {
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;

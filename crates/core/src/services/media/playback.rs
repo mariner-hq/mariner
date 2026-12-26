@@ -85,13 +85,25 @@ pub(crate) struct PartyCheckpoint<'a> {
     pub item: &'a ItemId,
     pub is_admin: bool,
     pub restriction: Option<&'a ContentRestriction>,
-    pub expected: Option<i64>,
+    pub expected: i64,
     pub membership: &'a std::sync::Weak<()>,
     pub anchor: bool,
     pub sample: PlaybackSessionOptions,
 }
 
 impl PlaybackService {
+    /// Pin the seat's initial revision before the room exposes it to ticks.
+    /// A failed checkpoint must never rediscover a newer writer's base.
+    pub(crate) async fn party_base(
+        &self,
+        user: &UserId,
+        item: &ItemId,
+    ) -> Result<i64, ServiceError> {
+        Ok(playback_state::snapshot(&self.pool, user, item)
+            .await?
+            .revision)
+    }
+
     /// The room clock owns a seat only until a different writer wins. A new
     /// anchor preserves completion, but later ticks follow normal thresholds.
     pub(crate) async fn party_checkpoint(
@@ -103,22 +115,13 @@ impl PlaybackService {
             item,
             is_admin,
             restriction,
-            expected,
+            expected: base,
             membership,
             anchor,
             sample,
         } = checkpoint;
         self.item_for_user(user, is_admin, item, restriction)
             .await?;
-        let base = match expected {
-            Some(revision) => revision,
-            None if anchor => {
-                playback_state::snapshot(&self.pool, user, item)
-                    .await?
-                    .revision
-            }
-            None => return Ok(None),
-        };
         // Check *after* observing the base: an already retired seat must not
         // adopt a replacement's revision. Any replacement after this point
         // competes against the fixed base via CAS. Leave saves use their

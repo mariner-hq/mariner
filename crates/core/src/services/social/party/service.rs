@@ -980,15 +980,16 @@ impl PartyService {
             .map_err(map_hls_err)?;
         // Phase 4 (re-lock): a concurrent Start may have won while we minted.
         let room = self.room(party_id).await?;
-        let mut party = room.lock().await;
-        if party.state != PartyState::Lobby {
-            drop(party);
-            let _ = self
-                .ops
-                .end_session(&started.info.session_id, &spec.owner, spec.owner_is_admin)
-                .await;
-            return Err(PartyError::AlreadyStarted);
-        }
+        let mut party = match Self::prepare_live(&room, playback, started.duration_seconds).await {
+            Ok(party) => party,
+            Err(error) => {
+                let _ = self
+                    .ops
+                    .end_session(&started.info.session_id, &spec.owner, spec.owner_is_admin)
+                    .await;
+                return Err(error);
+            }
+        };
         let now = Instant::now();
         party.state = PartyState::Live;
         party.duration_seconds = started.duration_seconds;
@@ -1425,7 +1426,7 @@ impl PartyService {
         }
         let room = self.room(party_id).await.ok()?;
         let snapshot = {
-            let mut party = room.lock().await;
+            let mut party = Self::prepare_connection(&room, &history, user_id, playback).await?;
             let now = Instant::now();
             let was_connected = {
                 let seat = party

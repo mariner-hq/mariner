@@ -8,17 +8,33 @@
 use super::*;
 use crate::services::PlaybackSessionOptions;
 use crate::services::playback::PartyCheckpoint;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::MutexGuard;
 
 #[derive(Default)]
 pub(super) struct SeatHistory {
     sequence: AtomicU64,
+    initial: OnceLock<Initial>,
     cursor: Mutex<Cursor>,
+}
+
+struct Initial {
+    base: i64,
+    anchor: PlaybackSessionOptions,
+}
+
+#[cfg(test)]
+impl SeatHistory {
+    pub(super) async fn hold_writes(&self) -> impl Drop + '_ {
+        self.cursor.lock().await
+    }
 }
 
 #[derive(Default)]
 struct Cursor {
     processed: u64,
+    pending: Option<(bool, PlaybackSessionOptions)>,
     revision: Option<i64>,
     fenced: bool,
 }
@@ -60,37 +76,157 @@ impl PlaybackSnapshot {
 
     async fn save(self, playback: &PlaybackService, anchor: bool) {
         let mut cursor = self.history.cursor.lock().await;
-        if cursor.fenced || self.sequence <= cursor.processed {
+        if cursor.fenced {
             return;
         }
-        if !anchor && (cursor.revision.is_none() || self.duration_seconds <= 0.0) {
+        if !anchor && self.duration_seconds <= 0.0 {
             return;
         }
-        cursor.processed = self.sequence;
+        let Some(initial) = self.history.initial.get() else {
+            return; // A seat that never connected owns no playback history.
+        };
+        // Keep only the newest capture. An older callback can retry a failed
+        // write, but can never substitute its own clock for the pending one.
+        if self.sequence > cursor.processed {
+            cursor.processed = self.sequence;
+            cursor.pending = Some((
+                anchor,
+                PlaybackSessionOptions {
+                    position_seconds: self.position_seconds,
+                    duration_seconds: self.duration_seconds,
+                },
+            ));
+        }
+        let Some((anchor, sample)) = cursor.pending else {
+            return;
+        };
+        // Whichever checkpoint reaches the seat first can finish the initial
+        // anchor. Preserve it even for a below-floor tick; after a transient
+        // failure the next sample still uses the original pinned revision.
+        if cursor.revision.is_none() && !anchor && self.membership.upgrade().is_some() {
+            self.write(playback, &mut cursor, initial.base, true, initial.anchor)
+                .await;
+            if cursor.revision.is_none() {
+                return;
+            }
+        }
+        let base = cursor.revision.unwrap_or(initial.base);
+        if self
+            .write(playback, &mut cursor, base, anchor, sample)
+            .await
+        {
+            cursor.pending = None;
+        }
+    }
+
+    async fn write(
+        &self,
+        playback: &PlaybackService,
+        cursor: &mut Cursor,
+        base: i64,
+        anchor: bool,
+        sample: PlaybackSessionOptions,
+    ) -> bool {
         let checkpoint = PartyCheckpoint {
             user: &self.user_id,
             item: &self.item_id,
             is_admin: self.is_admin,
             restriction: self.restriction.as_ref(),
-            expected: cursor.revision,
+            expected: base,
             membership: &self.membership,
             anchor,
-            sample: PlaybackSessionOptions {
-                position_seconds: self.position_seconds,
-                duration_seconds: self.duration_seconds,
-            },
+            sample,
         };
         match playback.party_checkpoint(checkpoint).await {
-            Ok(Some(revision)) => cursor.revision = Some(revision),
-            Ok(None) => cursor.fenced = true,
+            Ok(Some(revision)) => {
+                cursor.revision = Some(revision);
+                true
+            }
+            Ok(None) => {
+                cursor.fenced = true;
+                false
+            }
             Err(error) => {
-                tracing::debug!(user_id=%self.user_id, item_id=%self.item_id, %error, "party playback skipped")
+                tracing::debug!(user_id=%self.user_id, item_id=%self.item_id, %error, "party playback skipped");
+                false
             }
         }
     }
 }
 
 impl PartyService {
+    /// Recheck identities after each unlocked read. A new connection during
+    /// the mint must be included, but a replacement seat cannot inherit a base.
+    pub(super) async fn prepare_live<'a>(
+        room: &'a Mutex<Party>,
+        playback: &PlaybackService,
+        duration_seconds: f64,
+    ) -> Result<MutexGuard<'a, Party>, PartyError> {
+        let mut bases: Vec<(Arc<SeatHistory>, i64)> = Vec::new();
+        loop {
+            let party = room.lock().await;
+            if party.state != PartyState::Lobby {
+                return Err(PartyError::AlreadyStarted);
+            }
+            bases.retain(|(history, _)| {
+                party
+                    .seats
+                    .iter()
+                    .any(|s| s.connected() && Arc::ptr_eq(history, &s.history))
+            });
+            let missing = party.seats.iter().find(|s| {
+                s.connected()
+                    && !bases
+                        .iter()
+                        .any(|(history, _)| Arc::ptr_eq(history, &s.history))
+            });
+            let Some(seat) = missing else {
+                for (history, base) in bases {
+                    history.initial.get_or_init(|| Initial {
+                        base,
+                        anchor: PlaybackSessionOptions {
+                            position_seconds: 0.0,
+                            duration_seconds,
+                        },
+                    });
+                }
+                return Ok(party);
+            };
+            let history = Arc::clone(&seat.history);
+            let user = seat.user_id.clone();
+            let item = party.item_id.clone();
+            drop(party);
+            bases.push((history, playback.party_base(&user, &item).await?));
+        }
+    }
+
+    /// A lobby connection will be initialized by start. First live joins
+    /// pin their own clock and revision; reconnects retain the existing fence.
+    pub(super) async fn prepare_connection<'a>(
+        room: &'a Mutex<Party>,
+        history: &Arc<SeatHistory>,
+        user: &UserId,
+        playback: &PlaybackService,
+    ) -> Option<MutexGuard<'a, Party>> {
+        let party = room.lock().await;
+        if party.state == PartyState::Lobby || history.initial.get().is_some() {
+            return Some(party);
+        }
+        let item = party.item_id.clone();
+        drop(party);
+        let base = playback.party_base(user, &item).await.ok()?;
+        let party = room.lock().await;
+        let session = party.session.as_ref()?;
+        history.initial.get_or_init(|| Initial {
+            base,
+            anchor: PlaybackSessionOptions {
+                position_seconds: session.position_at(Instant::now()),
+                duration_seconds: party.duration_seconds,
+            },
+        });
+        Some(party)
+    }
+
     /// Snapshot every currently connected seat at `now`; empty unless Live.
     pub(super) fn connected_playback_snapshots(
         party: &Party,
