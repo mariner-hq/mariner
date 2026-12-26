@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { FakeEventSource } from "@/test/mocks/event-source";
-import { makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
+import { makeItem, makeMovieEntry, makeMusicEntry, makePerson, makeShow, makeTvEntry, makeUser } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { entryId } from "@/lib/library-item";
 import {
@@ -47,6 +47,7 @@ const seasonItemsMock = mocks("shows.seasons.items.get");
 const showsListMock = mocks("shows.list.get");
 const technicalInfoMock = mocks("items.technical_info.get");
 const genreItemsMock = mocks("genres.items.get");
+const relatedMock = mocks("items.related.get");
 const searchGetMock = mocks("search.list.get");
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -73,6 +74,7 @@ beforeEach(() => {
   showsListMock.mockReset();
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
+  relatedMock.mockReset();
   searchGetMock.mockReset();
 });
 
@@ -189,37 +191,50 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
     expect(result.current.data?.summary).toBeNull();
   });
 
-  it("useRelatedItems returns same-genre items excluding the item itself", async () => {
-    const item = makeItem({ id: "item-1", genres: [{ id: "g-1", key: "action", name: "action" }] });
+  it("keeps server order without genre tags and isolates movie and profile caches", async () => {
+    const item = makeItem({ id: "item-1", genres: [] });
     const others = [
-      makeMovieEntry({ id: "item-2", title: "Related" }),
+      makeMovieEntry({ id: "item-3", title: "Sequel" }),
+      makeMovieEntry({ id: "item-2", title: "Action" }),
       makeMovieEntry({ id: "item-1", title: "Self" }),
     ];
-    genreItemsMock.mockResolvedValue(apiOk({ items: others, total: 2, offset: 0, limit: 24 }));
-
-    const { result } = renderHookWithProvider(() => useRelatedItems(item));
+    relatedMock.mockResolvedValueOnce(apiOk({ items: others, total: 3, offset: 0, limit: 20 }))
+      .mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
+    const { wrapper, queryClient } = sharedClient();
+    const { result, rerender } = renderHook(
+      ({ id, profile }) => useRelatedItems({ ...item, id }, "movie", profile),
+      { wrapper, initialProps: { id: item.id, profile: makeUser().profile } },
+    );
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.related.map((entry) => entry.item.id)).toEqual(["item-2"]);
-    expect(genreItemsMock).toHaveBeenCalledWith("g-1", { limit: 24 });
+    expect(result.current.related.map((entry) => entry.item.id)).toEqual(["item-3", "item-2"]);
+    expect(genreItemsMock).not.toHaveBeenCalled();
+    rerender({ id: "other", profile: makeUser().profile });
+    expect(result.current.related).toEqual([]);
+    rerender({ id: item.id, profile: { ...makeUser().profile, id: "kid", max_content_rating: "G" } });
+    expect(result.current.related).toEqual([]);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(relatedMock).toHaveBeenCalledTimes(3);
+    await queryClient.invalidateQueries({ queryKey: browseKeys.all });
+    expect(relatedMock).toHaveBeenCalledTimes(4);
   });
 
-  it("useRelatedItems is disabled for an item without genres", () => {
-    const item = makeItem({ id: "item-1", genres: [] });
-
-    const { result } = renderHookWithProvider(() => useRelatedItems(item));
-
-    expect(result.current.related).toEqual([]);
-    expect(genreItemsMock).not.toHaveBeenCalled();
+  it("keeps the genre shelf for music without requiring album links", async () => {
+    const item = makeItem({ id: "track", genres: [{ id: "g-1", key: "pop", name: "Pop" }] });
+    genreItemsMock.mockResolvedValue(apiOk({ items: [makeMusicEntry({ id: "next" })], total: 1, offset: 0, limit: 24 }));
+    const { result } = renderHookWithProvider(() => useRelatedItems(item, "music", makeUser().profile));
+    await waitFor(() => expect(result.current.related[0]?.item.id).toBe("next"));
+    expect(relatedMock).not.toHaveBeenCalled();
   });
 
   it("useRelatedItems returns nothing for an episode — the page recommends shows", () => {
     const item = makeItem({ id: "ep-1", season_id: "season-1" });
 
-    const { result } = renderHookWithProvider(() => useRelatedItems(item));
+    const { result } = renderHookWithProvider(() => useRelatedItems(item, "tv", makeUser().profile));
 
     expect(result.current.related).toEqual([]);
     expect(genreItemsMock).not.toHaveBeenCalled();
+    expect(relatedMock).not.toHaveBeenCalled();
   });
 
   it("useRelatedShows returns other shows in the library, excluding the current one", async () => {

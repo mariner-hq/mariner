@@ -52,6 +52,7 @@ export function createClientMockShape() {
     items: {
       getById: { get: apiFn() },
       technical_info: { get: apiFn() },
+      related: { get: apiFn() },
       deleteById: { delete: apiFn() },
       images: {
         get: apiFn(),

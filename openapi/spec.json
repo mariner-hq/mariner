@@ -5419,6 +5419,78 @@
         }
       }
     },
+    "/api/v1/items/{id}/related": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Up to 20 related local movies, ranked by franchise, leading cast and\ngenre affinity with original country and language. The total describes\nthis bounded rail. Insufficient evidence yields an empty items array.",
+        "operationId": "related_movies",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Source movie id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ranked movie summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedLibraryItemsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Movie unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/stream": {
       "get": {
         "tags": [

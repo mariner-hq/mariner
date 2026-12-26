@@ -39,7 +39,7 @@ const itemGetMock = resolve("items.getById.get");
 const favoritePutMock = resolve("favorites.update.put");
 const favoriteDeleteMock = resolve("favorites.deleteById.delete");
 const technicalInfoMock = resolve("items.technical_info.get");
-const genreItemsMock = resolve("genres.items.get");
+const relatedMock = resolve("items.related.get");
 const imagesGetMock = resolve("items.images.get");
 const metadataGetMock = resolve("metadata.items.metadata.get");
 const authMeMock = resolve("auth.me.get");
@@ -55,7 +55,7 @@ beforeEach(() => {
   favoritePutMock.mockReset();
   favoriteDeleteMock.mockReset();
   technicalInfoMock.mockReset();
-  genreItemsMock.mockReset();
+  relatedMock.mockReset();
   imagesGetMock.mockReset();
   metadataGetMock.mockReset();
   authMeMock.mockReset();
@@ -69,7 +69,7 @@ beforeEach(() => {
   // item (no technical block) with no related items.
   authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: true })));
   technicalInfoMock.mockResolvedValue(apiOk({ probe_state: "pending", probe_attempts: 0, summary: null, audio_tracks: [], subtitle_tracks: [] }));
-  genreItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 12 }));
+  relatedMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 });
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell → item/$id,
@@ -516,10 +516,10 @@ describe("ItemDetailPage", () => {
     expect(screen.queryByText("1920×1080")).not.toBeInTheDocument();
   });
 
-  it("renders a More like this row from the first genre, excluding the item itself and other kinds", async () => {
+  it("renders the ranked More like this row, excluding the item itself and other kinds", async () => {
     const item = makeItem({ id: "item-1", title: "Starred", genres: [{ id: "g-1", key: "action", name: "action" }] });
     itemGetMock.mockResolvedValue(apiOk(item));
-    genreItemsMock.mockResolvedValue(
+    relatedMock.mockResolvedValue(
       apiOk({
         items: [
           makeMovieEntry({ id: "item-2", title: "Related Film" }),
@@ -536,6 +536,7 @@ describe("ItemDetailPage", () => {
     renderItemDetailPage();
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
+    expect(relatedMock).toHaveBeenCalledWith("item-1");
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Related Film").length).toBeGreaterThan(0);
     // Never episodes or music in a movie's row, never the item itself.

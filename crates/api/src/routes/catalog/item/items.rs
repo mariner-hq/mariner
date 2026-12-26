@@ -3,7 +3,7 @@
 use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{AuthUser, require_admin};
-use crate::routes::dto::ItemResponse;
+use crate::routes::dto::{ItemResponse, PaginatedLibraryItemsResponse};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -18,7 +18,41 @@ use crate::error::ErrorBody as _;
 
 /// Routes for the items resource.
 pub fn router() -> Router<crate::AppState> {
-    Router::new().route("/api/v1/items/:id", get(get_item).delete(delete_item))
+    Router::new()
+        .route("/api/v1/items/:id", get(get_item).delete(delete_item))
+        .route("/api/v1/items/:id/related", get(related_movies))
+}
+
+/// Up to 20 related local movies, ranked by franchise, leading cast and
+/// genre affinity with original country and language. The total describes
+/// this bounded rail. Insufficient evidence yields an empty items array.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/related",
+    params(("id" = String, Path, description = "Source movie id")),
+    responses(
+        (status = 200, description = "Ranked movie summaries", body = PaginatedLibraryItemsResponse),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Movie unavailable", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "items"
+)]
+pub async fn related_movies(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
+    let viewer = auth.viewer(&state.library_service).await?;
+    let result = state
+        .browse_service
+        .related_movies(&ItemId::parse_str(&id)?, &viewer)
+        .await?;
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Get a single media item with its effective metadata.
@@ -123,6 +157,77 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn related_movies_gate_seed_and_cards_by_grants_rating_and_kind() {
+        use mariner_core::test_support::{
+            SeedMediaMetadata, seed_genre, seed_media_metadata_with, tag_genre,
+        };
+        let db = test_db().await;
+        let movies = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let hidden = seed_library(&db.handle, "Private", LibraryType::Movie, "").await;
+        let music = seed_library(&db.handle, "Music", LibraryType::Music, "").await;
+        let genres = [
+            seed_genre(&db.handle, "Action").await,
+            seed_genre(&db.handle, "Thriller").await,
+        ];
+        let mut ids = Vec::new();
+        for (lib, title, rating) in [
+            (&movies, "Seed", "G"),
+            (&movies, "Visible", "PG"),
+            (&movies, "Restricted", "R"),
+            (&hidden, "Secret", "G"),
+            (&music, "Song", "G"),
+            (&movies, "  ", "G"),
+        ] {
+            let item = seed_media_item(&db.handle, &lib.id, &format!("/{title}.mkv")).await;
+            seed_media_metadata_with(
+                &db.handle,
+                &item.id,
+                title,
+                SeedMediaMetadata {
+                    content_rating: Some(rating.into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+            for genre in &genres {
+                tag_genre(
+                    &db.handle,
+                    &mariner_core::NewMediaItemGenre {
+                        media_item_id: item.id.clone(),
+                        genre_id: genre.id.clone(),
+                        created_at: now_secs(),
+                    },
+                )
+                .await
+                .unwrap();
+            }
+            ids.push(item.id);
+        }
+        let (state, token) =
+            crate::test_helpers::standard_user_state(&db, &[movies.id, music.id], Some("PG")).await;
+        let app = router().with_state(state);
+        let request = |id: &ItemId, cookie: &str| {
+            Request::builder()
+                .uri(format!("/api/v1/items/{id}/related"))
+                .header("cookie", format!("mariner_session={cookie}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let response = app.clone().oneshot(request(&ids[0], &token)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["kind"], "movie");
+        assert_eq!(body["items"][0]["item"]["id"], ids[1].as_str());
+        for id in &ids[2..] {
+            let response = app.clone().oneshot(request(id, &token)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+        let response = app.oneshot(request(&ids[0], "invalid")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

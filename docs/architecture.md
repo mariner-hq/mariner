@@ -223,6 +223,7 @@ erDiagram
         TEXT poster_url
         TEXT provider_id
         TEXT provider
+        TEXT franchise_id "movie collection key scoped to provider, nullable"
         TEXT release_date
         REAL vote_average
         INTEGER vote_count
@@ -841,6 +842,7 @@ erDiagram
   union with `OFFSET`. Multi-key and per-show aggregate sorts (`size`,
   `episode_count`, `season_count`) keep `OFFSET` and never mint a cursor. A
   malformed or sort-mismatched cursor is a 422.
+- **Movie affinity:** `browse_query/related.rs` uses the browse visibility predicate on the source and bounded index windows for franchise, top billing and genres. `BrowseService` ranks by provider-scoped membership, reconciled people, original country/language and genre overlap, then hydrates at most 20 distinct summaries. Older matches use existing signals immediately; the regular due-movie refresh fills nullable membership from provider details, without a migration-time fetch.
   Browse and the admin health queue share the unmatched predicate: no provider
   and neither a poster nor a backdrop. Health treats it as an independent
   filter so overlapping review reasons are preserved; ranked search includes
