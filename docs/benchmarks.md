@@ -557,3 +557,16 @@ never be served.
 - **Memory is healthy and explained:** ~43 MiB anon + reclaimable page cache; the
   "1 GB after playback" readings were remux-cache page cache + dashboard
   `rate[5m]` decay artifacts (resolved).
+
+## Atomic show Apply (2026-12-26)
+
+One local macOS arm64 debug run with 400 files, 5,000 provider episodes,
+translated titles and 15 cast members committed in 133.03 ms. Eight high-lane
+playback updates queued behind the selected replacement completed in
+133.41–133.42 ms from release of the test lock. The transaction inserted
+4,600 gaps in batches of at most 500. These timings exclude provider fetch
+and filesystem inspection. High-priority writes cannot interrupt the transaction.
+
+Reproduce with `cargo test -p mariner-db replacement_fences_file_drift -- --nocapture`.
+The separate 25 ms lock-contention case checks rollback and actor shutdown,
+not a latency target.

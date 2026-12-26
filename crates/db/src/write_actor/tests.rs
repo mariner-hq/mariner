@@ -1229,11 +1229,10 @@ async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay()
             })
             .collect::<CheckedEpisodes>()
     };
-    let enqueue = |writer: WriteActorHandle, checked, metadata| {
+    let enqueue = |writer: WriteActorHandle, checked, metadata, reply| {
         let show_id = show.id.clone();
         let library_id = lib.id.clone();
         async move {
-            let (reply, result) = oneshot::channel();
             writer
                 .send_low(WriteCommand::ReplaceShowMatch {
                     lease: writer
@@ -1250,7 +1249,6 @@ async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay()
                 })
                 .await
                 .unwrap();
-            result
         }
     };
     let stale = inspect().await;
@@ -1260,11 +1258,9 @@ async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay()
     let mut renamed = inspect().await;
     renamed.get_mut(&first).unwrap().path = "/old/path.mkv".into();
     for files in [stale, renamed] {
-        let error = enqueue(db.handle.clone(), files, ProviderMetadata::default())
-            .await
-            .await
-            .unwrap()
-            .unwrap_err();
+        let (reply, result) = oneshot::channel();
+        enqueue(db.handle.clone(), files, ProviderMetadata::default(), reply).await;
+        let error = result.await.unwrap().unwrap_err();
         assert!(error.to_string().contains("Show files changed"), "{error}");
     }
     let snapshot = || ProviderMetadata {
@@ -1311,7 +1307,8 @@ async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay()
         .execute(&mut *lock)
         .await
         .unwrap();
-    let result = enqueue(db.handle.clone(), inspect().await, snapshot()).await;
+    let (reply, result) = oneshot::channel();
+    enqueue(db.handle.clone(), inspect().await, snapshot(), reply).await;
     while db.handle.queued_low_writes() != 0 {
         tokio::task::yield_now().await;
     }
@@ -1369,10 +1366,15 @@ async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay()
         .await
         .unwrap();
     let ticket = writer.match_ticket(show.id.as_str()).await;
-    let failed = enqueue(writer.clone(), inspect().await, ProviderMetadata::default())
-        .await
-        .await
-        .unwrap();
+    let (reply, result) = oneshot::channel();
+    enqueue(
+        writer.clone(),
+        inspect().await,
+        ProviderMetadata::default(),
+        reply,
+    )
+    .await;
+    let failed = result.await.unwrap();
     assert!(matches!(failed, Err(WriteError::TimedOut)));
     lock.rollback().await.unwrap();
     worker.await.unwrap();
@@ -1615,6 +1617,7 @@ async fn failed_episode_chunk_preserves_existing_gap_rows() {
                 episode_index: 0,
             }],
             false,
+            None,
         )
         .await;
     assert!(failed.is_err(), "invalid chunk reference must fail");
