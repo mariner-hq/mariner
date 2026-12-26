@@ -52,10 +52,15 @@ impl WriteActor {
                 }
             }
         }
+        // Server-owned checkpoints need only the fence; triggers already
+        // cleared the previous client's retry identity.
+        let Some(receipt) = &mutation.receipt else {
+            return Ok(1);
+        };
         let saved = sqlx::query(
             "UPDATE playback_sync SET receipt = ? WHERE user_id = ? AND media_item_id = ?",
         )
-        .bind(&mutation.receipt)
+        .bind(receipt)
         .bind(user)
         .bind(item)
         .execute(&mut self.conn)
@@ -75,7 +80,7 @@ impl WriteActor {
         id: &PlaybackStateId,
         params: &UpsertPlaybackState,
         replay: bool,
-    ) -> Result<u64, WriteError> {
+    ) -> Result<PlaybackState, WriteError> {
         // Bound once and reused for `play_count` on insert. `Preserve` inserts a
         // fresh row as not completed and keeps an existing row's completion.
         let completed = match params.completion {
@@ -83,7 +88,8 @@ impl WriteActor {
             CompletionUpdate::Preserve => 0,
         };
         let preserve_completed = matches!(params.completion, CompletionUpdate::Preserve);
-        let r = sqlx::query(
+        // A later reset (even in this actor batch) cannot change our response.
+        let state = sqlx::query_as::<_, PlaybackState>(
             "INSERT INTO playback_state \
                  (id, user_id, media_item_id, position_seconds, duration_seconds, \
                   completed, play_count, created_at, updated_at) \
@@ -96,7 +102,9 @@ impl WriteActor {
                           THEN 1 ELSE 0 END, \
                  completed = CASE WHEN ?8 THEN playback_state.completed \
                                   ELSE excluded.completed END, \
-                 updated_at = excluded.updated_at",
+                 updated_at = excluded.updated_at \
+             RETURNING id, user_id, media_item_id, position_seconds, duration_seconds, \
+                       completed, play_count, created_at, updated_at",
         )
         .bind(id)
         .bind(&params.user_id)
@@ -107,8 +115,8 @@ impl WriteActor {
         .bind(params.updated_at)
         .bind(preserve_completed)
         .bind(replay)
-        .execute(&mut self.conn)
+        .fetch_one(&mut self.conn)
         .await?;
-        Ok(r.rows_affected())
+        Ok(state)
     }
 }

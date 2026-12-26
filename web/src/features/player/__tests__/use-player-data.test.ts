@@ -4,12 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 
 import { apiOk } from "@/test/api";
+import { snapshot } from "./playback-snapshot";
 import { makeItem } from "@/test/factories";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import {
   useHlsSession,
   useNextUp,
-  usePlaybackState,
+  usePlaybackLaunch,
   useSubtitleTracks,
   useTrickplayManifest,
 } from "@/features/player/hooks/use-player-data";
@@ -29,7 +30,7 @@ const hlsGetMock = mocks("streaming.items.hls.get");
 const subtitlesGetMock = mocks("subtitles.items.subtitles.get");
 const trickplayGetMock = mocks("items.trickplay.get");
 const nextUpGetMock = mocks("playback.items.next_up.get");
-const playbackStateGetMock = mocks("playback.items.playback_state.get");
+const playbackStateGetMock = mocks("playback.items.playback_sync.get");
 
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 
@@ -224,20 +225,20 @@ describe("useNextUp", () => {
   });
 });
 
-describe("usePlaybackState", () => {
+describe("usePlaybackLaunch", () => {
   it("surfaces the saved playback position", async () => {
     playbackStateGetMock.mockResolvedValue(
-      apiOk({ completed: false, position_seconds: 90, duration_seconds: 2_590, updated_at: 0 }),
+      apiOk(snapshot({ media_item_id: "item-1", completed: false, position_seconds: 90, duration_seconds: 2_590, updated_at: 0 })),
     );
-    const { result } = renderHook(() => usePlaybackState("item-1"), { wrapper: wrapper() });
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data?.position_seconds).toBe(90));
+    await waitFor(() => expect(result.current.query.data?.state?.position_seconds).toBe(90));
   });
 
   it("resolves null when no row exists yet", async () => {
-    playbackStateGetMock.mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-    const { result } = renderHook(() => usePlaybackState("item-1"), { wrapper: wrapper() });
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data).toBeNull());
+    await waitFor(() => expect(result.current.query.data?.state).toBeNull());
   });
 });

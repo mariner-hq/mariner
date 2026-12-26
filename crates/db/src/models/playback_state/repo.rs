@@ -13,6 +13,62 @@ use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
+/// One statement gives every returned row the same SQLite snapshot, including
+/// the grant, episode/show rating, tombstone and progress checks.
+pub async fn visible_snapshots(
+    pool: &SqlitePool,
+    user: &UserId,
+    items: &[ItemId],
+    is_admin: bool,
+    restriction: Option<&ContentRestriction>,
+) -> Result<std::collections::HashMap<ItemId, super::PlaybackSnapshot>, ModelError> {
+    use sqlx::{FromRow, Row};
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id AS requested, ps.id, ps.user_id, ps.media_item_id, ps.position_seconds, \
+         ps.duration_seconds, ps.completed, ps.play_count, ps.created_at, ps.updated_at, \
+         COALESCE(f.revision, 0) AS revision, f.receipt \
+         FROM media_items mi LEFT JOIN playback_sync f ON f.media_item_id = mi.id AND f.user_id = ",
+    );
+    query.push_bind(user);
+    query.push(
+        " LEFT JOIN playback_state ps ON ps.media_item_id = mi.id AND ps.user_id = f.user_id",
+    );
+    if !is_admin {
+        query.push(" JOIN user_libraries ul ON ul.library_id = mi.library_id AND ul.user_id = ");
+        query.push_bind(user);
+    }
+    push_content_rating_join(&mut query, restriction, "mi.id");
+    push_episode_show_rating_join(&mut query, restriction, "mi.id", "sync");
+    query.push(" WHERE mi.missing_since IS NULL AND mi.id IN (");
+    let mut ids = query.separated(", ");
+    for item in items {
+        ids.push_bind(item);
+    }
+    query.push(")");
+    push_content_rating_filter(&mut query, restriction);
+    push_content_rating_filter_on(&mut query, restriction, "sync_show.content_rating");
+    query
+        .build()
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let state = row
+                .try_get::<Option<&str>, _>("id")?
+                .map(|_| PlaybackState::from_row(&row))
+                .transpose()?;
+            Ok((
+                row.try_get("requested")?,
+                super::PlaybackSnapshot {
+                    revision: row.try_get("revision")?,
+                    receipt: row.try_get("receipt")?,
+                    state,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Cap for the continue-watching strip, so a heavy watcher never pays full
 /// enrichment for hundreds of in-progress items on every load.
 pub const CONTINUE_WATCHING_LIMIT: i64 = 50;
@@ -45,7 +101,7 @@ pub struct UpNextEpisode {
 /// preserved. The single atomic statement also maintains `play_count` with no
 /// read-modify-write, so a concurrent update cannot clobber a completion.
 pub async fn upsert(
-    pool: &SqlitePool,
+    _pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     params: &UpsertPlaybackState,
 ) -> Result<PlaybackState, ModelError> {
@@ -60,16 +116,7 @@ pub async fn upsert(
         .map_err(ModelError::from)?;
     rx.await
         .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
-        .map_err(ModelError::from)?;
-
-    find_by_user_and_item(pool, params.user_id.clone(), params.media_item_id.clone())
-        .await?
-        .ok_or_else(|| {
-            ModelError::PlaybackStateNotFound(format!(
-                "user {}, item {}",
-                params.user_id, params.media_item_id
-            ))
-        })
+        .map_err(ModelError::from)
 }
 
 /// Find the resume state for a (user, item) pair, if any. Streaming tasks use

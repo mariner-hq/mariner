@@ -2925,6 +2925,89 @@ async fn party_disconnect_snapshots_and_reconnect_begins_at_current_clock() {
 }
 
 #[tokio::test]
+async fn party_seat_fences_out_of_order_ticks_solo_completion_and_obsolete_disconnects() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let bob = test_support::seed_user(&ctx.handle, "bob", true).await;
+    let (_, item) = seed_item(&ctx, "/movies/ordered.mkv").await;
+    let svc = ctx.service(FakeOps::default());
+    let actor = admin_actor(&alice.id);
+    let id = svc.create(&actor, item.clone()).await.unwrap().id;
+    svc.join(&admin_actor(&bob.id), &id).await.unwrap();
+    let old = svc
+        .connect_seat(&id, &alice.id, &ctx.playback)
+        .await
+        .unwrap();
+    assert!(svc.note_connect(&id, &bob.id, &ctx.playback).await);
+    svc.start(&actor, &id, &ctx.stream, &ctx.playback, &ctx.events)
+        .await
+        .unwrap();
+    let room = svc.room(&id).await.unwrap();
+    let capture = async |position: f64| {
+        let mut p = room.lock().await;
+        let now = Instant::now();
+        let session = p.session.as_mut().unwrap();
+        session.base_seconds = position;
+        session.base_timestamp = now;
+        PartyService::connected_playback_snapshots(&p, now)
+    };
+    let early = capture(1500.0).await;
+    PartyService::record_playback(&ctx.playback, capture(900.0).await).await;
+    PartyService::record_playback(&ctx.playback, early).await;
+    assert_eq!(
+        playback_row(&ctx, &alice.id, &item).await.position_seconds,
+        900.0
+    );
+    let delayed = capture(2100.0).await;
+    ctx.playback
+        .update_position(alice.id.clone(), item.clone(), 7100.0, 7200.0, true, None)
+        .await
+        .unwrap();
+    PartyService::record_playback(&ctx.playback, delayed).await;
+    svc.heartbeat_tick(Instant::now() + Duration::from_secs(12), &ctx.playback)
+        .await;
+    svc.note_disconnect(&id, &alice.id, &ctx.playback).await;
+    assert!(svc.note_connect(&id, &alice.id, &ctx.playback).await);
+    svc.leave(&actor, &id, &ctx.playback).await.unwrap();
+    let done = playback_row(&ctx, &alice.id, &item).await;
+    assert!(done.completed);
+    assert_eq!(done.position_seconds, 7100.0);
+    assert!(playback_row(&ctx, &bob.id, &item).await.position_seconds >= 2100.0);
+    svc.join(&actor, &id).await.unwrap();
+    let retired_anchor = {
+        let p = room.lock().await;
+        let seat = p.seats.iter().find(|s| s.user_id == alice.id).unwrap();
+        PartyService::seat_playback_snapshot(&p, seat, Instant::now()).unwrap()
+    };
+    svc.leave(&actor, &id, &ctx.playback).await.unwrap();
+    svc.join(&actor, &id).await.unwrap();
+    assert!(svc.note_connect(&id, &alice.id, &ctx.playback).await);
+    svc.disconnect_seat(&id, &alice.id, &ctx.playback, Some(old))
+        .await;
+    assert!(
+        room.lock()
+            .await
+            .seats
+            .iter()
+            .any(|s| s.user_id == alice.id && s.connected())
+    );
+    PartyService::record_playback(&ctx.playback, capture(2500.0).await).await;
+    let replay = playback_row(&ctx, &alice.id, &item).await;
+    assert!(!replay.completed);
+    assert_eq!(replay.play_count, 1);
+    PartyService::begin_playback(&ctx.playback, vec![retired_anchor]).await;
+    assert_eq!(
+        playback_row(&ctx, &alice.id, &item).await.position_seconds,
+        2500.0
+    );
+    PartyService::record_playback(&ctx.playback, capture(2600.0).await).await;
+    assert_eq!(
+        playback_row(&ctx, &alice.id, &item).await.position_seconds,
+        2600.0
+    );
+}
+
+#[tokio::test]
 async fn party_heartbeat_checkpoints_at_ten_seconds_and_marks_completion() {
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;

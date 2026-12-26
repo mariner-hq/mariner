@@ -266,6 +266,203 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_normalizes_legacy_anchors_without_rewriting_history() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let app = router().with_state(state.clone());
+        let item = seed_item(&db.handle, "anchors").await;
+        let read = async || {
+            body_json(
+                app.clone()
+                    .oneshot(sync_request(&token, &item, None))
+                    .await
+                    .unwrap(),
+            )
+            .await
+        };
+        let user =
+            mariner_core::UserId::parse_str(read().await["viewer_id"].as_str().unwrap()).unwrap();
+        for completed in [false, true] {
+            if completed {
+                state
+                    .playback_service
+                    .update_position(user.clone(), item.clone(), 98.0, 100.0, true, None)
+                    .await
+                    .unwrap();
+            }
+            for (position, duration, expected) in
+                [(150.0, 100.0, 0.0), (21.0, 0.0, 0.0), (100.0, 100.0, 100.0)]
+            {
+                state
+                    .playback_service
+                    .start_session(
+                        user.clone(),
+                        item.clone(),
+                        mariner_core::services::PlaybackSessionOptions {
+                            position_seconds: position,
+                            duration_seconds: duration,
+                        },
+                        true,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                let current = read().await;
+                let sync = &current["state"];
+                assert_eq!(sync["position_seconds"], expected);
+                assert_eq!(sync["duration_seconds"], duration);
+                assert_eq!(sync["completed"], completed);
+                let mut legacy = sync_request(&token, &item, None);
+                *legacy.uri_mut() = format!("/api/v1/items/{item}/playback-state")
+                    .parse()
+                    .unwrap();
+                let raw = body_json(app.clone().oneshot(legacy).await.unwrap()).await;
+                assert_eq!(raw["position_seconds"], position);
+                assert_eq!(raw["updated_at"], sync["updated_at"]);
+                let stale = json!({"intent":"progress","base_revision":0,"mutation_id":ItemId::new(),"position_seconds":31,"duration_seconds":100});
+                let conflict = body_json(
+                    app.clone()
+                        .oneshot(sync_request(&token, &item, Some(stale)))
+                        .await
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(conflict["state"], *sync);
+                let batch = Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/playback-sync/snapshots")
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(json!({"item_ids":[item]}).to_string()))
+                    .unwrap();
+                let result = body_json(app.clone().oneshot(batch).await.unwrap()).await;
+                assert_eq!(result["items"][0]["snapshot"], current);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sync_binds_late_mutations_to_the_launch_account_before_item_lookup() {
+        use mariner_core::test_support;
+        use serde_json::json;
+        let (state, admin, db) = authenticated_test_state().await;
+        let library =
+            test_support::seed_library(&db.handle, "shared", LibraryType::Movie, "").await;
+        let item = test_support::seed_media_item(&db.handle, &library.id, "/shared.mkv")
+            .await
+            .id;
+        let denied = seed_item(&db.handle, "private").await;
+        let (_, viewer) = crate::test_helpers::standard_user_state(&db, &[library.id], None).await;
+        let app = router().with_state(state);
+        let read = async |token: &str| {
+            body_json(
+                app.clone()
+                    .oneshot(sync_request(token, &item, None))
+                    .await
+                    .unwrap(),
+            )
+            .await
+        };
+        let launch = read(&admin).await;
+        assert_ne!(launch["viewer_id"], read(&viewer).await["viewer_id"]);
+        for id in [&item, &denied] {
+            let body = json!({"intent":"progress","expected_viewer":launch["viewer_id"],"base_revision":0,
+                "mutation_id":ItemId::new(),"position_seconds":31,"duration_seconds":100});
+            let response = app
+                .clone()
+                .oneshot(sync_request(&viewer, id, Some(body)))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert!(body_json(response).await.get("state").is_none());
+        }
+        for token in [&admin, &viewer] {
+            assert_eq!(read(token).await["revision"], 0);
+        }
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/playback-sync/snapshots")
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={viewer}"))
+                    .body(Body::from(json!({"item_ids":[denied,item]}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let result = body_json(response).await;
+        assert!(result["items"][0]["snapshot"].is_null());
+        assert_eq!(result["items"][1]["snapshot"]["revision"], 0);
+    }
+
+    #[tokio::test]
+    async fn snapshots_bound_canonical_ids_and_distinguish_reset_from_unavailable() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+        let item = seed_item(&db.handle, "batch").await;
+        let unseen = seed_item(&db.handle, "virgin").await;
+        let missing = ItemId::new();
+        let batch = async |ids: serde_json::Value| {
+            app.clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/playback-sync/snapshots")
+                        .header("content-type", "application/json")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::from(json!({"item_ids":ids}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+        };
+        let update = async |body| {
+            body_json(
+                app.clone()
+                    .oneshot(sync_request(&token, &item, Some(body)))
+                    .await
+                    .unwrap(),
+            )
+            .await
+        };
+        let saved = update(json!({"intent":"progress","position_seconds":98,"duration_seconds":100,"mutation_id":ItemId::new()})).await;
+        let response = batch(json!([missing, item, unseen])).await;
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let result = body_json(response).await;
+        assert_eq!(result["version"], 1);
+        assert_eq!(
+            result["items"][0],
+            json!({"media_item_id":missing,"snapshot":null})
+        );
+        assert_eq!(result["items"][1]["snapshot"]["state"], saved["state"]);
+        assert_eq!(result["items"][2]["snapshot"]["revision"], 0);
+        update(json!({"intent":"reset","base_revision":1,"mutation_id":ItemId::new()})).await;
+        let reset = body_json(batch(json!([item])).await).await;
+        assert_eq!(reset["items"][0]["snapshot"]["revision"], 2);
+        assert!(reset["items"][0]["snapshot"]["state"].is_null());
+        let mut ids = (0..50).map(|_| ItemId::new()).collect::<Vec<_>>();
+        assert_eq!(batch(json!(ids)).await.status(), StatusCode::OK);
+        ids.push(ItemId::new());
+        for invalid in [
+            json!([]),
+            json!(ids),
+            json!([item, item.as_str().to_uppercase()]),
+            json!(["bad"]),
+        ] {
+            assert_eq!(
+                batch(invalid).await.status(),
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        assert_eq!(
+            batch(json!(["a".repeat(4096)])).await.status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+
+    #[tokio::test]
     async fn sync_fences_legacy_completion_replay_and_reset() {
         use serde_json::json;
         let (state, token, db) = authenticated_test_state().await;
@@ -278,12 +475,14 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(response.headers()["cache-control"], "no-store");
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
             body_json(response).await
         };
+        let current = send(None).await;
+        let viewer = current["viewer_id"].as_str().unwrap();
         assert_eq!(
-            send(None).await,
-            json!({"version":1,"revision":0,"state":null,"outcome":"current"})
+            current,
+            json!({"viewer_id":viewer,"version":1,"revision":0,"state":null,"outcome":"current","batch_limit":50,"transport_read_only":true})
         );
         let progress = |base: Option<i64>, pos: f64, intent: &str| {
             json!({
@@ -336,7 +535,7 @@ mod tests {
             json!({"mutation_id": ItemId::new().to_string(), "base_revision":3,"intent":"reset"});
         assert_eq!(
             send(Some(reset.clone())).await,
-            json!({"version":1,"revision":4,"state":null,"outcome":"applied"})
+            json!({"viewer_id":viewer,"version":1,"revision":4,"state":null,"outcome":"applied","batch_limit":50,"transport_read_only":true})
         );
         assert_eq!(send(Some(reset)).await["outcome"], "duplicate");
         assert_eq!(

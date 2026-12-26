@@ -1,3 +1,4 @@
+import { snapshot } from "./playback-snapshot";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -159,8 +160,8 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
     error: undefined,
   });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_state.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-  api("playback.items.playback_state.put").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.playback_sync.get").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
 }
 
@@ -171,7 +172,7 @@ function renderPlayerPage(itemId = "item-1", initialPath = `/player/${itemId}`) 
     id: "auth-guard",
     // The real layout wraps the auth-guard outlet in the player provider.
     component: () => (
-      <PlayerProvider>
+      <PlayerProvider viewerId="viewer">
         <Outlet />
       </PlayerProvider>
     ),
@@ -272,6 +273,22 @@ describe("PlayerPage", () => {
     expect(screen.queryByText(strings.player.streamTimeout)).not.toBeInTheDocument();
   });
 
+  it("retries failed discovery from the full-size player without a legacy mint", async () => {
+    const api = setupMocks();
+    const discovery = api("playback.items.playback_sync.get");
+    discovery.mockRejectedValue(new TypeError("offline"));
+    renderPlayerPage();
+    const retry = await screen.findByRole("button", { name: strings.player.retry });
+    expect(discovery).toHaveBeenCalledTimes(2);
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    discovery.mockResolvedValue({ data: snapshot() });
+    fireEvent.click(retry);
+    await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+      "item-1", expect.objectContaining({ playback_sync: true }),
+    ));
+    expect(discovery).toHaveBeenCalledTimes(3);
+  });
+
   it("shows the failure overlay with a working retry when the HLS session fails", async () => {
     const api = setupMocks();
     api("streaming.items.hls.get").mockResolvedValue({
@@ -302,8 +319,8 @@ describe("PlayerPage", () => {
 
   it("offers to resume from a saved position and resumes on choice", async () => {
     const api = setupMocks();
-    api("playback.items.playback_state.get").mockResolvedValue({
-      data: { media_item_id: "item-1", position_seconds: 754, duration_seconds: 2_590, completed: false, updated_at: 0 },
+    api("playback.items.playback_sync.get").mockResolvedValue({
+      data: snapshot({ media_item_id: "item-1", position_seconds: 754, duration_seconds: 2_590, completed: false, updated_at: 0 }),
       error: undefined,
     });
 
@@ -325,8 +342,8 @@ describe("PlayerPage", () => {
 
   it("dismissing the resume dialog starts from the beginning", async () => {
     const api = setupMocks();
-    api("playback.items.playback_state.get").mockResolvedValue({
-      data: { media_item_id: "item-1", position_seconds: 754, duration_seconds: 2_590, completed: false, updated_at: 0 },
+    api("playback.items.playback_sync.get").mockResolvedValue({
+      data: snapshot({ media_item_id: "item-1", position_seconds: 754, duration_seconds: 2_590, completed: false, updated_at: 0 }),
       error: undefined,
     });
 
@@ -344,8 +361,8 @@ describe("PlayerPage", () => {
 
   it("maps media time against the session's effective start when the server backs a near-end request off", async () => {
     const api = setupMocks();
-    api("playback.items.playback_state.get").mockResolvedValue({
-      data: { media_item_id: "item-1", position_seconds: 2_570, duration_seconds: 2_590, completed: false, updated_at: 0 },
+    api("playback.items.playback_sync.get").mockResolvedValue({
+      data: snapshot({ media_item_id: "item-1", position_seconds: 2_570, duration_seconds: 2_590, completed: false, updated_at: 0 }),
       error: undefined,
     });
     // A near-end request lands past the file's real video end; the server

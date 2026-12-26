@@ -609,6 +609,12 @@ export const client = {
           api.PUT("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, body, ...init }),
       },
     },
+    playback_sync: {
+      snapshots: {
+        post: (body: components["schemas"]["PlaybackSnapshotsRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/playback-sync/snapshots", { body, ...init }),
+      },
+    },
   },
   scheduled_tasks: {
     admin: {

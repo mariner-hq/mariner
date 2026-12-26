@@ -1,22 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
-import type { UseMutationResult } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
 import type { LiveState } from "@/features/player/lib/player-utils";
 
-const { clientRef } = vi.hoisted(() => ({
-  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
-}));
-vi.mock("@/lib/client", () => {
-  const shape = createClientMockShape();
-  clientRef.current = shape;
-  return { client: shape };
-});
-const mocks = createClientMocksFromRef(clientRef);
-const playbackStatePutMock = mocks("playback.items.playback_state.put");
+const playbackStatePutMock = vi.fn();
 
 function makeParts() {
   const videoRef = { current: null as HTMLVideoElement | null };
@@ -28,9 +17,7 @@ function makeParts() {
   const wasPlayingRef = { current: false };
   const unmountRef = { current: { itemId: "item-1", duration: 100, startSeconds: 0 } };
   const queryClient = new QueryClient();
-  const savePosition = {
-    mutate: vi.fn(),
-  } as unknown as UseMutationResult<void, Error, { positionSeconds: number; durationSeconds: number }>;
+  const savePosition = { mutate: playbackStatePutMock };
   const endSession = vi.fn();
   return { videoRef, liveRef, positionRef, totalDurationRef, wasPlayingRef, unmountRef, queryClient, savePosition, endSession };
 }
@@ -73,9 +60,7 @@ describe("usePositionPersistence", () => {
 
     act(() => view.result.current.persistNow());
     expect(playbackStatePutMock).toHaveBeenCalledWith(
-      "item-1",
-      { position_seconds: 42, duration_seconds: 100 },
-      { keepalive: true },
+      { positionSeconds: 42, durationSeconds: 100 },
     );
     expect(invalidate).toHaveBeenCalled();
   });
@@ -142,9 +127,7 @@ describe("usePositionPersistence", () => {
     const { view } = setup();
     view.unmount();
     expect(playbackStatePutMock).toHaveBeenCalledWith(
-      "item-1",
-      { position_seconds: 42, duration_seconds: 100 },
-      { keepalive: true },
+      { positionSeconds: 42, durationSeconds: 100 },
     );
   });
 

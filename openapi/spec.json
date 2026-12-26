@@ -4716,6 +4716,15 @@
             }
           },
           {
+            "name": "playback_sync",
+            "in": "query",
+            "description": "After playback-sync transport_read_only discovery, send true on every mint including retries and seeks. Suppresses history writes, not authorization or stream events.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "start_seconds",
             "in": "query",
             "description": "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start.",
@@ -5463,7 +5472,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion or reset to clear history. Probed duration wins;\nbelow 5% is ignored, at least 95% completes. An identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.",
+        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset deletes the entire watch history for this\nitem, including play count and statistics, retaining a revision tombstone. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nbelow 5% is ignored, at least 95% completes. An identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.",
         "operationId": "put_playback_sync",
         "parameters": [
           {
@@ -5503,6 +5512,9 @@
           "404": {
             "description": "Missing or inaccessible item"
           },
+          "409": {
+            "description": "expected_viewer differs from authenticated account. Discard this session; do not retry."
+          },
           "413": {
             "description": "Body exceeds 4096 bytes"
           },
@@ -5528,6 +5540,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "playback_sync",
+            "in": "query",
+            "description": "After playback-sync transport_read_only discovery, send true on every GET including seeks and retries. Suppresses history writes, not authorization or stream events.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -8804,6 +8825,46 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/playback-sync/snapshots": {
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Read a single consistent snapshot in request order. Null snapshot means missing or\ninaccessible; only a non-null snapshot with null state indicates absent history.",
+        "operationId": "playback_snapshots",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackSnapshotsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ordered viewer snapshots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackSnapshotsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "413": {
+            "description": "Body exceeds 4096 bytes"
+          },
+          "422": {
+            "description": "Expected 1..50 distinct media UUIDs"
           }
         }
       }
@@ -17274,6 +17335,66 @@
           }
         }
       },
+      "PlaybackSnapshotItem": {
+        "type": "object",
+        "required": [
+          "media_item_id",
+          "snapshot"
+        ],
+        "properties": {
+          "media_item_id": {
+            "type": "string"
+          },
+          "snapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaybackSyncResponse",
+                "description": "Null means unavailable, never evidence of deletion or completion."
+              }
+            ]
+          }
+        }
+      },
+      "PlaybackSnapshotsRequest": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Distinct media UUIDs; alternate spellings of the same UUID count as duplicates.",
+            "maxItems": 50,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlaybackSnapshotsResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaybackSnapshotItem"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "PlaybackStateResponse": {
         "type": "object",
         "description": "A playback resume state as exposed over the API.",
@@ -17305,14 +17426,6 @@
           }
         }
       },
-      "PlaybackSyncIntent": {
-        "type": "string",
-        "enum": [
-          "progress",
-          "replay",
-          "reset"
-        ]
-      },
       "PlaybackSyncOutcome": {
         "type": "string",
         "enum": [
@@ -17324,62 +17437,153 @@
         ]
       },
       "PlaybackSyncRequest": {
-        "type": "object",
-        "required": [
-          "mutation_id",
-          "intent"
-        ],
-        "properties": {
-          "base_revision": {
-            "type": [
-              "integer",
-              "null"
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "mutation_id",
+              "position_seconds",
+              "duration_seconds",
+              "intent"
             ],
-            "format": "int64",
-            "description": "Omit only for progress on a never-recorded item.",
-            "minimum": 0
+            "properties": {
+              "base_revision": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Omit only on a never-recorded item.",
+                "minimum": 0
+              },
+              "duration_seconds": {
+                "type": "number",
+                "format": "double",
+                "maximum": 31536000,
+                "exclusiveMinimum": 0
+              },
+              "expected_viewer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "intent": {
+                "type": "string",
+                "enum": [
+                  "progress"
+                ]
+              },
+              "mutation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "position_seconds": {
+                "type": "number",
+                "format": "double",
+                "maximum": 31536000,
+                "minimum": 0
+              }
+            }
           },
-          "duration_seconds": {
-            "type": [
-              "number",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "mutation_id",
+              "base_revision",
+              "position_seconds",
+              "duration_seconds",
+              "intent"
             ],
-            "format": "double",
-            "description": "Required for progress and replay; omit for reset.",
-            "maximum": 31536000,
-            "exclusiveMinimum": 0
+            "properties": {
+              "base_revision": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "duration_seconds": {
+                "type": "number",
+                "format": "double",
+                "maximum": 31536000,
+                "exclusiveMinimum": 0
+              },
+              "expected_viewer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "intent": {
+                "type": "string",
+                "enum": [
+                  "replay"
+                ]
+              },
+              "mutation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "position_seconds": {
+                "type": "number",
+                "format": "double",
+                "maximum": 31536000,
+                "minimum": 0
+              }
+            }
           },
-          "intent": {
-            "$ref": "#/components/schemas/PlaybackSyncIntent"
-          },
-          "mutation_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Fresh UUID per immutable mutation. Retry with exactly the same inputs."
-          },
-          "position_seconds": {
-            "type": [
-              "number",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "mutation_id",
+              "base_revision",
+              "intent"
             ],
-            "format": "double",
-            "description": "Required for progress and replay; omit for reset.",
-            "maximum": 31536000,
-            "minimum": 0
+            "properties": {
+              "base_revision": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "expected_viewer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "intent": {
+                "type": "string",
+                "enum": [
+                  "reset"
+                ]
+              },
+              "mutation_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
           }
-        },
-        "additionalProperties": false
+        ]
       },
       "PlaybackSyncResponse": {
         "type": "object",
         "description": "The current authenticated viewer's authoritative playback snapshot.",
         "required": [
           "version",
+          "transport_read_only",
+          "batch_limit",
           "revision",
           "state",
           "outcome"
         ],
         "properties": {
+          "batch_limit": {
+            "type": "integer",
+            "description": "Maximum distinct items per playback snapshots request.",
+            "minimum": 0
+          },
           "outcome": {
             "$ref": "#/components/schemas/PlaybackSyncOutcome"
           },
@@ -17395,14 +17599,26 @@
               },
               {
                 "$ref": "#/components/schemas/PlaybackStateResponse",
-                "description": "Null for no state; a nonzero revision then denotes a reset."
+                "description": "Null for no state; a nonzero revision then denotes a reset. Legacy\nanchors with unknown or invalid duration use 0/0; invalid positions use\nzero with valid duration preserved. These are non-resumable, not resets.\nNever infer completion from position, even at the exact end."
               }
             ]
+          },
+          "transport_read_only": {
+            "type": "boolean",
+            "description": "Send playback_sync=true on authenticated stream and HLS session GETs."
           },
           "version": {
             "type": "integer",
             "format": "int32",
             "description": "Protocol version. Clients must recognize this before attempting sync writes."
+          },
+          "viewer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Authenticated account, not profile. Bind writes with expected_viewer."
           }
         }
       },

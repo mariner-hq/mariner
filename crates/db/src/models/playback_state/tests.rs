@@ -414,6 +414,63 @@ async fn continue_watching_orders_most_recently_updated_first() {
 }
 
 #[tokio::test]
+async fn reset_removes_statistics_but_not_the_viewer_item_fence() {
+    let ctx = setup().await;
+    let item = insert_test_media_item(&ctx.handle, ctx.t, "stats_reset").await;
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item.clone(),
+        98.0,
+        100.0,
+        true,
+        ctx.t,
+    )
+    .await;
+    let before = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!((before.total_plays, before.total_watched_seconds), (1, 100));
+    assert!(
+        compare_and_set(
+            &ctx.handle,
+            PlaybackMutation {
+                expected_revision: 1,
+                receipt: Some("reset".into()),
+                change: PlaybackChange::Reset(ctx.user_id.clone(), item.clone()),
+            }
+        )
+        .await
+        .unwrap()
+    );
+    let after = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            after.total_plays,
+            after.total_watched_seconds,
+            after.total_completed_items
+        ),
+        (0, 0, 0)
+    );
+    let fence = snapshot(&ctx.pool, &ctx.user_id, &item).await.unwrap();
+    assert_eq!(fence.revision, 2);
+    assert!(fence.state.is_none());
+    crate::models::media_item::delete(&ctx.handle, item.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot(&ctx.pool, &ctx.user_id, &item)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+}
+
+#[tokio::test]
 async fn deleting_media_item_cascades_playback_state_rows() {
     let ctx = setup().await;
     let item_id = insert_test_media_item(&ctx.handle, ctx.t, "item_cascade").await;
@@ -473,6 +530,13 @@ async fn deleting_user_cascades_playback_state_rows() {
         .await
         .expect("delete user");
 
+    assert_eq!(
+        snapshot(&ctx.pool, &ctx.user_id, &item_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
     let found = find_by_user_and_item(&ctx.pool, ctx.user_id, item_id.clone())
         .await
         .expect("find_by_user_and_item after cascade");

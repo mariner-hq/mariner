@@ -68,7 +68,7 @@ const PARTY_BURN_PENDING_TIMEOUT_MS = 5_000;
  * media time + the session's EFFECTIVE start (the server clamps near-end
  * anchors); direct play's offset is always 0.
  */
-export function PlayerProvider({ children }: { children: ReactNode }) {
+export function PlayerProvider({ children, viewerId }: { children: ReactNode; viewerId: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [activeItemId, setActiveItemId] = useState("");
@@ -104,10 +104,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     nextUpDurationMinutes,
     playbackState,
     playbackStateLoading,
+    playbackRevision,
     season,
     nextUpSeason,
     savePosition,
-  } = usePlayerData(activeItemId, partyId.length > 0);
+  } = usePlayerData(activeItemId, viewerId, partyId.length > 0);
 
   /* Profile-backed preferences; defaults mirror the registry before the query resolves. */
   const playerPrefs = usePlayerPreferences();
@@ -143,7 +144,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     refetch: refetchHls,
   } = useHlsSession(
     activeItemId,
-    startSeconds,
+    playbackStateLoading ? null : startSeconds,
     mode,
     partyId.length > 0,
     burnSubtitleId,
@@ -691,8 +692,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   ]);
 
   /* Resume per resume_behaviour: `ask` opens the dialog, `resume` starts at the
-     saved position, `restart` at 0. A launch hint wins over the state fetch,
-     which can be stale; waits for the mode because the seek target depends on it. */
+     saved position, `restart` at 0. A hint cannot override a newer snapshot. */
   useEffect(() => {
     if (!activeItemId || startSeconds !== null) return;
     if (mode === null) return;
@@ -701,7 +701,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (itemLoading || playbackStateLoading) return;
     const launch = takePlaybackLaunch(activeItemId);
     let position: number | null = null;
-    if (launch && launch.positionSeconds > 0) {
+    if (playbackRevision === 0 && launch && launch.positionSeconds > 0) {
       position = launch.positionSeconds;
     } else if (isResumable(playbackState ?? null)) {
       position = playbackState?.position_seconds ?? 0;
@@ -730,6 +730,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     itemLoading,
     playbackStateLoading,
     playbackState,
+    playbackRevision,
     partyActive,
     playerPrefs.resumeBehaviour,
     musicQueue,
@@ -787,11 +788,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /* Attach playback: direct (native + Range) or HLS (lazy transcode), once the resume choice and mode are decided. */
   usePlaybackAttach({
+    playbackSync: playbackRevision !== undefined,
     videoRef,
     hlsRef,
     activeItemId,
     mode,
-    startSeconds,
+    startSeconds: playbackStateLoading ? null : startSeconds,
     windowStartSeconds,
     setStartSeconds,
     hlsUrl,
@@ -861,6 +863,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [navigate, musicQueue, stepMusic]);
 
   useVideoEvents({
+    onPlaybackStart: savePosition.begin,
     videoRef,
     activeItemId,
     persistPosition: savePosition.mutate,
@@ -883,14 +886,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* Offline overlay from browser online/offline events; other network failures surface through error paths. */
   useEffect(() => {
     const onOffline = () => setOffline(true);
-    const onOnline = () => setOffline(false);
+    const onOnline = () => {
+      setOffline(false);
+      savePosition.retry();
+    };
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
     return () => {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
     };
-  }, []);
+  }, [savePosition]);
 
   useEffect(() => {
     const onChange = () => dispatch({ type: "fullscreen", isFullscreen: Boolean(document.fullscreenElement) });
@@ -898,7 +904,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, [dispatch]);
 
-  const { togglePlay, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
+  const { togglePlay: toggleMedia, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
     videoRef,
     stageRef,
     liveRef,
@@ -1014,8 +1020,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
   const partyReplay = useCallback(() => partySeekBy(-10), [partySeekBy]);
   const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (video?.paused && (video.ended || video.currentTime === 0)) savePosition.restart(false);
+    toggleMedia();
+  }, [savePosition, toggleMedia]);
+  const soloSeek = useCallback((seconds: number) => {
+    if (seconds === 0) savePosition.restart(playingRef.current);
+    seek(seconds);
+  }, [savePosition, seek]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
-  const seekAction = partyActive ? partySeek : seek;
+  const seekAction = partyActive ? partySeek : soloSeek;
   const seekExactAction = partyActive ? partySeek : seekExact;
   const seekByAction = partyActive ? partySeekBy : seekBy;
   const replayAction = partyActive ? partyReplay : replay;
@@ -1121,7 +1136,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     (partyActive
       ? // Party mode: nothing to render until the room's session arrives.
         activeItemId.length > 0 && party.session == null
-      : activeItemId.length > 0 && startSeconds === null && playbackStateLoading);
+      : !itemError && activeItemId.length > 0 && startSeconds === null && playbackStateLoading);
   const showChrome = !idle || !playing;
 
   // Window anchor for content time: 0 direct, effective start HLS, requested start remux.
@@ -1183,7 +1198,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         preparingStream,
         offline,
         idle,
-        videoError,
+        videoError: itemError ? strings.player.streamError : videoError,
         settingsOpen,
         settingsTab,
         chatOpen,
@@ -1247,7 +1262,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         refetchHls: () => {
           void refetchHls();
         },
-        dismissError,
+        dismissError: itemError ? () => void refetchItem() : dismissError,
         open: openVideo,
         leave,
         closeMini: requestCloseMini,
@@ -1272,7 +1287,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       qualityControllable, hdrToggleAvailable, effectiveHdrEnabled,
       hdrTransitioning, hdrKind, setHdrEnabled,
       playing, volume, muted, isFullscreen,
-      buffering, preparingStream, offline, idle, videoError, settingsOpen,
+      buffering, preparingStream, offline, idle, videoError, itemError, refetchItem, settingsOpen,
       settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, playback, chapters, showChrome, poke,
       togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,

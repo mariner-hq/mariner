@@ -322,7 +322,13 @@ impl PartyService {
 
     /// Remove a seat and broadcast the change, tearing the room down if it was
     /// the last; the connect gate shares this with `leave`.
-    async fn drop_seat(&self, party_id: &PartyId, user_id: &UserId, playback: &PlaybackService) {
+    async fn drop_seat(
+        &self,
+        party_id: &PartyId,
+        user_id: &UserId,
+        history: &Arc<playback::SeatHistory>,
+        playback: &PlaybackService,
+    ) {
         let room = match self.room(party_id).await {
             Ok(room) => room,
             Err(_) => return,
@@ -330,7 +336,7 @@ impl PartyService {
         let empty = {
             let mut party = room.lock().await;
             let before = party.seats.len();
-            party.seats.retain(|s| &s.user_id != user_id);
+            party.seats.retain(|s| !Arc::ptr_eq(&s.history, history));
             if party.seats.len() != before {
                 // The seat's bookkeeping dies with it, including the anti-flood
                 // clock, so a fast re-join is never throttled by a ghost entry.
@@ -589,6 +595,8 @@ impl PartyService {
             created_by_avatar_key: actor.avatar_key.clone(),
             state: PartyState::Lobby,
             seats: vec![Seat {
+                history: Arc::default(),
+                membership: Arc::default(),
                 user_id: actor.user_id.clone(),
                 is_admin: actor.is_admin,
                 restriction: actor.restriction.clone(),
@@ -794,6 +802,8 @@ impl PartyService {
             return Err(PartyError::PartyFull);
         }
         party.seats.push(Seat {
+            history: Arc::default(),
+            membership: Arc::default(),
             user_id: actor.user_id.clone(),
             is_admin: actor.is_admin,
             restriction: actor.restriction.clone(),
@@ -1377,21 +1387,27 @@ impl PartyService {
         user_id: &UserId,
         playback: &PlaybackService,
     ) -> bool {
+        self.connect_seat(party_id, user_id, playback)
+            .await
+            .is_some()
+    }
+
+    pub async fn connect_seat(
+        &self,
+        party_id: &PartyId,
+        user_id: &UserId,
+        playback: &PlaybackService,
+    ) -> Option<PartyConnection> {
         // Snapshot seat presence and the item under the lock; never await the DB
         // with the room locked.
-        let (seated, item_id) = {
-            let Ok(room) = self.room(party_id).await else {
-                return false;
-            };
+        let (history, item_id) = {
+            let room = self.room(party_id).await.ok()?;
             let party = room.lock().await;
             (
-                party.seats.iter().any(|s| &s.user_id == user_id),
+                Arc::clone(&party.seats.iter().find(|s| &s.user_id == user_id)?.history),
                 party.item_id.clone(),
             )
         };
-        if !seated {
-            return false;
-        }
         // A clean denial evicts the seat; a transient DB problem fails open,
         // since the connection is the seat's liveness signal.
         let entitled = match media_item::find_by_id(&self.pool, item_id).await {
@@ -1404,23 +1420,22 @@ impl PartyService {
             Err(e) => Self::entitlement_check_transient(&PartyError::from(e)),
         };
         if !entitled {
-            self.drop_seat(party_id, user_id, playback).await;
-            return false;
+            self.drop_seat(party_id, user_id, &history, playback).await;
+            return None;
         }
-        let Ok(room) = self.room(party_id).await else {
-            return false;
-        };
+        let room = self.room(party_id).await.ok()?;
         let snapshot = {
             let mut party = room.lock().await;
             let now = Instant::now();
             let was_connected = {
-                let Some(seat) = party.seats.iter_mut().find(|s| &s.user_id == user_id) else {
-                    return false;
-                };
+                let seat = party
+                    .seats
+                    .iter_mut()
+                    .find(|s| Arc::ptr_eq(&s.history, &history))?;
                 if seat.connections >= PARTY_MAX_CONNECTIONS_PER_SEAT {
                     // Per-seat connection bound: each open connection multiplies every
                     // broadcast for everyone, and legitimate multi-tab viewing is a handful.
-                    return false;
+                    return None;
                 }
                 let was_connected = seat.connected();
                 seat.connections = seat.connections.saturating_add(1);
@@ -1446,7 +1461,7 @@ impl PartyService {
         if let Some(snapshot) = snapshot {
             Self::begin_playback(playback, vec![snapshot]).await;
         }
-        true
+        Some(PartyConnection(history))
     }
 
     /// A party-SSE connection ended; the grace clock starts when the count hits
@@ -1456,6 +1471,17 @@ impl PartyService {
         party_id: &PartyId,
         user_id: &UserId,
         playback: &PlaybackService,
+    ) {
+        self.disconnect_seat(party_id, user_id, playback, None)
+            .await;
+    }
+
+    pub async fn disconnect_seat(
+        &self,
+        party_id: &PartyId,
+        user_id: &UserId,
+        playback: &PlaybackService,
+        connection: Option<PartyConnection>,
     ) {
         let Ok(room) = self.room(party_id).await else {
             return;
@@ -1467,6 +1493,9 @@ impl PartyService {
                 let Some(seat) = party.seats.iter_mut().find(|s| &s.user_id == user_id) else {
                     return;
                 };
+                if connection.is_some_and(|c| !Arc::ptr_eq(&seat.history, &c.0)) {
+                    return;
+                }
                 let was_connected = seat.connected();
                 seat.connections = seat.connections.saturating_sub(1);
                 if seat.connections == 0 {

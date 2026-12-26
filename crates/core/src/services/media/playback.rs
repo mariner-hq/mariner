@@ -16,7 +16,10 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 
 mod sync;
-pub use sync::{PlaybackIntent, PlaybackSync, SyncOutcome, SyncRequest};
+pub use sync::{
+    BATCH_LIMIT, PlaybackRevision, PlaybackSync, ProgressSample, SnapshotBatch, SyncOutcome,
+    SyncRequest,
+};
 
 /// A position at or above this fraction counts as completed — the usual
 /// credits-skipping convention, not 100%.
@@ -77,7 +80,85 @@ const MINT_POSITION_EPSILON: f64 = 10.0;
 /// Upper bound on the dedup map; stale entries are pruned past this.
 const MAX_MINT_ENTRIES: usize = 512;
 
+pub(crate) struct PartyCheckpoint<'a> {
+    pub user: &'a UserId,
+    pub item: &'a ItemId,
+    pub is_admin: bool,
+    pub restriction: Option<&'a ContentRestriction>,
+    pub expected: Option<i64>,
+    pub membership: &'a std::sync::Weak<()>,
+    pub anchor: bool,
+    pub sample: PlaybackSessionOptions,
+}
+
 impl PlaybackService {
+    /// The room clock owns a seat only until a different writer wins. A new
+    /// anchor preserves completion, but later ticks follow normal thresholds.
+    pub(crate) async fn party_checkpoint(
+        &self,
+        checkpoint: PartyCheckpoint<'_>,
+    ) -> Result<Option<i64>, ServiceError> {
+        let PartyCheckpoint {
+            user,
+            item,
+            is_admin,
+            restriction,
+            expected,
+            membership,
+            anchor,
+            sample,
+        } = checkpoint;
+        self.item_for_user(user, is_admin, item, restriction)
+            .await?;
+        let base = match expected {
+            Some(revision) => revision,
+            None if anchor => {
+                playback_state::snapshot(&self.pool, user, item)
+                    .await?
+                    .revision
+            }
+            None => return Ok(None),
+        };
+        // Check *after* observing the base: an already retired seat must not
+        // adopt a replacement's revision. Any replacement after this point
+        // competes against the fixed base via CAS. Leave saves use their
+        // previously owned revision and need no live membership.
+        if anchor && membership.upgrade().is_none() {
+            return Ok(None);
+        }
+        let params = if anchor {
+            UpsertPlaybackState {
+                user_id: user.clone(),
+                media_item_id: item.clone(),
+                position_seconds: sample.position_seconds,
+                duration_seconds: sample.duration_seconds,
+                completion: CompletionUpdate::Preserve,
+                updated_at: util::now_secs()?,
+            }
+        } else {
+            let Some(params) = self
+                .position_update(user, item, sample.position_seconds, sample.duration_seconds)
+                .await?
+            else {
+                return Ok(Some(base));
+            };
+            params
+        };
+        let applied = playback_state::compare_and_set(
+            self.wa()?,
+            playback_state::PlaybackMutation {
+                expected_revision: base,
+                receipt: None,
+                change: playback_state::PlaybackChange::Save {
+                    params,
+                    replay: false,
+                },
+            },
+        )
+        .await?;
+        Ok(applied.then(|| base + 1))
+    }
+
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -877,13 +958,12 @@ mod tests {
         // An offline rewatch may coalesce directly to a completion without
         // an intermediate progress write. Retrying it must not count twice.
         for expected in [SyncOutcome::Applied, SyncOutcome::Duplicate] {
-            let request = SyncRequest {
-                base_revision: Some(4),
-                mutation_id: "8a28342c-21b9-4ad3-93ca-3bc551016f54".into(),
-                intent: PlaybackIntent::Replay,
-                position_seconds: Some(950.0),
-                duration_seconds: Some(DURATION),
-            };
+            let request = SyncRequest::Replay(
+                crate::PlaybackMutationId::parse_str("8a28342c-21b9-4ad3-93ca-3bc551016f54")
+                    .unwrap(),
+                PlaybackRevision::new(4).unwrap(),
+                ProgressSample::new(950.0, DURATION).unwrap(),
+            );
             let response = service
                 .reconcile(
                     ctx.user_id.clone(),
@@ -1829,13 +1909,12 @@ mod tests {
         let item = insert_movie_item(&ctx.handle, ctx.t, "restart_sync").await;
         let other = test_support::seed_user(&ctx.handle, "second", true).await;
         let request = || {
-            Some(SyncRequest {
-                base_revision: Some(0),
-                mutation_id: "cf088396-c393-49ef-a278-bf072c34974c".into(),
-                intent: PlaybackIntent::Progress,
-                position_seconds: Some(95.0),
-                duration_seconds: Some(100.0),
-            })
+            Some(SyncRequest::Progress(
+                crate::PlaybackMutationId::parse_str("cf088396-c393-49ef-a278-bf072c34974c")
+                    .unwrap(),
+                Some(PlaybackRevision::new(0).unwrap()),
+                ProgressSample::new(95.0, 100.0).unwrap(),
+            ))
         };
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let result = service

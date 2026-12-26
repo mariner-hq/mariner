@@ -1,3 +1,4 @@
+import { snapshot } from "./playback-snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, useRef } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -160,8 +161,8 @@ function setupApi() {
   api("subtitles.items.subtitles.get").mockResolvedValue(apiOk([]));
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_state.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-  api("playback.items.playback_state.put").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.playback_sync.get").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   api("party.parties.getById.get").mockResolvedValue(apiOk(partyDetail()));
   api("party.parties.leave.post").mockResolvedValue({ data: undefined, error: undefined });
   api("party.parties.control.post").mockResolvedValue({ data: undefined, error: undefined });
@@ -195,7 +196,7 @@ function renderPartyPlayer(partyId: string) {
   }
   const rootRoute = createRootRoute({
     component: () => (
-      <PlayerProvider>
+      <PlayerProvider viewerId="viewer">
         <Outlet />
       </PlayerProvider>
     ),
@@ -283,7 +284,7 @@ describe("player party mode", () => {
     });
     unmount();
 
-    expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+    expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalled();
   });
 
   it("attaches to the party's shared session and never mints a solo session", async () => {

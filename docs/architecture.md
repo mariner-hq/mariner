@@ -836,7 +836,23 @@ erDiagram
   receipt in one transaction. Reads pair the fence and state in one snapshot.
   A retry after another write conflicts; neither wall time nor the largest
   position orders offline changes. Reopening a completion requires an explicit
-  replay based on that completion. See the playback tag in OpenAPI.
+  replay based on that completion. A bounded batch joins viewer grants, item
+  and show restrictions, state and revision in one statement. An unavailable
+  snapshot conveys no history information. The web player binds each launch
+  to the authenticated account and discovery revision, serializes immutable
+  mutations, and stops saving on conflict or lost access. On transport
+  failure it retains the ambiguous command and latest sample in memory;
+  later ticks or reconnect retry the same identity before advancing.
+  A v1 snapshot keeps unknown-duration anchors as non-null 0/0 states,
+  resets out-of-range positions to zero, and never derives completion
+  from the ratio. This does not rewrite legacy history.
+  After discovery, `playback_sync=true` prevents authenticated stream GETs
+  (including ranges) and HLS mints from creating legacy anchors. Party seats
+  maintain independent conditional checkpoints in capture order. Unmodified
+  legacy clients still write unconditionally; their intent cannot be inferred.
+  Browser teardown saves are best effort: a queued final sample may not run
+  if the page dies before the outstanding acknowledgement arrives.
+  See the playback tag in OpenAPI.
 - **One compound listing engine (ADR-070):** every media listing is
   `crates/db/src/models/browse_query/` compiled into one items ∪ shows predicate --
   `BrowseService::query_entries`/`count_entries` for pages and totals,

@@ -402,12 +402,14 @@ pub async fn party_events(
     let user_id = auth.id();
     // Membership gate and reconnect signal in one call: `false` means no seat
     // or no room → 404, the same no-existence-leak stance as the HLS gate.
-    if !party.note_connect(&party_id, &user_id, &playback).await {
+    let Some(connection) = party.connect_seat(&party_id, &user_id, &playback).await else {
         return Err(ApiError::NotFound("party not found".into()));
-    }
+    };
     let Some(rx) = party.room_receiver(&party_id).await else {
         // The room was torn down between the connect and the subscribe.
-        party.note_disconnect(&party_id, &user_id, &playback).await;
+        party
+            .disconnect_seat(&party_id, &user_id, &playback, Some(connection))
+            .await;
         return Err(ApiError::NotFound("party not found".into()));
     };
     Ok(Sse::new(PartyEventStream::new(
@@ -416,6 +418,7 @@ pub async fn party_events(
         playback,
         party_id,
         user_id,
+        connection,
         app.shutdown.clone(),
     ))
     .keep_alive(KeepAlive::default()))
@@ -436,6 +439,7 @@ pub struct PartyEventStream {
 }
 
 struct PartyCleanup {
+    connection: mariner_core::services::party::PartyConnection,
     party: PartyService,
     playback: PlaybackService,
     party_id: PartyId,
@@ -449,6 +453,7 @@ impl PartyEventStream {
         playback: PlaybackService,
         party_id: PartyId,
         user_id: UserId,
+        connection: mariner_core::services::party::PartyConnection,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> Self {
         // The broadcast sender outlives a seat, so every eviction is checked
@@ -458,6 +463,7 @@ impl PartyEventStream {
         let stream_party_id = party_id.clone();
         let stream_user_id = user_id.clone();
         let cleanup = Arc::new(std::sync::Mutex::new(Some(PartyCleanup {
+            connection,
             party,
             playback,
             party_id,
@@ -487,7 +493,7 @@ impl PartyEventStream {
                                 .take();
                             if let Some(c) = pending {
                                 c.party
-                                    .note_disconnect(&c.party_id, &c.user_id, &c.playback)
+                                    .disconnect_seat(&c.party_id, &c.user_id, &c.playback,Some(c.connection))
                                     .await;
                             }
                             return None;
@@ -544,7 +550,12 @@ impl Drop for PartyEventStream {
             tokio::spawn(async move {
                 cleanup
                     .party
-                    .note_disconnect(&cleanup.party_id, &cleanup.user_id, &cleanup.playback)
+                    .disconnect_seat(
+                        &cleanup.party_id,
+                        &cleanup.user_id,
+                        &cleanup.playback,
+                        Some(cleanup.connection),
+                    )
                     .await;
             });
         }

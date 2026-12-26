@@ -2,52 +2,92 @@
 use super::{
     ContentRestriction, ItemId, ModelError, PlaybackService, PlaybackState, ServiceError, UserId,
 };
+use crate::PlaybackMutationId;
 use mariner_db::models::playback_state::{
     self, PlaybackChange, PlaybackMutation, PlaybackSnapshot,
 };
+use std::collections::HashSet;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaybackIntent {
-    Progress,
-    Replay,
-    Reset,
+pub const BATCH_LIMIT: usize = 50;
+
+pub struct SnapshotBatch(Vec<ItemId>);
+
+impl SnapshotBatch {
+    pub fn new(ids: Vec<ItemId>) -> Result<Self, ModelError> {
+        if !(1..=BATCH_LIMIT).contains(&ids.len())
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+        {
+            return Err(ModelError::InvalidModel(
+                "expected 1..50 distinct media item IDs",
+            ));
+        }
+        Ok(Self(ids))
+    }
 }
 
-pub struct SyncRequest {
-    pub base_revision: Option<i64>,
-    pub mutation_id: String,
-    pub intent: PlaybackIntent,
-    pub position_seconds: Option<f64>,
-    pub duration_seconds: Option<f64>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaybackRevision(i64);
+
+impl PlaybackRevision {
+    pub fn new(value: i64) -> Result<Self, ModelError> {
+        if value < 0 {
+            return Err(ModelError::InvalidModel("negative playback revision"));
+        }
+        Ok(Self(value))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressSample {
+    position: f64,
+    duration: f64,
+}
+
+impl ProgressSample {
+    pub const LIMIT: f64 = 31_536_000.0;
+
+    pub fn new(position: f64, duration: f64) -> Result<Self, ModelError> {
+        if !(0.0..=Self::LIMIT).contains(&position) || !(duration > 0.0 && duration <= Self::LIMIT)
+        {
+            return Err(ModelError::InvalidModel("invalid playback sync seconds"));
+        }
+        Ok(Self { position, duration })
+    }
+}
+
+pub enum SyncRequest {
+    Progress(PlaybackMutationId, Option<PlaybackRevision>, ProgressSample),
+    Replay(PlaybackMutationId, PlaybackRevision, ProgressSample),
+    Reset(PlaybackMutationId, PlaybackRevision),
 }
 
 impl SyncRequest {
     /// Canonical UUID and exact input bits, before clamping or probe substitution.
-    fn receipt(&self, id: uuid::Uuid) -> Result<String, ModelError> {
-        const LIMIT: f64 = 31_536_000.0;
-        if self.base_revision.is_some_and(|base| base < 0) {
-            return Err(ModelError::InvalidModel("negative playback revision"));
-        }
-        let kind = match self.intent {
-            PlaybackIntent::Progress => "progress",
-            PlaybackIntent::Replay => "replay",
-            PlaybackIntent::Reset => "reset",
+    fn receipt(&self) -> (&PlaybackMutationId, String) {
+        let (id, base, kind, sample) = match self {
+            Self::Reset(id, base) => return (id, format!("{id}:{}:reset", base.0)),
+            Self::Progress(id, base, sample) => (id, *base, "progress", sample),
+            Self::Replay(id, base, sample) => (id, Some(*base), "replay", sample),
         };
-        let base = self
-            .base_revision
-            .map_or_else(|| "-".into(), |v| v.to_string());
-        match (self.intent, self.position_seconds, self.duration_seconds) {
-            (PlaybackIntent::Reset, None, None) => Ok(format!("{id}:{base}:{kind}")),
-            (PlaybackIntent::Progress | PlaybackIntent::Replay, Some(p), Some(d))
-                if (0.0..=LIMIT).contains(&p) && d > 0.0 && d <= LIMIT =>
-            {
-                Ok(format!(
-                    "{id}:{base}:{kind}:{}:{}",
-                    p.to_bits(),
-                    d.to_bits()
-                ))
+        let base = base.map_or_else(|| "-".into(), |v| v.0.to_string());
+        (
+            id,
+            format!(
+                "{id}:{base}:{kind}:{}:{}",
+                sample.position.to_bits(),
+                sample.duration.to_bits()
+            ),
+        )
+    }
+
+    fn matches(&self, snapshot: &PlaybackSnapshot) -> bool {
+        let completed = snapshot.state.as_ref().is_some_and(|s| s.completed);
+        match self {
+            Self::Progress(_, base, _) => {
+                !completed && base.map_or(0, |v| v.0) == snapshot.revision
             }
-            _ => Err(ModelError::InvalidModel("invalid playback sync seconds")),
+            Self::Replay(_, base, _) => completed && base.0 == snapshot.revision,
+            Self::Reset(_, base) => base.0 == snapshot.revision,
         }
     }
 }
@@ -78,6 +118,28 @@ impl PlaybackSync {
 }
 
 impl PlaybackService {
+    pub async fn snapshots(
+        &self,
+        user: UserId,
+        batch: SnapshotBatch,
+        is_admin: bool,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<Vec<(ItemId, Option<PlaybackSync>)>, ServiceError> {
+        let mut visible =
+            playback_state::visible_snapshots(&self.pool, &user, &batch.0, is_admin, restriction)
+                .await?;
+        Ok(batch
+            .0
+            .into_iter()
+            .map(|id| {
+                let sync = visible
+                    .remove(&id)
+                    .map(|s| PlaybackSync::from_snapshot(s, SyncOutcome::Current));
+                (id, sync)
+            })
+            .collect())
+    }
+
     pub async fn reconcile(
         &self,
         user: UserId,
@@ -96,11 +158,9 @@ impl PlaybackService {
         let Some(request) = request else {
             return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::Current));
         };
-        let id = uuid::Uuid::parse_str(&request.mutation_id)
-            .map_err(|_| ModelError::InvalidModel("invalid mutation_id UUID"))?;
-        let receipt = request.receipt(id)?;
+        let (id, receipt) = request.receipt();
         if let Some(last) = &before.receipt
-            && last.starts_with(&id.to_string())
+            && last.starts_with(id.as_str())
         {
             let outcome = if last == &receipt {
                 SyncOutcome::Duplicate
@@ -109,31 +169,28 @@ impl PlaybackService {
             };
             return Ok(PlaybackSync::from_snapshot(before, outcome));
         }
-        let completed = before.state.as_ref().is_some_and(|s| s.completed);
-        let allowed = match request.intent {
-            PlaybackIntent::Progress => !completed,
-            PlaybackIntent::Replay => completed,
-            PlaybackIntent::Reset => request.base_revision.is_some(),
-        };
-        if !allowed || request.base_revision.unwrap_or(0) != before.revision {
+        if !request.matches(&before) {
             return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::Conflict));
         }
-        let change = match (request.position_seconds, request.duration_seconds) {
-            (Some(p), Some(d)) => {
-                let Some(params) = self.position_update(&user, &item, p, d).await? else {
+        let change = match request {
+            SyncRequest::Progress(_, _, sample) | SyncRequest::Replay(_, _, sample) => {
+                let Some(params) = self
+                    .position_update(&user, &item, sample.position, sample.duration)
+                    .await?
+                else {
                     return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::BelowFloor));
                 };
                 PlaybackChange::Save {
                     params,
-                    replay: request.intent == PlaybackIntent::Replay,
+                    replay: matches!(request, SyncRequest::Replay(..)),
                 }
             }
-            _ => PlaybackChange::Reset(user.clone(), item.clone()),
+            SyncRequest::Reset(..) => PlaybackChange::Reset(user.clone(), item.clone()),
         };
         let mutation = PlaybackMutation {
             expected_revision: before.revision,
             // Retain the identity to distinguish a concurrent retry from another writer.
-            receipt: receipt.clone(),
+            receipt: Some(receipt.clone()),
             change,
         };
         let applied = playback_state::compare_and_set(self.wa()?, mutation).await?;

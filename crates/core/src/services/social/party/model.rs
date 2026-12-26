@@ -55,6 +55,9 @@ pub struct PartyChatMessage {
 /// One seat = one user. A user holds at most one seat per party.
 #[derive(Clone)]
 pub struct Seat {
+    pub(super) history: Arc<playback::SeatHistory>,
+    /// Only the seated viewer owns this lifetime, never a delayed callback.
+    pub(super) membership: Arc<()>,
     pub user_id: UserId,
     /// Viewer entitlement snapshot at create/join for server-side playback
     /// status writes. Deliberately bounded staleness: reconnect and the sweep

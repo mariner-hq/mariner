@@ -760,6 +760,21 @@ async fn restricted_item_playback_state_is_blocked() {
     let app = app(state);
 
     let sync = format!("/api/v1/items/{restricted_id}/playback-sync");
+    let response = app
+        .clone()
+        .oneshot(request_json(
+            "POST",
+            "/api/v1/playback-sync/snapshots",
+            &kid_token,
+            json!({"item_ids":[restricted_id]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        crate::test_helpers::body_json(response).await["items"][0],
+        json!({"media_item_id":restricted_id,"snapshot":null})
+    );
     for req in [
         request("GET", &sync, &kid_token),
         request_json(

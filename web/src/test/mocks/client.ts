@@ -131,6 +131,7 @@ export function createClientMockShape() {
       continue_watching: { get: apiFn() },
       items: {
         next_up: { get: apiFn() },
+        playback_sync: { get: apiFn(), put: apiFn() },
         playback_state: {
           get: apiFn(),
           put: apiFn(),

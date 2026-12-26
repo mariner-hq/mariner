@@ -21,7 +21,7 @@ pub enum PlaybackChange {
 #[derive(Debug)]
 pub struct PlaybackMutation {
     pub expected_revision: i64,
-    pub receipt: String,
+    pub receipt: Option<String>,
     pub change: PlaybackChange,
 }
 

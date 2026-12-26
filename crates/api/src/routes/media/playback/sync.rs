@@ -1,61 +1,146 @@
 use super::{
     ApiError, AuthUser, IntoResponse, ItemId, Json, Path, PlaybackService, State, restriction,
 };
-use crate::routes::dto::PlaybackSyncResponse;
+use crate::routes::dto::{PlaybackSnapshotsResponse, PlaybackSyncResponse};
 use axum::http::header;
-use mariner_core::services::playback::{PlaybackIntent, SyncRequest};
+use mariner_core::PlaybackMutationId;
+use mariner_core::services::playback::{
+    PlaybackRevision, ProgressSample, SnapshotBatch, SyncRequest,
+};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 pub fn router() -> axum::Router<crate::AppState> {
-    axum::Router::new().route(
-        "/api/v1/items/:id/playback-sync",
-        axum::routing::get(get_playback_sync)
-            .put(put_playback_sync)
-            .layer(axum::extract::DefaultBodyLimit::max(4096)),
-    )
+    axum::Router::new()
+        .route(
+            "/api/v1/playback-sync/snapshots",
+            axum::routing::post(playback_snapshots),
+        )
+        .route(
+            "/api/v1/items/:id/playback-sync",
+            axum::routing::get(get_playback_sync).put(put_playback_sync),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(4096))
 }
 
 #[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PlaybackSyncIntent {
-    Progress,
-    Replay,
-    Reset,
+#[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlaybackSyncRequest {
+    Progress {
+        #[schema(format = "uuid")]
+        expected_viewer: Option<String>,
+        #[schema(format = "uuid")]
+        mutation_id: String,
+        /// Omit only on a never-recorded item.
+        #[schema(minimum = 0)]
+        base_revision: Option<i64>,
+        #[schema(minimum = 0, maximum = 31536000)]
+        position_seconds: f64,
+        #[schema(exclusive_minimum = 0, maximum = 31536000)]
+        duration_seconds: f64,
+    },
+    Replay {
+        #[schema(format = "uuid")]
+        expected_viewer: Option<String>,
+        #[schema(format = "uuid")]
+        mutation_id: String,
+        #[schema(minimum = 0)]
+        base_revision: i64,
+        #[schema(minimum = 0, maximum = 31536000)]
+        position_seconds: f64,
+        #[schema(exclusive_minimum = 0, maximum = 31536000)]
+        duration_seconds: f64,
+    },
+    Reset {
+        #[schema(format = "uuid")]
+        expected_viewer: Option<String>,
+        #[schema(format = "uuid")]
+        mutation_id: String,
+        #[schema(minimum = 0)]
+        base_revision: i64,
+    },
+}
+
+impl TryFrom<PlaybackSyncRequest> for SyncRequest {
+    type Error = ApiError;
+    fn try_from(body: PlaybackSyncRequest) -> Result<Self, Self::Error> {
+        Ok(match body {
+            PlaybackSyncRequest::Progress {
+                mutation_id,
+                base_revision,
+                position_seconds,
+                duration_seconds,
+                ..
+            } => SyncRequest::Progress(
+                PlaybackMutationId::parse_str(&mutation_id)?,
+                base_revision.map(PlaybackRevision::new).transpose()?,
+                ProgressSample::new(position_seconds, duration_seconds)?,
+            ),
+            PlaybackSyncRequest::Replay {
+                mutation_id,
+                base_revision,
+                position_seconds,
+                duration_seconds,
+                ..
+            } => SyncRequest::Replay(
+                PlaybackMutationId::parse_str(&mutation_id)?,
+                PlaybackRevision::new(base_revision)?,
+                ProgressSample::new(position_seconds, duration_seconds)?,
+            ),
+            PlaybackSyncRequest::Reset {
+                mutation_id,
+                base_revision,
+                ..
+            } => SyncRequest::Reset(
+                PlaybackMutationId::parse_str(&mutation_id)?,
+                PlaybackRevision::new(base_revision)?,
+            ),
+        })
+    }
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PlaybackSyncRequest {
-    /// Omit only for progress on a never-recorded item.
-    #[schema(minimum = 0)]
-    pub base_revision: Option<i64>,
-    /// Fresh UUID per immutable mutation. Retry with exactly the same inputs.
-    #[schema(format = "uuid")]
-    pub mutation_id: String,
-    pub intent: PlaybackSyncIntent,
-    /// Required for progress and replay; omit for reset.
-    #[schema(minimum = 0, maximum = 31536000)]
-    pub position_seconds: Option<f64>,
-    /// Required for progress and replay; omit for reset.
-    #[schema(exclusive_minimum = 0, maximum = 31536000)]
-    pub duration_seconds: Option<f64>,
+pub struct PlaybackSnapshotsRequest {
+    /// Distinct media UUIDs; alternate spellings of the same UUID count as duplicates.
+    #[schema(min_items = 1, max_items = 50)]
+    pub item_ids: Vec<String>,
 }
 
-impl From<PlaybackSyncRequest> for SyncRequest {
-    fn from(body: PlaybackSyncRequest) -> Self {
-        Self {
-            base_revision: body.base_revision,
-            mutation_id: body.mutation_id,
-            intent: match body.intent {
-                PlaybackSyncIntent::Progress => PlaybackIntent::Progress,
-                PlaybackSyncIntent::Replay => PlaybackIntent::Replay,
-                PlaybackSyncIntent::Reset => PlaybackIntent::Reset,
-            },
-            position_seconds: body.position_seconds,
-            duration_seconds: body.duration_seconds,
-        }
-    }
+/// Read a single consistent snapshot in request order. Null snapshot means missing or
+/// inaccessible; only a non-null snapshot with null state indicates absent history.
+#[utoipa::path(
+    post, path = "/api/v1/playback-sync/snapshots", request_body = PlaybackSnapshotsRequest,
+    responses(
+        (status = 200, description = "Ordered viewer snapshots", body = PlaybackSnapshotsResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 413, description = "Body exceeds 4096 bytes"),
+        (status = 422, description = "Expected 1..50 distinct media UUIDs"),
+    ), tag = "playback"
+)]
+pub async fn playback_snapshots(
+    State(playback): State<PlaybackService>,
+    auth: AuthUser,
+    Json(body): Json<PlaybackSnapshotsRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let batch = SnapshotBatch::new(
+        body.item_ids
+            .iter()
+            .map(|id| ItemId::parse_str(id))
+            .collect::<Result<_, _>>()?,
+    )?;
+    let rows = playback
+        .snapshots(
+            auth.id(),
+            batch,
+            auth.is_admin(),
+            restriction(&auth).as_ref(),
+        )
+        .await?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(PlaybackSnapshotsResponse::from_snapshots(rows, &auth.id())),
+    ))
 }
 
 /// Discover playback sync by reading an accessible item: version 1, outcome `current`.
@@ -79,7 +164,10 @@ pub async fn get_playback_sync(
 }
 
 /// Save against the observed revision. Progress cannot undo completion: use replay
-/// against a known completion or reset to clear history. Probed duration wins;
+/// against a known completion. Explicit reset deletes the entire watch history for this
+/// item, including play count and statistics, retaining a revision tombstone. Never
+/// reset on ordinary restart or download removal. Use a fresh mutation UUID per
+/// immutable request and retry with exactly the same payload. Probed duration wins;
 /// below 5% is ignored, at least 95% completes. An identical last accepted mutation
 /// returns duplicate; stale or unsafe writes return conflict. Consume the returned
 /// snapshot, never rebase an obsolete mutation. Ordering ignores device clocks.
@@ -89,6 +177,7 @@ pub async fn get_playback_sync(
     request_body = PlaybackSyncRequest,
     responses(
         (status = 200, description = "Applied, duplicate, conflict or below_floor", body = PlaybackSyncResponse),
+        (status = 409, description = "expected_viewer differs from authenticated account. Discard this session; do not retry."),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Missing or inaccessible item"),
         (status = 413, description = "Body exceeds 4096 bytes"),
@@ -101,7 +190,23 @@ pub async fn put_playback_sync(
     Path(id): Path<String>,
     Json(body): Json<PlaybackSyncRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    reconcile(playback, auth, id, Some(body.into())).await
+    let expected = match &body {
+        PlaybackSyncRequest::Progress {
+            expected_viewer, ..
+        }
+        | PlaybackSyncRequest::Replay {
+            expected_viewer, ..
+        }
+        | PlaybackSyncRequest::Reset {
+            expected_viewer, ..
+        } => expected_viewer,
+    };
+    if let Some(viewer) = expected
+        && mariner_core::UserId::parse_str(viewer)? != auth.id()
+    {
+        return Err(ApiError::Conflict("playback viewer changed".into()));
+    }
+    reconcile(playback, auth, id, Some(body.try_into()?)).await
 }
 
 async fn reconcile(
@@ -120,7 +225,7 @@ async fn reconcile(
         )
         .await?;
     Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(PlaybackSyncResponse::from_sync(&sync)),
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(PlaybackSyncResponse::from_sync(&sync, &auth.id())),
     ))
 }

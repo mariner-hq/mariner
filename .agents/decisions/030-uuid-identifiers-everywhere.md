@@ -56,6 +56,10 @@ enforced_by:
 
 ## Amendments
 
+- 2026-12-26 — `playback_sync` uses the composite UUID primary key
+  `(user_id, media_item_id)` WITHOUT ROWID. A revision fence has no independent
+  identity. Its optional last mutation UUID identifies a retry, not an entity.
+
 - 2026-09-02 — `marker_analysis` composite-PK exception.
 - 2026-10-03 — the newtype count changed (38); the rule is unchanged.
 - 2026-10-04 — newtypes moved to `mariner-types`.
