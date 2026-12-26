@@ -70,11 +70,12 @@ export function usePlayerSession({
   const dismissError = useCallback(() => {
     dispatch({ type: "dismissError" });
     if (mode === "direct" || mode === "remux") {
+      autoPlayRef.current = true;
       fallbackToHls();
       return;
     }
     void refetchHls();
-  }, [dispatch, mode, fallbackToHls, refetchHls]);
+  }, [dispatch, mode, autoPlayRef, fallbackToHls, refetchHls]);
 
   const open = useCallback(
     (itemId: string) => {

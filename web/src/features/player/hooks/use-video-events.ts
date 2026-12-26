@@ -128,6 +128,9 @@ export function useVideoEvents({
           pendingSeekRef.current = null;
         }
         if (autoPlayRef.current) {
+          // canplay repeats after seeks and stalls. Consume this source's start
+          // request even if play() rejects; only a new gesture should retry it.
+          autoPlayRef.current = false;
           void attemptPlay(video)?.catch(() => {
             // Autoplay blocked (or not ready yet) — the play button stays visible.
           });

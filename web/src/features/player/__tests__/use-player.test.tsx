@@ -528,6 +528,56 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(playSpy).toHaveBeenCalled());
   });
 
+  it.each(["direct", "remux"])("keeps %s paused through a keyboard seek and rebuffer", async (mode) => {
+    setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      mode === "direct" || probe.startsWith("video/mp4") ? "probably" : "",
+    );
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe(mode));
+    const video = videoEl();
+    let paused = true;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    Object.defineProperty(video, "buffered", { value: { length: 1, end: () => 120 } });
+    playSpy.mockImplementation(() => {
+      paused = false;
+      fireEvent.play(video);
+      return Promise.resolve();
+    });
+    vi.mocked(video.pause).mockImplementation(() => {
+      paused = true;
+      fireEvent.pause(video);
+    });
+    fireEvent.canPlay(video);
+    expect(video.paused).toBe(false);
+    setMediaState(2590, 53);
+    fireEvent.keyDown(window, { key: " " });
+    expect(video.paused).toBe(true);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(video.currentTime).toBe(63);
+    fireEvent.seeked(video);
+    fireEvent.canPlay(video);
+    fireEvent.waiting(video);
+    fireEvent.canPlay(video);
+    expect(video.paused).toBe(true);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: " " });
+    expect(video.paused).toBe(false);
+  });
+
+  it("does not retry blocked direct autoplay on later readiness events", async () => {
+    setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    playSpy.mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    fireEvent.canPlay(videoEl());
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: " " });
+    expect(playSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("resumes in direct mode by seeking the element once metadata arrives", async () => {
     const api = setupApi();
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
@@ -689,6 +739,9 @@ describe("PlayerProvider", () => {
     // by it, and the seek bar is inert until the file finalizes.
     expect(resultRef.current?.sessionStart).toBe(754);
     expect(resultRef.current?.seekingDisabled).toBe(true);
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledOnce();
+    fireEvent.play(videoEl());
     setMediaState(2_590, 46); // media 46 = content 800
     await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
 
@@ -696,8 +749,11 @@ describe("PlayerProvider", () => {
     // restores the media position through the pendingSeek machinery.
     await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 5_000 });
     await waitFor(() => expect(videoEl().src).toContain("final=1"));
+    fireEvent.pause(videoEl()); // unloading the growing source
     fireEvent(videoEl(), new Event("canplay"));
     expect(videoEl().currentTime).toBe(46);
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
   it("position ticks re-render only the telemetry context, not the chrome", async () => {
@@ -970,7 +1026,11 @@ describe("PlayerProvider", () => {
       expect.objectContaining({ start_seconds: 0 }),
     );
 
+    const firstHls = hlsMockRef.current;
+    fireEvent.play(videoEl());
     setMediaState(120, 100); // window edge = 120s
+    fireEvent.pause(videoEl());
+    playSpy.mockClear();
     act(() => {
       resultRef.current?.actions.seek(2_000);
     });
@@ -988,6 +1048,10 @@ describe("PlayerProvider", () => {
         { keepalive: true },
       ),
     );
+    await waitFor(() => expect(hlsMockRef.current).not.toBe(firstHls));
+    await waitForHls(resultRef);
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).not.toHaveBeenCalled();
   });
 
   it("exposes quality tiers from the session's ladder before the manifest parses", async () => {
@@ -1067,6 +1131,8 @@ describe("PlayerProvider", () => {
     });
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledOnce();
     fireEvent(videoEl(), new Event("error"));
     await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
 
@@ -1080,6 +1146,7 @@ describe("PlayerProvider", () => {
     await waitForHls(resultRef);
     expect(resultRef.current?.state.videoError).toBeNull();
     expect(hlsMockRef.current?.loadSource).toHaveBeenCalled();
+    expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
   it("saves the position on the playing → paused transition in content time", async () => {

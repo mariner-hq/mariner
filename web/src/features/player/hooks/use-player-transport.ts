@@ -49,13 +49,16 @@ export function usePlayerTransport({
     if (video.paused) {
       void attemptPlay(video)?.catch(() => {});
     } else {
+      // A user pause supersedes a pending start, even before first readiness.
+      // A pause event from unloading a replaced source must not do that.
+      autoPlayRef.current = false;
       try {
         video.pause();
       } catch {
         // jsdom's media element has no pause() implementation.
       }
     }
-  }, [videoRef]);
+  }, [videoRef, autoPlayRef]);
 
   /**
    * Shared seek core. `exact = false` (scrub/arrow keys) tolerates a small band
