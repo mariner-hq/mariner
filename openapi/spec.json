@@ -8281,6 +8281,16 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "Failed to initialize the connection; retry the handshake",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }

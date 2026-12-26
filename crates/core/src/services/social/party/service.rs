@@ -1379,18 +1379,21 @@ impl PartyService {
         Ok(())
     }
 
-    /// A party-SSE connection established for a seated user — the seat's reconnect
-    /// signal. Returns false (the route 404s) when the user has no seat, the room
-    /// is gone, or their ongoing access lapsed.
+    /// Boolean compatibility wrapper for callers that only need liveness.
+    /// HTTP handshakes use `connect_seat` to distinguish denial from failure.
     pub async fn note_connect(
         &self,
         party_id: &PartyId,
         user_id: &UserId,
         playback: &PlaybackService,
     ) -> bool {
-        self.connect_seat(party_id, user_id, playback)
-            .await
-            .is_some()
+        match self.connect_seat(party_id, user_id, playback).await {
+            Ok(connection) => connection.is_some(),
+            Err(error) => {
+                tracing::debug!(%party_id, %user_id, %error, "party connection failed");
+                false
+            }
+        }
     }
 
     pub async fn connect_seat(
@@ -1398,16 +1401,16 @@ impl PartyService {
         party_id: &PartyId,
         user_id: &UserId,
         playback: &PlaybackService,
-    ) -> Option<PartyConnection> {
+    ) -> Result<Option<PartyConnection>, PartyError> {
         // Snapshot seat presence and the item under the lock; never await the DB
         // with the room locked.
         let (history, item_id) = {
-            let room = self.room(party_id).await.ok()?;
+            let room = self.room(party_id).await?;
             let party = room.lock().await;
-            (
-                Arc::clone(&party.seats.iter().find(|s| &s.user_id == user_id)?.history),
-                party.item_id.clone(),
-            )
+            let Some(seat) = party.seats.iter().find(|s| &s.user_id == user_id) else {
+                return Ok(None);
+            };
+            (Arc::clone(&seat.history), party.item_id.clone())
         };
         // A clean denial evicts the seat; a transient DB problem fails open,
         // since the connection is the seat's liveness signal.
@@ -1422,21 +1425,24 @@ impl PartyService {
         };
         if !entitled {
             self.drop_seat(party_id, user_id, &history, playback).await;
-            return None;
+            return Ok(None);
         }
-        let room = self.room(party_id).await.ok()?;
+        let room = self.room(party_id).await?;
         let snapshot = {
             let mut party = Self::prepare_connection(&room, &history, user_id, playback).await?;
             let now = Instant::now();
             let was_connected = {
-                let seat = party
+                let Some(seat) = party
                     .seats
                     .iter_mut()
-                    .find(|s| Arc::ptr_eq(&s.history, &history))?;
+                    .find(|s| Arc::ptr_eq(&s.history, &history))
+                else {
+                    return Ok(None);
+                };
                 if seat.connections >= PARTY_MAX_CONNECTIONS_PER_SEAT {
                     // Per-seat connection bound: each open connection multiplies every
                     // broadcast for everyone, and legitimate multi-tab viewing is a handful.
-                    return None;
+                    return Ok(None);
                 }
                 let was_connected = seat.connected();
                 seat.connections = seat.connections.saturating_add(1);
@@ -1462,7 +1468,7 @@ impl PartyService {
         if let Some(snapshot) = snapshot {
             Self::begin_playback(playback, vec![snapshot]).await;
         }
-        Some(PartyConnection(history))
+        Ok(Some(PartyConnection(history)))
     }
 
     /// A party-SSE connection ended; the grace clock starts when the count hits

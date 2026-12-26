@@ -207,16 +207,18 @@ impl PartyService {
         history: &Arc<SeatHistory>,
         user: &UserId,
         playback: &PlaybackService,
-    ) -> Option<MutexGuard<'a, Party>> {
+    ) -> Result<MutexGuard<'a, Party>, PartyError> {
         let party = room.lock().await;
         if party.state == PartyState::Lobby || history.initial.get().is_some() {
-            return Some(party);
+            return Ok(party);
         }
         let item = party.item_id.clone();
         drop(party);
-        let base = playback.party_base(user, &item).await.ok()?;
+        let base = playback.party_base(user, &item).await?;
         let party = room.lock().await;
-        let session = party.session.as_ref()?;
+        let session = party.session.as_ref().ok_or_else(|| {
+            PartyError::Internal("live party missing playback session".to_owned())
+        })?;
         history.initial.get_or_init(|| Initial {
             base,
             anchor: PlaybackSessionOptions {
@@ -224,7 +226,7 @@ impl PartyService {
                 duration_seconds: party.duration_seconds,
             },
         });
-        Some(party)
+        Ok(party)
     }
 
     /// Snapshot every currently connected seat at `now`; empty unless Live.

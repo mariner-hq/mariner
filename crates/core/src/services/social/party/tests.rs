@@ -3082,6 +3082,7 @@ async fn party_seat_fences_out_of_order_ticks_solo_completion_and_obsolete_disco
     let old = svc
         .connect_seat(&id, &alice.id, &ctx.playback)
         .await
+        .unwrap()
         .unwrap();
     assert!(svc.note_connect(&id, &bob.id, &ctx.playback).await);
     svc.start(&actor, &id, &ctx.stream, &ctx.playback, &ctx.events)
