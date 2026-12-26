@@ -265,17 +265,9 @@ impl EnrichmentService {
             if ctx.is_cancelled() {
                 break;
             }
-            let timeout = self.per_item_timeout();
-            let result = match tokio::time::timeout(timeout, async {
-                match config.mode {
-                    EnrichmentMode::Auto => self.auto_target(target).await,
-                    EnrichmentMode::Apply => self.apply_target(target, config.dry_run).await,
-                }
-            })
-            .await
-            {
-                Ok(result) => result,
-                Err(_) => Err(EnrichmentError::TimedOut(timeout.as_secs())),
+            let result = match config.mode {
+                EnrichmentMode::Auto => self.with_target_deadline(self.auto_target(target)).await,
+                EnrichmentMode::Apply => self.apply_target(target, config.dry_run).await,
             };
             if let Err(e) = result {
                 failed += 1;
@@ -358,13 +350,25 @@ impl EnrichmentService {
         }
     }
 
+    async fn with_target_deadline<T>(
+        &self,
+        work: impl Future<Output = Result<T, EnrichmentError>>,
+    ) -> Result<T, EnrichmentError> {
+        let timeout = self.per_item_timeout();
+        tokio::time::timeout(timeout, work)
+            .await
+            .map_err(|_| EnrichmentError::TimedOut(timeout.as_secs()))?
+    }
+
     async fn apply_target(
         &self,
         target: &EnrichmentJobTarget,
         dry_run: bool,
     ) -> Result<(), EnrichmentError> {
         if dry_run {
-            let preview = self.preview_target(target).await;
+            let preview = self
+                .with_target_deadline(async { Ok(self.preview_target(target).await) })
+                .await?;
             return match preview.error {
                 Some(error) => Err(EnrichmentError::InvalidRequest(error)),
                 None => Ok(()),
@@ -381,15 +385,18 @@ impl EnrichmentService {
             EnrichmentTargetKind::Item => {
                 let id = ItemId::parse_str(&target.id)
                     .map_err(|e| EnrichmentError::InvalidRequest(e.to_string()))?;
-                self.apply_provider_metadata(id, provider, provider_id)
-                    .await
+                let committed = self
+                    .with_target_deadline(self.admit_item_match(id, provider, provider_id))
+                    .await?;
+                committed.await
             }
             EnrichmentTargetKind::Show => {
                 let id = ShowId::parse_str(&target.id)
                     .map_err(|e| EnrichmentError::InvalidRequest(e.to_string()))?;
-                self.apply_provider_metadata_for_show(id, provider, provider_id)
-                    .await
-                    .map(|_| ())
+                let committed = self
+                    .with_target_deadline(self.admit_show_match(id, provider, provider_id))
+                    .await?;
+                committed.await.map(|_| ())
             }
         }
     }

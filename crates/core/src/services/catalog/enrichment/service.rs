@@ -899,6 +899,19 @@ impl EnrichmentService {
         provider: &str,
         provider_id: &str,
     ) -> Result<(), EnrichmentError> {
+        self.admit_item_match(item_id, provider, provider_id)
+            .await?
+            .await
+    }
+
+    /// Once the send succeeds, dropping the receiver cannot cancel the write.
+    /// Only admission may run under a bulk target's deadline.
+    pub(super) async fn admit_item_match(
+        &self,
+        item_id: ItemId,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<impl Future<Output = Result<(), EnrichmentError>>, EnrichmentError> {
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
@@ -940,18 +953,20 @@ impl EnrichmentService {
             })
             .await
             .map_err(show_write_error)?;
-        rx.await
-            .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))?
-            .map_err(ModelError::from)?;
+        Ok(async move {
+            rx.await
+                .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))?
+                .map_err(ModelError::from)?;
 
-        // The write already committed, so a slow CDN must not delay the item.
-        self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
+            // The write already committed, so a slow CDN must not delay the item.
+            self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
 
-        self.events
-            .publish(&ItemMetadataUpdated { item_id, provider })
-            .await;
+            self.events
+                .publish(&ItemMetadataUpdated { item_id, provider })
+                .await;
 
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Fetch before replacing the entire match in one writer transaction.
@@ -961,6 +976,20 @@ impl EnrichmentService {
         provider: &str,
         provider_id: &str,
     ) -> Result<mariner_db::write_actor::EnrichShowFullResult, EnrichmentError> {
+        self.admit_show_match(show_id, provider, provider_id)
+            .await?
+            .await
+    }
+
+    pub(super) async fn admit_show_match(
+        &self,
+        show_id: ShowId,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<
+        impl Future<Output = Result<mariner_db::write_actor::EnrichShowFullResult, EnrichmentError>>,
+        EnrichmentError,
+    > {
         let ticket = self.write_actor.match_ticket(show_id.as_str()).await;
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         if show.provider.as_deref() == Some("nfo") {
@@ -995,12 +1024,14 @@ impl EnrichmentService {
             })
             .await
             .map_err(show_write_error)?;
-        let res = rx
-            .await
-            .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))?
-            .map_err(ModelError::from)?;
-        self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
-        Ok(res)
+        Ok(async move {
+            let res = rx
+                .await
+                .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))?
+                .map_err(ModelError::from)?;
+            self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
+            Ok(res)
+        })
     }
     /// Search providers using the show's title, then populate poster_url, overview, year,
     /// content_rating and each season's name.

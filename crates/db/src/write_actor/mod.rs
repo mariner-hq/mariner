@@ -191,6 +191,11 @@ const HIGH_PRIORITY_CAPACITY: usize = 1_024;
 const LOW_PRIORITY_CAPACITY: usize = 8_192;
 
 impl WriteActorHandle {
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn queued_low_writes(&self) -> usize {
+        self.low_prio.max_capacity() - self.low_prio.capacity()
+    }
+
     pub async fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
         tokio::select! {
             biased;

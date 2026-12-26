@@ -31,6 +31,69 @@ impl MatchProvider for DelayedScan {
 }
 
 #[tokio::test]
+async fn admitted_bulk_apply_waits_for_commit_past_the_preparation_deadline() {
+    let db = test_support::test_db().await;
+    let dir = TempDir::new().unwrap();
+    let (_, item) =
+        setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Office.mkv").await;
+    // Keep a second actor unstarted until its command is admitted and the
+    // bulk deadline expires. No scheduling assumptions about SQLite or the OS.
+    let (writer, handle) = mariner_db::write_actor::WriteActor::new(&db.db_path())
+        .await
+        .unwrap();
+    let svc = EnrichmentService::new(
+        db.pool.clone(),
+        Gateway::new().with_match_providers(LibraryType::Movie, vec![stub_provider()]),
+        EventBus::new(),
+        handle.clone(),
+    )
+    .with_per_item_timeout(5);
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Apply,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: item.id.to_string(),
+            provider: Some("stub".into()),
+            provider_id: Some("stub-movie-full".into()),
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    let job = svc.run_bulk_job(bulk_job_context(&config));
+    tokio::pin!(job);
+    tokio::select! {
+        result = &mut job => panic!("job finished before admission: {result:?}"),
+        () = async { while handle.queued_low_writes() == 0 { tokio::task::yield_now().await; } } => {}
+    }
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(6)).await;
+    assert!(futures_util::poll!(&mut job).is_pending());
+    tokio::time::resume();
+    assert!(
+        media_metadata::find_optional_by_media_item_id(&db.pool, item.id.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let worker = writer.spawn();
+    let outcome = job.await.unwrap();
+    assert_eq!(
+        outcome.summary.as_deref(),
+        Some("1/1 targets enriched, 0 failed")
+    );
+    assert_eq!(
+        media_metadata::find_by_media_item_id(&db.pool, item.id)
+            .await
+            .unwrap()
+            .provider_id
+            .as_deref(),
+        Some("stub-movie-full")
+    );
+    handle.shutdown();
+    worker.await.unwrap();
+}
+
+#[tokio::test]
 async fn bulk_apply_fences_a_scan_that_finishes_with_an_older_snapshot() {
     let db = test_support::test_db().await;
     let h = &db.handle;
