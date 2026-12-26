@@ -246,6 +246,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -353,6 +354,42 @@ describe("player party mode", () => {
     await vi.waitFor(() => expect(playSpy).toHaveBeenCalled());
     expect(api("party.parties.control.post")).not.toHaveBeenCalled();
     expect(HTMLMediaElement.prototype.pause).not.toHaveBeenCalled();
+  });
+
+  it("keeps the player paused at a newer seek when the replacement open GET resolves", async () => {
+    const api = setupApi();
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const video = videoEl();
+    setReady(video, 4);
+    vi.useFakeTimers();
+    await act(async () => { FakeEventSource.instances[0].fail(); await vi.advanceTimersByTimeAsync(1000); });
+    const replacement = FakeEventSource.instances[1];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    api("party.parties.getById.get").mockImplementationOnce(async () => {
+      await held;
+      return apiOk(partyDetail({ seats: [seat("u-1", "Alice"), seat("u-3", "Carol")] }));
+    });
+    act(() => { replacement.open(); });
+    const paused = { playing: false, paused_by: { user_id: "u-2", display_name: "Bob" } };
+    for (const position_seconds of [42, 321]) {
+      await act(async () => {
+        replacement.emit("party.transport", { transport: transport({ ...paused, position_seconds }) });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(video.currentTime).toBe(position_seconds);
+      fireEvent.timeUpdate(video);
+    }
+    expect(resultRef.current?.position).toBe(321);
+    vi.mocked(video.play).mockClear();
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(0); });
+    expect(resultRef.current?.party?.seats.map((s) => s.user_id)).toEqual(["u-1", "u-3"]);
+    expect(video.play).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(321);
+    expect(resultRef.current?.position).toBe(321);
+    expect(resultRef.current?.party?.pausedBy?.display_name).toBe("Bob");
   });
 
   it("applies server play/pause to the element and exposes the paused-by pill", async () => {

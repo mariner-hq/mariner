@@ -10,9 +10,8 @@ import type {
   PartyChatMessage,
   PartyDetail,
   PartyEndReason,
-  PartyUpdatedEvent,
 } from "@/features/party/lib/party-types";
-import { fetchPartyDetail, usePartyDetail } from "@/features/party/hooks/use-party-detail";
+import { applyPartyEvent, fetchPartyDetail, retirePartySnapshots, usePartyDetail } from "@/features/party/hooks/use-party-detail";
 import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
 
 /** Subscribes to the party room's SSE, merges events into the cached detail
@@ -40,20 +39,6 @@ export interface UsePartyRoomResult {
   /** "evicted" and "ended" are terminal — the stream is stopped. */
   status: PartyRoomStatus;
   endedReason: PartyEndReason | null;
-}
-
-export function mergePartyEvent(
-  current: PartyDetail,
-  event: PartyUpdatedEvent | { event: "party.transport"; transport: PartyDetail["transport"] } | { event: "party.live"; transport: PartyDetail["transport"] },
-): PartyDetail {
-  switch (event.event) {
-    case "party.updated":
-      return { ...current, state: event.state, seats: event.seats, transport: event.transport };
-    case "party.live":
-      return { ...current, state: "live", transport: event.transport };
-    case "party.transport":
-      return { ...current, transport: event.transport };
-  }
 }
 
 /** Appends to the chat cache, bounded by the server ring's depth; reconnect
@@ -105,17 +90,9 @@ export function usePartyRoom(
   const refreshDetail = useCallback(async (): Promise<PartyDetailRefresh> => {
     const generation = ++refreshGeneration.current;
     try {
-      const fresh = await fetchPartyDetail(partyId);
-      if (generation !== refreshGeneration.current) return { kind: "transient" };
+      const fresh = await fetchPartyDetail(queryClient, partyId, () => generation === refreshGeneration.current);
+      if (!fresh || generation !== refreshGeneration.current) return { kind: "transient" };
       queryClient.setQueryData(partyKeys.detail(partyId), fresh);
-      // Backfill REPLACES the ring (the SSE may already have delivered some
-      // of these); messages newer than the ring snapshot are re-merged so
-      // none is lost.
-      const ringMaxId = fresh.recent_chat.length > 0 ? fresh.recent_chat[fresh.recent_chat.length - 1].id : -1;
-      queryClient.setQueryData(partyKeys.chat(partyId), (prev?: PartyChatMessage[]) => {
-        const newer = (prev ?? []).filter((m) => m.id > ringMaxId);
-        return [...fresh.recent_chat, ...newer].slice(-PARTY_CHAT_CACHE_MAX);
-      });
       return { kind: "fresh", detail: fresh };
     } catch (error) {
       if (generation !== refreshGeneration.current) return { kind: "transient" };
@@ -142,12 +119,11 @@ export function usePartyRoom(
       case "party.updated":
       case "party.transport":
       case "party.live": {
-        queryClient.setQueryData(partyKeys.detail(partyId), (prev?: PartyDetail) =>
-          prev ? mergePartyEvent(prev, event) : prev,
-        );
+        applyPartyEvent(queryClient, partyId, event);
         // A live event that drops the caller's seat is terminal even while
         // the connection is open, so the UI flips at once.
         if (event.event === "party.updated" && !event.seats.some((seat) => seat.user_id === myUserId)) {
+          retirePartySnapshots(queryClient, partyId);
           invalidateRefresh();
           setStatus("evicted");
           closePartyStream(partyId);
@@ -155,6 +131,7 @@ export function usePartyRoom(
         break;
       }
       case "party.ended": {
+        retirePartySnapshots(queryClient, partyId);
         invalidateRefresh();
         endedRef.current = true;
         setEndedReason(event.reason);
@@ -177,18 +154,11 @@ export function usePartyRoom(
   // except on pages that deliberately do not arm the seat.
   useEffect(() => {
     if (!subscribed) return;
-    const offOpen = onPartyOpen(partyId, () => {
-      setStatus("connected");
-      // Reconcile on every open: the connect-arm broadcast precedes this
-      // subscriber, so a pre-connect snapshot never shows the caller connected.
-      void refreshDetail();
-    });
-    const offError = onPartyError(partyId, () => {
-      // One refetch per error; only a definitive answer evicts, while a
-      // transient failure leaves the seat alone while the stream retries.
-      if (endedRef.current) return; // the room's close is expected after party.ended
+    const reconcile = () => {
+      if (endedRef.current) return;
       void refreshDetail().then((result) => {
         if (result.kind === "gone") {
+          retirePartySnapshots(queryClient, partyId);
           // A gone room while the caller holds a seat means the room ended,
           // not that the seat was evicted; read it as ended so the tail plays.
           endedRef.current = true;
@@ -200,17 +170,26 @@ export function usePartyRoom(
         const seatPresent =
           result.kind === "fresh" && result.detail.seats.some((seat) => seat.user_id === myUserId);
         if (result.kind === "fresh" && !seatPresent) {
+          retirePartySnapshots(queryClient, partyId);
           setStatus("evicted");
           closePartyStream(partyId);
         }
       });
+    };
+    const offOpen = onPartyOpen(partyId, () => {
+      if (endedRef.current) return;
+      setStatus("connected");
+      // The connect-arm broadcast precedes this subscriber. Both open and
+      // error must decide membership from the reconciled snapshot.
+      reconcile();
     });
+    const offError = onPartyError(partyId, reconcile);
     return () => {
       invalidateRefresh();
       offOpen();
       offError();
     };
-  }, [partyId, subscribed, refreshDetail, invalidateRefresh, myUserId]);
+  }, [partyId, subscribed, refreshDetail, invalidateRefresh, myUserId, queryClient]);
 
   return { status: effectiveStatus, endedReason };
 }
