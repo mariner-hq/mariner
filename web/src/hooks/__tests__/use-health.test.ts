@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { makeItem } from "@/test/factories";
@@ -271,11 +271,15 @@ describe("use-health hooks", () => {
     const { result } = renderHookWithProvider(() => ({
       health: useHealth(),
       apply: useApplyProviderMetadata(),
+      cache: useQueryClient(),
     }));
     await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
     const healthCalls = healthMock.mock.calls.length;
 
+    const related = [...browseKeys.all, "related", "another-movie", "profile"];
+    result.current.cache.setQueryData(related, ["item-2"]);
     await result.current.apply.mutateAsync({ itemId: "item-2", provider: "tmdb", providerId: "27205" });
+    expect(result.current.cache.getQueryState(related)?.isInvalidated).toBe(true);
 
     expect(applyMock).toHaveBeenCalledWith("item-2", { provider: "tmdb", provider_id: "27205" });
     await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
@@ -288,11 +292,15 @@ describe("use-health hooks", () => {
     const { result } = renderHookWithProvider(() => ({
       health: useHealth(),
       apply: useApplyShowMetadata(),
+      cache: useQueryClient(),
     }));
     await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
     const healthCalls = healthMock.mock.calls.length;
 
+    const browse = browseKeys.scope("show", "show-1");
+    result.current.cache.setQueryData(browse, ["episode"]);
     await result.current.apply.mutateAsync({ showId: "show-1", provider: "tvdb", providerId: "tvdb-tv-99" });
+    expect(result.current.cache.getQueryState(browse)?.isInvalidated).toBe(true);
 
     expect(showApplyMock).toHaveBeenCalledWith("show-1", {
       provider: "tvdb",

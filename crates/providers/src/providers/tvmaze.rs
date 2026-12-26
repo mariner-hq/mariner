@@ -625,6 +625,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replacement_rejects_an_unavailable_episode_list() {
+        let (server, provider, _) = setup().await;
+        Mock::given(path("/shows/1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"name":"Title"})))
+            .mount(&server)
+            .await;
+        Mock::given(path("/shows/1/seasons"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(path("/shows/1/episodes"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        assert!(provider.fetch_replacement("1", "en").await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
     async fn rate_limit_on_supplement_stops_fan_out_and_cools_gateway() {
         let (server, provider, pacers) = setup().await;
         Mock::given(path("/shows/1"))

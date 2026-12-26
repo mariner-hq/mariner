@@ -1896,8 +1896,10 @@ mod tests {
                     {"id": "tt0903747", "type": 2, "sourceName": "IMDB"},
                     {"id": "1396", "type": 12, "sourceName": "TheMovieDB.com"}
                 ],
+                "defaultSeasonType": 1,
                 "seasons": [
-                    {"id": 1, "number": 1, "name": "Season 1", "image": "https://artworks.thetvdb.com/s1.jpg"}
+                    {"id": 2, "number": 1, "name": "Alternate order", "type": {"id": 2}},
+                    {"id": 1, "number": 1, "name": "Season 1", "type": {"id": 1}, "image": "https://artworks.thetvdb.com/s1.jpg"}
                 ],
                 "episodes": [
                     {"id": 101, "name": "Pilot", "overview": "A teacher turns to crime.",
