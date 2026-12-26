@@ -196,7 +196,7 @@ struct TmdbTvDetail {
     #[serde(default)]
     genres: Vec<TmdbGenre>,
     #[serde(default)]
-    seasons: Vec<TmdbSeason>,
+    seasons: Option<Vec<TmdbSeason>>,
     #[serde(default)]
     credits: Option<TmdbCredits>,
     #[serde(default)]
@@ -421,7 +421,7 @@ struct TmdbSeasonDetail {
     #[serde(default)]
     overview: Option<String>,
     #[serde(default)]
-    episodes: Vec<TmdbEpisode>,
+    episodes: Option<Vec<TmdbEpisode>>,
     /// `append_to_response=videos` — season-level trailers/clips.
     #[serde(default)]
     videos: Option<TmdbVideos>,
@@ -1336,6 +1336,7 @@ impl TmdbProvider {
         &self,
         provider_id: &str,
         request_language: &str,
+        replacement: bool,
     ) -> Result<ProviderMetadata, ProviderError> {
         let (tmdb_id, media_type) =
             if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
@@ -1591,10 +1592,12 @@ impl TmdbProvider {
 
                 let seasons: Vec<ProviderSeason> = {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
-                    for s in detail.seasons {
-                        // Skip the "Specials" season (0) for episode backfill,
-                        // matching the TVDb mapper, but still surface its own
-                        // metadata in the list.
+                    if replacement && detail.seasons.is_none() {
+                        return Err(ProviderError::ProviderFailure(
+                            "missing season inventory".into(),
+                        ));
+                    }
+                    for s in detail.seasons.unwrap_or_default() {
                         let mut provider_season = ProviderSeason {
                             season_number: s.season_number,
                             episode_count: s.episode_count,
@@ -1605,7 +1608,7 @@ impl TmdbProvider {
                             air_date: s.air_date,
                             ..Default::default()
                         };
-                        if s.season_number != 0 {
+                        if replacement || s.season_number != 0 {
                             // TMDb has no all-episodes endpoint, so one
                             // `tv/{id}/season/{n}` call per season. Failures are
                             // WARNed so an episode-less season stays
@@ -1622,8 +1625,14 @@ impl TmdbProvider {
                                 .await
                             {
                                 Ok(season_detail) => {
+                                    if replacement && season_detail.episodes.is_none() {
+                                        return Err(ProviderError::ProviderFailure(
+                                            "missing episode inventory".into(),
+                                        ));
+                                    }
                                     provider_season.episodes = season_detail
                                         .episodes
+                                        .unwrap_or_default()
                                         .into_iter()
                                         .map(|e| ProviderEpisode {
                                             season_number: e
@@ -1771,7 +1780,7 @@ impl TmdbProvider {
                                             "overview",
                                             overview,
                                         );
-                                        for lang_ep in lang_detail.episodes {
+                                        for lang_ep in lang_detail.episodes.unwrap_or_default() {
                                             let Some(ep) =
                                                 provider_season.episodes.iter_mut().find(|ep| {
                                                     ep.episode_number == lang_ep.episode_number
@@ -1815,6 +1824,7 @@ impl TmdbProvider {
                                         }
                                     }
                                 }
+                                Err(e) if replacement => return Err(e),
                                 Err(e) => {
                                     tracing::warn!(
                                         season = s.season_number,
@@ -2183,7 +2193,7 @@ impl MatchProvider for TmdbProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
-        self.fetch_details_for_language(provider_id, &self.language)
+        self.fetch_details_for_language(provider_id, &self.language, false)
             .await
     }
 
@@ -2195,7 +2205,20 @@ impl MatchProvider for TmdbProvider {
         let tag = mariner_types::normalize_language(language)
             .map(|base| tmdb_language_tag(&base))
             .unwrap_or_else(|| self.language.clone());
-        self.fetch_details_for_language(provider_id, &tag).await
+        self.fetch_details_for_language(provider_id, &tag, false)
+            .await
+    }
+
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        let tag = mariner_types::normalize_language(language)
+            .map(|base| tmdb_language_tag(&base))
+            .unwrap_or_else(|| self.language.clone());
+        self.fetch_details_for_language(provider_id, &tag, true)
+            .await
     }
 
     fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
@@ -3054,6 +3077,24 @@ mod tests {
         assert_eq!(
             meta.content_rating, None,
             "failed ratings call maps to None"
+        );
+    }
+
+    #[tokio::test]
+    async fn replacement_rejects_failed_season_fetch_that_a_scan_tolerates() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/tv/1396"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_tv_detail_body()))
+            .mount(&server)
+            .await;
+        let scan = provider.fetch_details("tmdb-tv-1396").await.unwrap();
+        assert!(scan.seasons.iter().any(|s| s.episodes.is_empty()));
+        assert!(
+            provider
+                .fetch_replacement("tmdb-tv-1396", "en")
+                .await
+                .is_err()
         );
     }
 

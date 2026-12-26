@@ -33,8 +33,11 @@ every relevant provider field (not a lossy subset) for movies, TV and music.
   `enqueue_show` enqueues the same single show task.
 - **Per-season fan-out (D9):** serial, gateway-paced, lenient — a failed
   season fetch WARNs and leaves the season without episodes.
-- **Manual resolve (D4):** routes through the full write path (chunked show
-  enrichment/`EnrichItemFull`) — additive across providers, never clobbers.
+- **Manual resolve (D4, amended 2026-12-26):** explicit admin Apply replaces
+  match-owned metadata atomically per root after a complete fetch. This includes
+  every local season and episode, even absent or previously verified ones.
+  Protect NFO ownership and local overrides. Automatic enrichment keeps its
+  bounded, additive path and must not restore a superseded identity.
 - **Id-only reconcile:** `write_cast`/`write_crew`/`write_genres`/
   `write_companies` reuse an existing row claiming any candidate id, seed
   every observed id, else create. People collapse cross-provider via the
@@ -59,9 +62,9 @@ Search-time disambiguation only; it never writes identity (persisted under
 the provider id, id-first as always).
 
 A single loose `provider_id` column can't express multi-provider provenance,
-and names can't prove identity. Id-first reconcile makes enrichment additive
-and idempotent — re-runs and manual applies never clobber, nothing a provider
-returned is dropped.
+and names can't prove identity. Id-first reconciliation is additive within a
+match. An explicit correction establishes a new match: retaining old ids or
+filling missing fields from the superseded work would conflate two identities.
 
 ## Enforcement
 

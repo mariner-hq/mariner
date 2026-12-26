@@ -28,6 +28,20 @@ const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
+fn complete_inventory(metadata: &ProviderMetadata) -> bool {
+    let mut seasons = HashSet::new();
+    metadata.seasons.iter().all(|season| {
+        let mut episodes = HashSet::new();
+        seasons.insert(season.season_number)
+            && season
+                .episode_count
+                .is_none_or(|count| usize::try_from(count) == Ok(season.episodes.len()))
+            && season.episodes.iter().all(|ep| {
+                ep.season_number == season.season_number && episodes.insert(ep.episode_number)
+            })
+    })
+}
+
 /// Shared provider rate-limit cooldown state. Clones across hot gateway
 /// rebuilds so a provider that just returned 429 stays skipped instead of
 /// being retried immediately after an unrelated config change.
@@ -305,6 +319,30 @@ impl Gateway {
         library_type: &LibraryType,
         language: &str,
     ) -> Result<ProviderMetadata, GatewayError> {
+        self.fetch_details_for(name, provider_id, library_type, language, false)
+            .await
+    }
+
+    /// Explicit Apply needs an authoritative inventory, not a partial scan.
+    pub async fn fetch_replacement(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+        language: &str,
+    ) -> Result<ProviderMetadata, GatewayError> {
+        self.fetch_details_for(name, provider_id, library_type, language, true)
+            .await
+    }
+
+    async fn fetch_details_for(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+        language: &str,
+        replacement: bool,
+    ) -> Result<ProviderMetadata, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         if self.is_cooling_down(provider.name()) {
             return Err(GatewayError::Exhausted);
@@ -313,10 +351,26 @@ impl Gateway {
             self.pace(provider.name()).await;
         }
         let canonical_id = provider.canonical_provider_id(provider_id, library_type);
-        match provider
-            .fetch_details_with_language(&canonical_id, language)
-            .await
-        {
+        let fetched = if replacement {
+            provider.fetch_replacement(&canonical_id, language).await
+        } else {
+            provider
+                .fetch_details_with_language(&canonical_id, language)
+                .await
+        };
+        match fetched {
+            Ok(metadata)
+                if replacement
+                    && (metadata.provider_id != canonical_id
+                        || !metadata.provider.eq_ignore_ascii_case(provider.name())
+                        || metadata.title.trim().is_empty()
+                        || metadata.media_type.to_string() != library_type.as_str()
+                        || !complete_inventory(&metadata)) =>
+            {
+                Err(GatewayError::Aborted(ProviderError::ProviderFailure(
+                    "provider returned an invalid or incomplete replacement".into(),
+                )))
+            }
             Ok(metadata) => Ok(metadata),
             Err(ProviderError::RateLimited(_)) => {
                 self.cool_down(provider.name());

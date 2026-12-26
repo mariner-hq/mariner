@@ -67,6 +67,17 @@ pub trait MatchProvider: Send + Sync {
         self.fetch_details(provider_id).await
     }
 
+    /// Fetch a replacement snapshot. Providers with lenient subtree fan-out
+    /// must surface incomplete inventories as errors here.
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_details_with_language(provider_id, language)
+            .await
+    }
+
     /// Fetch alternate/translated titles for one candidate, used lazily by the
     /// gateway only when primary-title matching fails or is ambiguous.
     async fn fetch_alternate_titles(

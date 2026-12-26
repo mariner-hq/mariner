@@ -173,7 +173,7 @@ impl StubProvider {
                     seasons: vec![
                         crate::ProviderSeason {
                             season_number: 1,
-                            episode_count: Some(10),
+                            episode_count: Some(3),
                             provider_id: Some("stub-season-1".into()),
                             name: Some("Season 1".into()),
                             poster_url: None,
@@ -216,7 +216,7 @@ impl StubProvider {
                         },
                         crate::ProviderSeason {
                             season_number: 2,
-                            episode_count: Some(8),
+                            episode_count: Some(2),
                             provider_id: Some("stub-season-2".into()),
                             name: None,
                             poster_url: None,

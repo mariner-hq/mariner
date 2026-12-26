@@ -467,14 +467,8 @@ struct TvdbSeriesExtendedDetail {
     genres: Vec<TvdbGenre>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     characters: Vec<TvdbCharacter>,
-    #[serde(default, deserialize_with = "deserialize_null_as_default")]
-    seasons: Vec<TvdbSeason>,
-    #[serde(
-        rename = "episodes",
-        default,
-        deserialize_with = "deserialize_null_as_default"
-    )]
-    episodes: Vec<TvdbEpisode>,
+    seasons: Option<Vec<TvdbSeason>>,
+    episodes: Option<Vec<TvdbEpisode>>,
     #[serde(
         rename = "remoteIds",
         default,
@@ -1332,6 +1326,35 @@ impl MatchProvider for TvdbProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, false).await
+    }
+
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        _language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, true).await
+    }
+
+    fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
+        if id.starts_with(PROVIDER_ID_MOVIE_PREFIX) || id.starts_with(PROVIDER_ID_TV_PREFIX) {
+            return id.to_owned();
+        }
+        match library_type {
+            LibraryType::Movie => format!("{PROVIDER_ID_MOVIE_PREFIX}{id}"),
+            LibraryType::Tv => format!("{PROVIDER_ID_TV_PREFIX}{id}"),
+            _ => id.to_owned(),
+        }
+    }
+}
+
+impl TvdbProvider {
+    async fn details(
+        &self,
+        provider_id: &str,
+        replacement: bool,
+    ) -> Result<ProviderMetadata, ProviderError> {
         self.ensure_token().await?;
 
         // The prefix determines both the media type and the numeric TVDb id.
@@ -1531,7 +1554,17 @@ impl MatchProvider for TvdbProvider {
                 // mapper, which skips the extra `season/0` call entirely.
                 let mut episodes_by_show: std::collections::HashMap<i64, Vec<ProviderEpisode>> =
                     std::collections::HashMap::new();
-                for ep in detail.episodes {
+                if replacement && (detail.episodes.is_none() || detail.seasons.is_none()) {
+                    return Err(ProviderError::ProviderFailure(
+                        "missing series inventory".into(),
+                    ));
+                }
+                for ep in detail.episodes.unwrap_or_default() {
+                    if replacement && (ep.season_number.is_none() || ep.number.is_none()) {
+                        return Err(ProviderError::ProviderFailure(
+                            "missing episode coordinates".into(),
+                        ));
+                    }
                     let sn = ep.season_number.unwrap_or_default();
                     episodes_by_show
                         .entry(sn)
@@ -1564,7 +1597,7 @@ impl MatchProvider for TvdbProvider {
 
                 let seasons: Vec<ProviderSeason> = {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
-                    for s in detail.seasons {
+                    for s in detail.seasons.unwrap_or_default() {
                         let mut provider_season = ProviderSeason {
                             season_number: s.number,
                             episode_count: Some(
@@ -1583,13 +1616,13 @@ impl MatchProvider for TvdbProvider {
                         // Season trailers live on the per-season extended record
                         // (the series response's `SeasonBaseRecord` carries
                         // none) — one serial, lenient call per season.
-                        if let Ok(season_detail) = self
+                        let fetched = self
                             .get_json::<TvdbSeasonExtendedDetail>(
                                 &format!("seasons/{}/extended", s.id),
                                 &[],
                             )
-                            .await
-                        {
+                            .await;
+                        if let Ok(season_detail) = fetched {
                             provider_season.trailers = season_detail
                                 .trailers
                                 .into_iter()
@@ -1618,8 +1651,15 @@ impl MatchProvider for TvdbProvider {
                                 .await,
                             );
                             provider_season.translations = season_translations;
+                        } else if replacement {
+                            fetched?;
                         }
                         seasons.push(provider_season);
+                    }
+                    if replacement && !episodes_by_show.is_empty() {
+                        return Err(ProviderError::ProviderFailure(
+                            "missing parent season".into(),
+                        ));
                     }
                     seasons
                 };
@@ -1744,18 +1784,6 @@ impl MatchProvider for TvdbProvider {
             _ => Err(ProviderError::ProviderFailure(
                 "unsupported media type for TVDb details".into(),
             )),
-        }
-    }
-
-    fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
-        // A scoped id is unambiguous regardless of library type — pass it through.
-        if id.starts_with(PROVIDER_ID_MOVIE_PREFIX) || id.starts_with(PROVIDER_ID_TV_PREFIX) {
-            return id.to_owned();
-        }
-        match library_type {
-            LibraryType::Movie => format!("{PROVIDER_ID_MOVIE_PREFIX}{id}"),
-            LibraryType::Tv => format!("{PROVIDER_ID_TV_PREFIX}{id}"),
-            _ => id.to_owned(),
         }
     }
 }
