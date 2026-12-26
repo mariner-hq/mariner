@@ -51,7 +51,7 @@ export function ItemDetailPage() {
   const isAdmin = currentUser?.is_admin === true;
   const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
-  const { related: relatedItems } = useRelatedItems(item);
+  const { related: relatedItems } = useRelatedItems(item, library?.type, currentUser?.profile);
   // Episodes recommend shows; the containing show is excluded (resolved via its season).
   const { data: seasonData } = useSeason(item?.season_id ?? "");
   const { related: relatedShows } = useRelatedShows(

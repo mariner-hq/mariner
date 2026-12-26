@@ -22,6 +22,8 @@ export const libraryKeys = {
  *  mutations invalidate: a write that changes what a grid contains must invalidate the scope. */
 export const browseKeys = {
   all: ["browse"] as const,
+  related: (id: string, profileId: string, ceiling?: string | null) =>
+    ["browse", "related", id, profileId, ceiling ?? null] as const,
   scope: (kind: string, id: string) => ["browse", kind, id] as const,
   favoritesScope: () => ["browse", "favorites"] as const,
   entries: (kind: string, id: string, sort: string, filters: FilterParams) =>
