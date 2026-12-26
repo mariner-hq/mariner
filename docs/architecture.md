@@ -223,6 +223,7 @@ erDiagram
         TEXT poster_url
         TEXT provider_id
         TEXT provider
+        TEXT franchise_id "movie collection key scoped to provider, nullable"
         TEXT release_date
         REAL vote_average
         INTEGER vote_count

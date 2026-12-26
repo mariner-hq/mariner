@@ -108,9 +108,16 @@ struct TmdbSearchResult {
     poster_path: Option<String>,
 }
 
+/// <https://developer.themoviedb.org/reference/movie-details>, `belongs_to_collection`.
+#[derive(Debug, Deserialize)]
+struct TmdbCollection {
+    id: i64,
+}
+
 /// Response for `/3/movie/{movie_id}`; the id is known from the URL path.
 #[derive(Debug, Deserialize)]
 struct TmdbMovieDetail {
+    belongs_to_collection: Option<TmdbCollection>,
     #[serde(default)]
     title: Option<String>,
     #[serde(rename = "original_title", default)]
@@ -1528,6 +1535,10 @@ impl TmdbProvider {
                     status: detail.status,
                     original_language: detail.original_language,
                     original_country: detail.origin_country.first().cloned(),
+                    franchise_id: detail
+                        .belongs_to_collection
+                        .filter(|collection| collection.id > 0)
+                        .map(|collection| collection.id.to_string()),
                     tagline: detail.tagline,
                     budget: detail.budget,
                     revenue: detail.revenue,
@@ -2288,6 +2299,7 @@ mod tests {
                 {"id": 12, "name": "Adventure"}
             ],
             "id": 27205,
+            "belongs_to_collection": {"id": 10},
             "original_language": "en",
             "origin_country": ["US"],
             "original_title": "Example Title",
@@ -2798,6 +2810,7 @@ mod tests {
 
         assert_eq!(meta.provider_id, "tmdb-movie-27205");
         assert_eq!(meta.title, "Example Title");
+        assert_eq!(meta.franchise_id.as_deref(), Some("10"));
         assert_eq!(meta.year, Some(2010));
         assert_eq!(meta.media_type, ProviderMediaType::Movie);
         assert_eq!(meta.runtime, Some(148));

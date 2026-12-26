@@ -521,6 +521,7 @@ mod tests {
                 title: self.title.clone(),
                 media_type,
                 provider: "tmdb".into(),
+                franchise_id: self.seasons.is_empty().then(|| "10".to_owned()),
                 poster_url: Some("https://example.test/poster.jpg".into()),
                 seasons: self.seasons.clone(),
                 ..Default::default()
@@ -631,6 +632,13 @@ mod tests {
             .await
             .expect("metadata");
         assert_eq!(metadata.title, "Refreshed Title");
+        let franchise: Option<String> =
+            sqlx::query_scalar("SELECT franchise_id FROM media_metadata WHERE media_item_id = ?")
+                .bind(&item.id)
+                .fetch_one(&pool)
+                .await
+                .expect("refreshed membership");
+        assert_eq!(franchise.as_deref(), Some("10"));
         assert_eq!(
             metadata.poster_url.as_deref(),
             Some("https://example.test/poster.jpg")

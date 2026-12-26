@@ -898,9 +898,9 @@ impl WriteActor {
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
                   backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
                   content_rating, needs_review, air_date, still_url, tagline, budget, \
-                  revenue, status, original_language, original_country, created_at, updated_at) \
+                  revenue, status, original_language, original_country, created_at, updated_at, franchise_id) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) \
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
                  title = excluded.title, year = excluded.year, runtime = excluded.runtime, \
                  overview = excluded.overview, poster_url = excluded.poster_url, \
@@ -912,9 +912,10 @@ impl WriteActor {
                  air_date = excluded.air_date, still_url = excluded.still_url, \
                  tagline = excluded.tagline, budget = excluded.budget, revenue = excluded.revenue, \
                  status = excluded.status, original_language = excluded.original_language, \
-                 original_country = excluded.original_country, updated_at = excluded.updated_at \
+                 original_country = excluded.original_country, updated_at = excluded.updated_at, \
+                 franchise_id = excluded.franchise_id \
                  WHERE needs_review = 1 OR provider = 'fallback' \
-                    OR (?26 AND (provider IS NULL OR provider <> 'nfo'))",
+                    OR (?27 AND (provider IS NULL OR provider <> 'nfo'))",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id.clone())
@@ -945,6 +946,7 @@ impl WriteActor {
         .bind(metadata.original_country.as_deref())
         .bind(now)
         .bind(now)
+        .bind(metadata.franchise_id.as_deref().and_then(non_empty))
         .bind(refresh)
         .execute(&mut self.conn)
         .await?;

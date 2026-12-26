@@ -61,6 +61,7 @@ timestamped filename in version order:
 | `20261219000002_media_color_metadata.sql` | additive color-space/range and HDR side-data columns on `media_technical_info` |
 | `20261219000003_download_hdr.sql` | record requested HDR flag and delivered dynamic range on `downloads` |
 | `20261221000001_genre_taxonomy.sql` | canonical genre keys and rebuilt media-item genre join |
+| `20261226000002_movie_affinity.sql` | nullable provider-scoped movie franchise and bounded membership, billing and genre lookup indexes |
 
 Note: the 0.1.0–0.2.1 releases shipped the 18-file baseline with the old
 `scripts/schema/0.1.0.schema` comment line; the migration runner reconciles that
