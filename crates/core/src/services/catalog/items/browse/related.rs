@@ -1,11 +1,13 @@
 //! Movie affinity is independent of localized titles, user collections and
 //! popularity. Lexicographic tiers keep weaker signals from buying a promotion.
 
-use super::{BrowseService, PaginatedLibraryResult, hydrate_union_entries};
+use super::{BrowseService, ItemSummary, LibraryItem, PaginatedLibraryResult};
 use crate::ItemId;
 use crate::services::{ServiceError, viewer::Viewer};
-use mariner_db::models::SearchMatch;
-use mariner_db::models::browse_query::{MovieSignals, related_movies};
+use mariner_db::models::ModelError;
+use mariner_db::models::browse_query::{
+    MovieAccess, MovieSignals, related_movies, visible_movie_cards,
+};
 use std::{cmp::Reverse, collections::HashSet};
 
 #[cfg(test)]
@@ -18,6 +20,7 @@ impl BrowseService {
         &self,
         id: &ItemId,
         viewer: &Viewer,
+        profile_rating: Option<&str>,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
         let (seed, candidates) = related_movies(
             &self.pool,
@@ -26,11 +29,43 @@ impl BrowseService {
             viewer.restriction(),
         )
         .await?;
-        let matches = rank(&seed, &candidates)
+        self.related_page(id, &rank(&seed, &candidates), viewer, profile_rating)
+            .await
+    }
+
+    async fn related_page(
+        &self,
+        id: &ItemId,
+        ranked: &[ItemId],
+        viewer: &Viewer,
+        profile_rating: Option<&str>,
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
+        let user = viewer
+            .user_id
+            .as_ref()
+            .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))?;
+        let cards = visible_movie_cards(
+            &self.pool,
+            id,
+            ranked,
+            MovieAccess {
+                user,
+                allowed: viewer.allowed_libraries(),
+                restriction: viewer.restriction(),
+                profile_rating,
+            },
+        )
+        .await?;
+        let items: Vec<_> = cards
             .into_iter()
-            .map(SearchMatch::Item)
+            .map(|card| {
+                LibraryItem::Movie(ItemSummary {
+                    item: card.item,
+                    metadata: Some(card.metadata),
+                    favorited: card.favorited,
+                })
+            })
             .collect();
-        let items = hydrate_union_entries(&self.pool, matches, viewer.user_id.clone()).await?;
         Ok(PaginatedLibraryResult {
             total: items.len() as i64,
             items,
@@ -133,12 +168,18 @@ fn identities(movie: &MovieSignals) -> impl Iterator<Item = (String, &str)> {
         .zip(&movie.provider_id)
         .chain(
             movie
-                .identities
+                .aliases
                 .iter()
-                .map(|(provider, key)| (provider, key)),
+                .flat_map(|(provider, keys)| keys.iter().map(move |key| (provider, key))),
         )
         .filter(|(p, k)| !p.is_empty() && !k.is_empty())
-        .map(|(p, k)| (p.to_ascii_lowercase(), k.as_str()))
+        .map(|(p, k)| {
+            let provider = p.to_ascii_lowercase();
+            // Direct movie ids may include the provider's movie namespace;
+            // remote bridges carry the bare id.
+            let key = k.strip_prefix(&format!("{provider}-movie-")).unwrap_or(k);
+            (provider, key)
+        })
 }
 
 fn rank(seed: &MovieSignals, candidates: &[MovieSignals]) -> Vec<ItemId> {

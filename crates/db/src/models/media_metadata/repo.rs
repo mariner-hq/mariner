@@ -172,8 +172,8 @@ pub async fn find_optional_by_media_item_id(
 
 /// All metadata rows for the given media item ids in one query; empty `ids` skips
 /// the query.
-pub async fn find_by_media_item_ids(
-    pool: &SqlitePool,
+pub async fn find_by_media_item_ids<'a>(
+    pool: impl sqlx::Executor<'a, Database = sqlx::Sqlite>,
     ids: &[ItemId],
 ) -> Result<Vec<MediaMetadata>, ModelError> {
     if ids.is_empty() {

@@ -1,5 +1,18 @@
 use super::*;
 
+/// Disposable scale fixture for measuring the authenticated related-movie
+/// route. The import is deliberately outside the measured request.
+pub async fn seed_dense_movie_affinity(db: &TestDb) {
+    sqlx::raw_sql(concat!(
+        include_str!("fixtures/movie_affinity.sql"),
+        include_str!("fixtures/movie_affinity_restricted.sql"),
+        include_str!("fixtures/movie_affinity_dense.sql"),
+    ))
+    .execute(&db.pool)
+    .await
+    .expect("dense movie affinity fixture");
+}
+
 pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Genre {
     let now = now_secs();
     let id = GenreId::new();

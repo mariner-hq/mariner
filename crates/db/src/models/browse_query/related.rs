@@ -3,7 +3,8 @@
 
 use super::repo::push_visibility_item;
 use crate::models::error::ModelError;
-use crate::{GenreId, ItemId, LibraryId, PersonId};
+use crate::models::{EffectiveMetadata, MediaItem, metadata_override};
+use crate::{GenreId, ItemId, LibraryId, PersonId, UserId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
@@ -21,7 +22,7 @@ pub struct MovieSignals {
     #[sqlx(json)]
     pub leads: Vec<(PersonId, i64)>,
     #[sqlx(json)]
-    pub identities: Vec<(String, String)>,
+    pub aliases: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 // Inlined at each indexed membership lookup: grants and rating parameters
@@ -32,8 +33,8 @@ fn push_visible(
     restriction: Option<&ContentRestriction>,
 ) {
     b.push(
-        "WITH visible(id) AS NOT MATERIALIZED (
-        SELECT mi.id FROM media_items mi
+        "WITH visible(id, country, language) AS NOT MATERIALIZED (
+        SELECT mi.id, mm.original_country, mm.original_language FROM media_items mi
         CROSS JOIN libraries l ON l.id = mi.library_id
         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id
         WHERE l.type = 'movie' AND mi.missing_since IS NULL
@@ -57,8 +58,9 @@ const SIGNALS: &str = "
             WHERE media_item_id = c.id AND billing_order BETWEEN 0 AND 4
             ORDER BY billing_order, person_id LIMIT 5
         )) AS leads,
-        (SELECT json_group_array(json_array(provider, provider_key))
-         FROM provider_ids WHERE entity_type = 'movie' AND entity_id = c.id) AS identities
+        CASE WHEN json_extract(mm.movie_match_evidence, '$.provider') = mm.provider
+              AND json_extract(mm.movie_match_evidence, '$.key') = mm.provider_id
+             THEN json_extract(mm.movie_match_evidence, '$.aliases') ELSE '{}' END AS aliases
  FROM candidates c
  LEFT JOIN media_metadata mm ON mm.media_item_id = c.id
  LEFT JOIN metadata_overrides oy ON oy.media_item_id = c.id AND oy.field_name = 'year'";
@@ -78,12 +80,14 @@ fn push_candidates(
     if let (Some(provider), Some(franchise)) = (&seed.provider, &seed.franchise_id) {
         b.push(
             " UNION ALL SELECT * FROM (SELECT m.media_item_id FROM media_metadata m
-              CROSS JOIN visible v ON v.id = m.media_item_id WHERE m.provider = ",
+              CROSS JOIN visible v ON v.id = m.media_item_id
+              LEFT JOIN metadata_overrides y ON y.media_item_id = m.media_item_id AND y.field_name = 'year'
+              WHERE m.provider = ",
         )
         .push_bind(provider.to_owned())
         .push(" AND m.franchise_id = ")
         .push_bind(franchise.to_owned())
-        .push(" ORDER BY m.year, m.media_item_id LIMIT 64)");
+        .push(" ORDER BY COALESCE(CAST(y.override_value AS INTEGER), m.year) ASC NULLS LAST, m.media_item_id LIMIT 64)");
     }
     for (person, _) in &seed.leads {
         b.push(
@@ -93,17 +97,44 @@ fn push_candidates(
         .push_bind(person.clone())
         .push(" AND a.billing_order BETWEEN 0 AND 4 ORDER BY a.billing_order, a.media_item_id LIMIT 64)");
     }
-    for genre in seed.genres.iter().take(8) {
-        b.push(
-            " UNION ALL SELECT * FROM (SELECT g.media_item_id FROM media_item_genres g
-              CROSS JOIN visible v ON v.id = g.media_item_id WHERE g.genre_id = ",
-        )
-        .push_bind(genre.clone())
-        .push(" ORDER BY g.media_item_id DESC LIMIT 96)");
-    }
+    push_genres(b, seed);
     // Deduplicate once after the limits rather than sorting each lane for a merge union.
     b.push("), candidates AS MATERIALIZED (SELECT DISTINCT id FROM hits)")
         .push(SIGNALS);
+}
+
+// Keep a regional window independent of the newest titles. A slice of
+// the same index range is enough; no catalog-wide score or sort.
+fn push_genres(b: &mut QueryBuilder<Sqlite>, seed: &MovieSignals) {
+    const LANE: &str = " UNION ALL SELECT * FROM (SELECT g.media_item_id FROM media_item_genres g
+        CROSS JOIN visible v ON v.id = g.media_item_id WHERE g.genre_id = ";
+    let country = seed
+        .original_country
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() == 2 && s.bytes().all(|c| c.is_ascii_alphabetic()));
+    let language = seed
+        .original_language
+        .as_deref()
+        .and_then(mariner_types::normalize_language);
+    for genre in seed.genres.iter().take(8) {
+        b.push(LANE).push_bind(genre.clone());
+        if country.is_none() && language.is_none() {
+            b.push(" ORDER BY g.media_item_id DESC LIMIT 96)");
+            continue;
+        }
+        b.push(" ORDER BY g.media_item_id DESC LIMIT 64)");
+        b.push(LANE).push_bind(genre.clone());
+        if let Some(country) = country {
+            b.push(" AND trim(v.country) = ")
+                .push_bind(country.to_owned())
+                .push(" COLLATE NOCASE");
+        } else if let Some(language) = &language {
+            b.push(" AND lower(substr(trim(v.language), 1, 2)) = ")
+                .push_bind(language.to_owned());
+        }
+        b.push(" ORDER BY g.media_item_id DESC LIMIT 32)");
+    }
 }
 
 pub async fn related_movies(
@@ -130,6 +161,84 @@ pub async fn related_movies(
     let rows = b.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok((seed, rows))
+}
+
+/// Request grants and effective ceiling, plus the profile ceiling before a
+/// session PIN override. A concurrent change of role or ceiling fails closed.
+pub struct MovieAccess<'a> {
+    pub user: &'a UserId,
+    pub allowed: Option<&'a [LibraryId]>,
+    pub restriction: Option<&'a ContentRestriction>,
+    pub profile_rating: Option<&'a str>,
+}
+
+#[derive(sqlx::FromRow)]
+struct MovieRow {
+    #[sqlx(flatten)]
+    item: MediaItem,
+    favorited: bool,
+}
+
+pub struct MovieCard {
+    pub item: MediaItem,
+    pub metadata: EffectiveMetadata,
+    pub favorited: bool,
+}
+
+/// Reauthorize the source and winners in the same snapshot that supplies
+/// the actual cards, including their overrides and translated fields.
+pub async fn visible_movie_cards(
+    pool: &SqlitePool,
+    source: &ItemId,
+    ranked: &[ItemId],
+    access: MovieAccess<'_>,
+) -> Result<Vec<MovieCard>, ModelError> {
+    let mut tx = pool.begin().await?;
+    let mut b = QueryBuilder::new("");
+    push_visible(&mut b, access.allowed, access.restriction);
+    b.push(" AND mi.id IN (").push_bind(source.clone());
+    for id in ranked {
+        b.push(", ").push_bind(id.clone());
+    }
+    b.push(") AND EXISTS (SELECT 1 FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.id = ")
+        .push_bind(access.user.clone())
+        .push(" AND u.is_admin = ")
+        .push_bind(access.allowed.is_none())
+        .push(" AND p.max_content_rating IS ")
+        .push_bind(access.profile_rating.map(str::to_owned))
+        .push(")");
+    if access.allowed.is_some() {
+        b.push(" AND EXISTS (SELECT 1 FROM user_libraries ul WHERE ul.user_id = ")
+            .push_bind(access.user.clone())
+            .push(" AND ul.library_id = mi.library_id)");
+    }
+    b.push(") SELECT m.*, EXISTS (SELECT 1 FROM user_favorites f WHERE f.user_id = ")
+        .push_bind(access.user.clone())
+        .push(" AND f.media_item_id = m.id) AS favorited FROM visible v CROSS JOIN media_items m ON m.id = v.id");
+    let mut rows = b
+        .build_query_as::<MovieRow>()
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.item.id.clone(), row))
+        .collect::<std::collections::HashMap<_, _>>();
+    if rows.remove(source).is_none() {
+        return Err(ModelError::MediaItemNotFound(source.to_string()));
+    }
+    let ids: Vec<_> = rows.keys().cloned().collect();
+    let mut metadata = metadata_override::effective_metadata_batch_on(&mut tx, &ids).await?;
+    tx.commit().await?;
+    Ok(ranked
+        .iter()
+        .filter_map(|id| {
+            let row = rows.remove(id)?;
+            Some(MovieCard {
+                item: row.item,
+                metadata: metadata.remove(id)?,
+                favorited: row.favorited,
+            })
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -222,8 +331,10 @@ mod tests {
         ] {
             assert!(details.contains(index), "{details}");
         }
+        // Only the franchise can need a top-k sort, as editorial year
+        // overrides are held separately from the membership index.
         assert!(
-            !details.contains("USE TEMP B-TREE FOR ORDER BY"),
+            details.matches("USE TEMP B-TREE FOR ORDER BY").count() <= 1,
             "{details}"
         );
     }

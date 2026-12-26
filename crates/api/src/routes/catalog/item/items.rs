@@ -47,7 +47,11 @@ pub async fn related_movies(
     let viewer = auth.viewer(&state.library_service).await?;
     let result = state
         .browse_service
-        .related_movies(&ItemId::parse_str(&id)?, &viewer)
+        .related_movies(
+            &ItemId::parse_str(&id)?,
+            &viewer,
+            auth.profile.max_content_rating.as_deref(),
+        )
         .await?;
     Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
         result,
@@ -157,6 +161,37 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "opt-in 10k movie, 50k credit and 80k genre end-to-end benchmark"]
+    async fn related_movies_dense_restricted_route() {
+        let db = test_db().await;
+        mariner_core::test_support::seed_dense_movie_affinity(&db).await;
+        let library =
+            mariner_core::LibraryId::parse_str("00000000-0000-4000-8000-000000000000").unwrap();
+        let (state, token) =
+            crate::test_helpers::standard_user_state(&db, &[library], Some("PG")).await;
+        let app = router().with_state(state);
+        for _ in 0..3 {
+            let request = Request::builder()
+                .uri("/api/v1/items/00000000-0000-4000-8000-000000000001/related")
+                .header("cookie", format!("mariner_session={token}"))
+                .body(Body::empty())
+                .unwrap();
+            let start = std::time::Instant::now();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = body_json(response).await;
+            eprintln!(
+                "10k dense restricted authenticated request: {:?}",
+                start.elapsed()
+            );
+            assert_eq!(body["total"], 3);
+            for (index, title) in ["/2", "/3", "/4"].iter().enumerate() {
+                assert_eq!(body["items"][index]["item"]["title"], *title);
+            }
+        }
     }
 
     #[tokio::test]

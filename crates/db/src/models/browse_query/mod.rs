@@ -16,7 +16,7 @@ pub use model::{
     parse_sort_key, parse_sort_keys, serialize_sort_keys, sort_token, validate_clause,
     validate_filter_node,
 };
-pub use related::{MovieSignals, related_movies};
+pub use related::{MovieAccess, MovieSignals, related_movies, visible_movie_cards};
 
 #[cfg(feature = "test-utils")]
 pub use repo::*;
