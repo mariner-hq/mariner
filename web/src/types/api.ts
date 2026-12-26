@@ -1826,6 +1826,9 @@ export interface paths {
          *     below 5% is ignored, at least 95% completes. An identical last accepted mutation
          *     returns duplicate; stale or unsafe writes return conflict. Consume the returned
          *     snapshot, never rebase an obsolete mutation. Ordering ignores device clocks.
+         *     For every intent, send expected_viewer from discovery to fence account changes.
+         *     Omission or null is supported for compatibility: the write is scoped solely
+         *     to the currently authenticated account, with no account-change protection.
          */
         put: operations["put_playback_sync"];
         post?: never;
@@ -6010,7 +6013,7 @@ export interface components {
              * Format: uuid
              * @description Authenticated account, not profile. Bind writes with expected_viewer.
              */
-            viewer_id?: string | null;
+            viewer_id: string;
         };
         /** @description Request body for a playback-position update (PUT.../playback-state). */
         PlaybackUpdateRequest: {

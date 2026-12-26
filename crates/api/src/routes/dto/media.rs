@@ -365,7 +365,7 @@ pub enum PlaybackSyncOutcome {
 pub struct PlaybackSyncResponse {
     /// Authenticated account, not profile. Bind writes with expected_viewer.
     #[schema(format = "uuid")]
-    pub viewer_id: Option<String>,
+    pub viewer_id: String,
     /// Protocol version. Clients must recognize this before attempting sync writes.
     pub version: i32,
     /// Send playback_sync=true on authenticated stream and HLS session GETs.
@@ -392,7 +392,7 @@ impl PlaybackSyncResponse {
         Self {
             version: 1,
             transport_read_only: true,
-            viewer_id: Some(viewer.to_string()),
+            viewer_id: viewer.to_string(),
             batch_limit: mariner_core::services::playback::BATCH_LIMIT,
             revision: sync.revision,
             state: sync

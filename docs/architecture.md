@@ -842,13 +842,25 @@ erDiagram
   to the authenticated account and discovery revision, serializes immutable
   mutations, and stops saving on conflict or lost access. On transport
   failure it retains the ambiguous command and latest sample in memory;
-  later ticks or reconnect retry the same identity before advancing.
+  later ticks or reconnect retry the same identity before advancing. The
+  viewer provider retains up to 16 unsettled items across navigation, drains
+  an item's chain before rediscovery and retires all work on account change.
+  At capacity a new launch must free a slot by retrying outstanding saves.
+  Each chain preserves up to 16 queued viewing boundaries plus the current
+  tail; overflow warns the viewer and drains only the accepted prefix.
+  Only discovery supplies resume positions. Response `viewer_id` is always
+  present; omitting `expected_viewer` on writes deliberately retains
+  authenticated-account semantics for clients without an account fence.
   A v1 snapshot keeps unknown-duration anchors as non-null 0/0 states,
   resets out-of-range positions to zero, and never derives completion
   from the ratio. This does not rewrite legacy history.
   After discovery, `playback_sync=true` prevents authenticated stream GETs
   (including ranges) and HLS mints from creating legacy anchors. Party seats
-  maintain independent conditional checkpoints in capture order. Unmodified
+  pin their initial revisions before live publication or first live connect.
+  Each seat retains its latest party-clock capture across transient failures,
+  retries the anchor against that fixed base and advances only on its own
+  successful writes. A competing reset or solo update fences the seat.
+  No database work holds the room lock. Unmodified
   legacy clients still write unconditionally; their intent cannot be inferred.
   Browser teardown saves are best effort: a queued final sample may not run
   if the page dies before the outstanding acknowledgement arrives.
