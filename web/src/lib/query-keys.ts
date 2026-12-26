@@ -144,6 +144,7 @@ export const playerKeys = {
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
   markers: (itemId: string) => ["player", itemId, "markers"] as const,
   nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,
+  isNextUp: (key: readonly unknown[]) => key[0] === "player" && key[2] === "next-up",
   playbackState: (itemId: string) => ["player", itemId, "playback-state"] as const,
 };
 

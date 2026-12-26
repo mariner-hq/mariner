@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { makeItem } from "@/test/factories";
@@ -20,7 +20,7 @@ import {
 } from "@/hooks/use-health";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useItem } from "@/hooks/use-items";
-import { browseKeys, healthKeys, itemKeys, showKeys } from "@/lib/query-keys";
+import { browseKeys, healthKeys, itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 import type { components } from "@/types/api";
 
@@ -271,15 +271,26 @@ describe("use-health hooks", () => {
     const { result } = renderHookWithProvider(() => ({
       health: useHealth(),
       apply: useApplyProviderMetadata(),
+      next: useQuery({
+        queryKey: playerKeys.nextUp("previous"),
+        queryFn: async () => "US episode",
+        initialData: null,
+        staleTime: 60_000,
+      }),
       cache: useQueryClient(),
     }));
     await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
     const healthCalls = healthMock.mock.calls.length;
 
     const related = [...browseKeys.all, "related", "another-movie", "profile"];
+    const session = playerKeys.hls("previous", 0);
+    result.current.cache.setQueryData(session, "active");
+    expect(result.current.next.data).toBeNull();
     result.current.cache.setQueryData(related, ["item-2"]);
     await result.current.apply.mutateAsync({ itemId: "item-2", provider: "tmdb", providerId: "27205" });
     expect(result.current.cache.getQueryState(related)?.isInvalidated).toBe(true);
+    await vi.waitFor(() => expect(result.current.next.data).toBe("US episode"));
+    expect(result.current.cache.getQueryState(session)?.isInvalidated).toBe(false);
 
     expect(applyMock).toHaveBeenCalledWith("item-2", { provider: "tmdb", provider_id: "27205" });
     await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
@@ -298,9 +309,12 @@ describe("use-health hooks", () => {
     const healthCalls = healthMock.mock.calls.length;
 
     const browse = browseKeys.scope("show", "show-1");
+    const next = playerKeys.nextUp("previous");
+    result.current.cache.setQueryData(next, "UK episode");
     result.current.cache.setQueryData(browse, ["episode"]);
     await result.current.apply.mutateAsync({ showId: "show-1", provider: "tvdb", providerId: "tvdb-tv-99" });
     expect(result.current.cache.getQueryState(browse)?.isInvalidated).toBe(true);
+    expect(result.current.cache.getQueryState(next)?.isInvalidated).toBe(true);
 
     expect(showApplyMock).toHaveBeenCalledWith("show-1", {
       provider: "tvdb",
@@ -349,7 +363,7 @@ describe("use-health hooks", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    const keys = [itemKeys.detail("episode"), itemKeys.images("episode"), showKeys.seasonItems("season"), browseKeys.all];
+    const keys = [itemKeys.detail("episode"), itemKeys.images("episode"), showKeys.seasonItems("season"), browseKeys.all, playerKeys.nextUp("previous")];
     for (const key of keys) queryClient.setQueryData(key, "old");
     const { result } = renderHook(() => useEnrichmentCompletion(), {
       wrapper: ({ children }: { children: ReactNode }) =>

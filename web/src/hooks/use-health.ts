@@ -5,7 +5,7 @@ import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import {
   artworkRevisionKey, browseKeys, collectionKeys, duplicateKeys, genreKeys, healthKeys,
-  homeKeys, itemKeys, musicKeys, personKeys, showKeys, smartPlaylistKeys,
+  homeKeys, itemKeys, musicKeys, personKeys, playerKeys, showKeys, smartPlaylistKeys,
 } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
 import type { components } from "@/types/api";
@@ -24,6 +24,8 @@ function useInvalidateMatch() {
   const queryClient = useQueryClient();
   return useCallback(() => {
     queryClient.setQueryData<number>(artworkRevisionKey, (old) => (old ?? 0) + 1);
+    // A previous episode may have cached either this episode or no successor.
+    void queryClient.invalidateQueries({ predicate: ({ queryKey }) => playerKeys.isNextUp(queryKey) });
     for (const queryKey of [
       healthKeys.all, browseKeys.all, homeKeys.feed, itemKeys.all, itemKeys.searchAll,
       itemKeys.continueWatching, showKeys.all, showKeys.seasonsAll, personKeys.all,
