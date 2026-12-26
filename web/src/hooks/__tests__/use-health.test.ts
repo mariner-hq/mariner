@@ -10,6 +10,7 @@ import { useEnrichItem } from "@/hooks/use-enrich-item";
 import {
   useApplyProviderMetadata,
   useApplyShowMetadata,
+  useEnrichmentCompletion,
   useHealth,
   useMetadataProviders,
   useNeedsReviewPage,
@@ -19,7 +20,7 @@ import {
 } from "@/hooks/use-health";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useItem } from "@/hooks/use-items";
-import { healthKeys } from "@/lib/query-keys";
+import { browseKeys, healthKeys, itemKeys, showKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 import type { components } from "@/types/api";
 
@@ -336,14 +337,18 @@ describe("use-health hooks", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
   });
 
-  it("useHealth refreshes when an enrich job reaches a terminal state", () => {
+  it("refreshes descendants and mutable artwork even after leaving health", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    renderHook(() => useHealth(), {
+    const keys = [itemKeys.detail("episode"), itemKeys.images("episode"), showKeys.seasonItems("season"), browseKeys.all];
+    for (const key of keys) queryClient.setQueryData(key, "old");
+    const { result } = renderHook(() => useEnrichmentCompletion(), {
       wrapper: ({ children }: { children: ReactNode }) =>
         createElement(QueryClientProvider, { client: queryClient }, children),
     });
+    const poster = "/api/v1/shows/show/images/poster";
+    const before = result.current(poster);
     invalidateSpy.mockClear();
 
     FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "running" });
@@ -351,6 +356,9 @@ describe("use-health hooks", () => {
 
     FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "succeeded" });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
+    for (const key of keys) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    await vi.waitFor(() => expect(result.current(poster)).not.toBe(before));
+    expect(result.current("https://example.test/cover.jpg")).toBe("https://example.test/cover.jpg");
 
     invalidateSpy.mockClear();
     FakeEventSource.instances[0].emit("job.updated", { kind: "probe", status: "succeeded" });

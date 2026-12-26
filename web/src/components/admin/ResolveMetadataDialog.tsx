@@ -16,6 +16,7 @@ import {
 } from "@/hooks/use-health";
 import { candidateTypeLabel } from "@/features/media-health/lib/media-health";
 import { cn } from "@/lib/utils";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -116,7 +117,11 @@ export function ResolveMetadataDialog({
       onApplied?.();
     };
     // Apply failure is distinct from a failed search — its own copy.
-    const onError = () => setError(strings.admin.healthReal.applyFailedBody);
+    const onError = (error: unknown) => setError(
+      isApiError(error) && error.code === "unprocessable_entity"
+        ? apiErrorMessage(error)
+        : strings.admin.healthReal.applyFailedBody,
+    );
     if (item.kind === "show") {
       applyShow.mutate(
         { showId: item.id, provider, providerId: providerId.trim() },
