@@ -169,6 +169,10 @@ impl EnrichmentService {
         now: i64,
         counts: &mut RefreshCounts,
     ) -> Result<(), EnrichmentError> {
+        let ticket = self
+            .write_actor_handle()
+            .match_ticket(&target.entity_id)
+            .await;
         if entity_type == RefreshEntityType::Movie
             && !target.path.is_empty()
             && mariner_providers::nfo_path_for(Path::new(&target.path)).exists()
@@ -210,6 +214,35 @@ impl EnrichmentService {
             ),
         )
         .await;
+        // The due list can predate an Apply, even if this fetch did not.
+        // Check before recording failures as well as successful refreshes.
+        let Ok(_lease) = ticket.commit().await else {
+            counts.skipped += 1;
+            return Ok(());
+        };
+        let current = match entity_type {
+            RefreshEntityType::Movie => media_metadata::find_optional_by_media_item_id(
+                self.pool(),
+                ItemId::parse_str(&target.entity_id).map_err(ModelError::from)?,
+            )
+            .await?
+            .map(|row| (row.provider, row.provider_id)),
+            RefreshEntityType::Show => {
+                let row = tv_show::find_by_id(
+                    self.pool(),
+                    ShowId::parse_str(&target.entity_id).map_err(ModelError::from)?,
+                )
+                .await?;
+                Some((row.provider, row.provider_id))
+            }
+        };
+        if !current.is_some_and(|(provider, key)| {
+            provider.as_deref() == Some(&target.provider)
+                && key.as_deref() == Some(&target.provider_key)
+        }) {
+            counts.skipped += 1;
+            return Ok(());
+        }
         let metadata = match fetched {
             Err(_) => {
                 let error = format!("timed out after {}s", timeout.as_secs());

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { makeItem } from "@/test/factories";
@@ -10,6 +10,7 @@ import { useEnrichItem } from "@/hooks/use-enrich-item";
 import {
   useApplyProviderMetadata,
   useApplyShowMetadata,
+  useEnrichmentCompletion,
   useHealth,
   useMetadataProviders,
   useNeedsReviewPage,
@@ -19,7 +20,7 @@ import {
 } from "@/hooks/use-health";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useItem } from "@/hooks/use-items";
-import { healthKeys } from "@/lib/query-keys";
+import { browseKeys, healthKeys, itemKeys, showKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 import type { components } from "@/types/api";
 
@@ -270,11 +271,15 @@ describe("use-health hooks", () => {
     const { result } = renderHookWithProvider(() => ({
       health: useHealth(),
       apply: useApplyProviderMetadata(),
+      cache: useQueryClient(),
     }));
     await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
     const healthCalls = healthMock.mock.calls.length;
 
+    const related = [...browseKeys.all, "related", "another-movie", "profile"];
+    result.current.cache.setQueryData(related, ["item-2"]);
     await result.current.apply.mutateAsync({ itemId: "item-2", provider: "tmdb", providerId: "27205" });
+    expect(result.current.cache.getQueryState(related)?.isInvalidated).toBe(true);
 
     expect(applyMock).toHaveBeenCalledWith("item-2", { provider: "tmdb", provider_id: "27205" });
     await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
@@ -287,11 +292,15 @@ describe("use-health hooks", () => {
     const { result } = renderHookWithProvider(() => ({
       health: useHealth(),
       apply: useApplyShowMetadata(),
+      cache: useQueryClient(),
     }));
     await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
     const healthCalls = healthMock.mock.calls.length;
 
+    const browse = browseKeys.scope("show", "show-1");
+    result.current.cache.setQueryData(browse, ["episode"]);
     await result.current.apply.mutateAsync({ showId: "show-1", provider: "tvdb", providerId: "tvdb-tv-99" });
+    expect(result.current.cache.getQueryState(browse)?.isInvalidated).toBe(true);
 
     expect(showApplyMock).toHaveBeenCalledWith("show-1", {
       provider: "tvdb",
@@ -336,14 +345,18 @@ describe("use-health hooks", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
   });
 
-  it("useHealth refreshes when an enrich job reaches a terminal state", () => {
+  it("refreshes descendants and mutable artwork even after leaving health", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    renderHook(() => useHealth(), {
+    const keys = [itemKeys.detail("episode"), itemKeys.images("episode"), showKeys.seasonItems("season"), browseKeys.all];
+    for (const key of keys) queryClient.setQueryData(key, "old");
+    const { result } = renderHook(() => useEnrichmentCompletion(), {
       wrapper: ({ children }: { children: ReactNode }) =>
         createElement(QueryClientProvider, { client: queryClient }, children),
     });
+    const poster = "/api/v1/shows/show/images/poster";
+    const before = result.current(poster);
     invalidateSpy.mockClear();
 
     FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "running" });
@@ -351,6 +364,9 @@ describe("use-health hooks", () => {
 
     FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "succeeded" });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
+    for (const key of keys) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    await vi.waitFor(() => expect(result.current(poster)).not.toBe(before));
+    expect(result.current("https://example.test/cover.jpg")).toBe("https://example.test/cover.jpg");
 
     invalidateSpy.mockClear();
     FakeEventSource.instances[0].emit("job.updated", { kind: "probe", status: "succeeded" });

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\", ts.season_number AS \"season!: i64\", mi.episode_number AS \"number?: i64\" FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE ts.show_id = ? AND mi.library_id = ? AND mm.provider IS NOT 'nfo'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "season!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "name": "number?: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "episode_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "4aadb7d8d745f95e5ca0ad07231fa2373b584cdf7d697b86107e245077b8b448"
+}

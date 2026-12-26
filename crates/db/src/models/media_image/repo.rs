@@ -1,7 +1,6 @@
 use super::model::{CachedImageRow, MediaImage};
 use crate::models::error::ModelError;
-use crate::util;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
+use crate::write_actor::{TableName, WriteActorHandle, WriteCommand};
 use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
@@ -104,18 +103,6 @@ pub async fn find_best_item_kind(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The column referencing the artwork's subject (item/show/season/person) in
-/// each artwork table; all four share one row shape.
-fn subject_column(table: TableName) -> Option<&'static str> {
-    match table {
-        TableName::MediaItemImages => Some("media_item_id"),
-        TableName::TvShowImages => Some("show_id"),
-        TableName::TvSeasonImages => Some("season_id"),
-        TableName::PeopleImages => Some("person_id"),
-        _ => None,
-    }
-}
-
 /// Create an artwork row on first serve for a subject whose artwork exists only
 /// in its stored URL columns (`poster_url` / `backdrop_url`), so it caches like
 /// any provider row. Provider `stored` + score 0 keep the row below a real
@@ -128,43 +115,23 @@ pub async fn materialize_stored_artwork(
     kind: &str,
     url: &str,
 ) -> Result<ImageId, ModelError> {
-    let Some(subject_column) = subject_column(table) else {
-        return Err(ModelError::DatabaseError(
-            "artwork table has no subject column".to_owned(),
-        ));
-    };
     let id = ImageId::new();
-    let now = util::now_secs()?;
-    wa.upsert(
-        WritePriority::Low,
+    let (reply, result) = tokio::sync::oneshot::channel();
+    wa.send_low(WriteCommand::MaterializeArtwork {
         table,
-        vec![
-            "id",
-            subject_column,
-            "kind",
-            "provider",
-            "url",
-            "score",
-            "sort",
-            "created_at",
-            "updated_at",
-        ],
-        vec![
-            SqlValue::text(id.to_string()),
-            SqlValue::text(subject_id.to_owned()),
-            SqlValue::text(kind.to_owned()),
-            SqlValue::text("stored"),
-            SqlValue::text(url.to_owned()),
-            SqlValue::real(0.0),
-            SqlValue::integer(0),
-            SqlValue::integer(now),
-            SqlValue::integer(now),
-        ],
-        vec![subject_column, "kind", "url"],
-        vec!["score", "updated_at"],
-    )
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        subject_id: subject_id.to_owned(),
+        image_id: id.clone(),
+        kind: kind.to_owned(),
+        url: url.to_owned(),
+        reply,
+    })
+    .await?;
+    let inserted = result
+        .await
+        .map_err(|_| ModelError::WriteUnavailable("write actor disconnected".into()))??;
+    if inserted == 0 {
+        return Err(ModelError::InvalidModel("stored artwork changed"));
+    }
     Ok(id)
 }
 

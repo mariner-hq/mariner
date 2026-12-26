@@ -696,6 +696,7 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         let shutdown = tokio_util::sync::CancellationToken::new();
         let health = WriteHealth::initial();
         let h = WriteActorHandle {
+            matches: Default::default(),
             high_prio: high_tx,
             low_prio: low_tx,
             shutdown: shutdown.clone(),
@@ -1196,6 +1197,141 @@ async fn enrich_show_full_chunks_large_episode_sets() {
         vec![(1, 999, Some("Missing Locally".to_owned()))],
         "finish must replace stale gaps with the current provider-gap set"
     );
+}
+
+#[tokio::test]
+async fn replacement_rolls_back_after_late_gap_failure_and_retries_the_entire_show() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "The Office", None).await;
+    let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let first = insert_episode_item(&db.handle, &lib.id, &season.id, 1, "/office/1.mkv").await;
+    let count = 10 * SHOW_ENRICH_CHUNK_EPISODES + 1;
+    for n in 2..=count {
+        insert_episode_item(
+            &db.handle,
+            &lib.id,
+            &season.id,
+            n as i64,
+            &format!("/office/{n}.mkv"),
+        )
+        .await;
+    }
+    let snapshot = |key: &str| ProviderMetadata {
+        title: "The Office".into(),
+        provider_id: key.into(),
+        provider: "stub".into(),
+        media_type: ProviderMediaType::Tv,
+        cast: (0..10)
+            .map(|n| ProviderCastMember {
+                name: format!("Actor {n}"),
+                provider_id: Some(format!("{key}-actor-{n}")),
+                character: Some(format!("Character {n}")),
+                image_url: None,
+                order: Some(n),
+                remote_ids: vec![],
+                translations: vec![],
+            })
+            .collect(),
+        seasons: vec![ProviderSeason {
+            season_number: 1,
+            episodes: (1..=count + 1)
+                .map(|n| ProviderEpisode {
+                    season_number: 1,
+                    episode_number: n as i64,
+                    name: Some(format!("{key}-{n}")),
+                    provider_id: Some(format!("{key}-ep-{n}")),
+                    still_url: Some(format!("https://example.test/{key}-{n}.jpg")),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // Reproduce the former manual path: refresh changed the title but
+    // retained the previous identity and both sets of stills.
+    for key in ["uk", "us"] {
+        db.handle
+            .enrich_show_full(show.id.clone(), lib.id.clone(), snapshot(key), true)
+            .await
+            .unwrap();
+    }
+    let stills = || crate::models::media_image::find_by_item_id(&db.pool, first.clone());
+    assert_eq!(stills().await.unwrap().len(), 2);
+    let old = crate::models::media_metadata::find_by_media_item_id(&db.pool, first.clone())
+        .await
+        .unwrap();
+    assert_eq!(old.title, "us-1");
+    sqlx::query(
+        "CREATE TRIGGER reject_gap BEFORE INSERT ON show_provider_episode_gaps \
+        BEGIN SELECT RAISE(ABORT, 'gap write failed'); END",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let apply = || async {
+        let (reply, result) = oneshot::channel();
+        db.handle
+            .send_low(WriteCommand::ReplaceShowMatch {
+                lease: db
+                    .handle
+                    .match_ticket(show.id.as_str())
+                    .await
+                    .commit()
+                    .await
+                    .unwrap(),
+                show_id: show.id.clone(),
+                library_id: lib.id.clone(),
+                metadata: snapshot("fixed"),
+                protected: Default::default(),
+                reply,
+            })
+            .await
+            .unwrap();
+        result.await.unwrap()
+    };
+    assert!(apply().await.is_err());
+    assert_eq!(stills().await.unwrap().len(), 2);
+    assert_eq!(
+        crate::models::media_metadata::find_by_media_item_id(&db.pool, first.clone())
+            .await
+            .unwrap(),
+        old
+    );
+    assert_eq!(
+        tv_show::find_by_id(&db.pool, show.id.clone())
+            .await
+            .unwrap()
+            .provider_id
+            .as_deref(),
+        Some("us")
+    );
+    sqlx::query("DROP TRIGGER reject_gap")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    let result = apply().await.unwrap();
+    eprintln!(
+        "Atomic replacement: {count} local episodes in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(result.episodes_written, count as u64);
+    assert!(
+        crate::models::media_image::materialize_stored_artwork(
+            &db.handle,
+            TableName::MediaItemImages,
+            first.as_str(),
+            "poster",
+            "https://example.test/us-1.jpg",
+        )
+        .await
+        .is_err()
+    );
+    let images = stills().await.unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].url, "https://example.test/fixed-1.jpg");
 }
 
 #[tokio::test]

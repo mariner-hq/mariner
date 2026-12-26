@@ -31,6 +31,7 @@ export const browseKeys = {
 };
 
 export const itemKeys = {
+  all: ["items"] as const,
   detail: (id: string) => ["items", id] as const,
   search: (query: string) => ["search", query] as const,
   searchAll: ["search"] as const,
@@ -45,6 +46,7 @@ export const subtitleKeys = {
 };
 
 export const showKeys = {
+  all: ["shows"] as const,
   detail: (id: string) => ["shows", id] as const,
   seasonDetail: (id: string) => ["seasons", id] as const,
   seasonsAll: ["seasons"] as const,
@@ -53,12 +55,14 @@ export const showKeys = {
 };
 
 export const personKeys = {
+  all: ["people"] as const,
   detail: (id: string) => ["people", id] as const,
   list: (sort: string, roles: readonly string[]) => ["people", "list", sort, roles] as const,
   search: (query: string) => ["people", "search", query] as const,
 };
 
 export const genreKeys = {
+  all: ["genres"] as const,
   detail: (id: string) => ["genres", id] as const,
   items: (id: string, limit: number) => ["genres", id, "items", limit] as const,
   list: ["genres", "list"] as const,
@@ -66,6 +70,7 @@ export const genreKeys = {
 
 /** Home-screen row queries — kept off `itemKeys.detail` so fixture rows never collide with a real item id. */
 export const musicKeys = {
+  all: ["music"] as const,
   artists: ["music", "artists"] as const,
   artist: (id: string) => ["music", "artist", id] as const,
   album: (id: string) => ["music", "album", id] as const,
@@ -76,6 +81,8 @@ export const homeKeys = {
   /** One request carrying every home section. */
   feed: ["home", "feed"] as const,
 };
+
+export const artworkRevisionKey = ["artwork-revision"] as const;
 
 export const collectionKeys = {
   all: ["collections"] as const,

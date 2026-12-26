@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mm.provider AS \"provider?: String\" FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE mi.id = ? AND mi.library_id = ? AND mi.path = ? AND mi.season_id IS ? AND mi.episode_number IS ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "provider?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "provider"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c44ea81de6b1d504e812e004f77b28f8b8b6ee25e13b466c6f511c75e9c2af34"
+}

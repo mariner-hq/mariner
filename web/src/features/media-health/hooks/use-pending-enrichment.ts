@@ -27,7 +27,7 @@ export function usePendingEnrichmentPage(filter: PendingFilter, page: number) {
 }
 
 /** Enqueue one durable auto/apply job. Health refreshes when the job reaches a
- *  terminal state via the `job.updated` subscription in `useHealth`. */
+ *  terminal state via the shell's `job.updated` subscription. */
 export function useEnqueueEnrichment() {
   const queryClient = useQueryClient();
   return useMutation({
