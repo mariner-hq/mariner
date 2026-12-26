@@ -1,4 +1,5 @@
 use super::*;
+mod tvmaze;
 use mariner_providers::{ProviderEpisode, ProviderGenre, ProviderImage, ProviderTranslation};
 
 #[derive(Default)]

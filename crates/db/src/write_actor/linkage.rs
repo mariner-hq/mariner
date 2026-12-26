@@ -299,6 +299,7 @@ impl WriteActor {
         let genre_ids = self.reconcile_genres(provider, &members).await?;
 
         for batch in items.chunks((4000 / genres.len()).max(1)) {
+            replacement::checkpoint()?;
             let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT OR IGNORE INTO media_item_genres \
                  (id, media_item_id, genre_id, created_at) ",
@@ -366,6 +367,7 @@ impl WriteActor {
         let person_ids = self.reconcile_people(provider, &members).await?;
 
         for batch in items.chunks((4000 / cast.len()).max(1)) {
+            replacement::checkpoint()?;
             let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT OR IGNORE INTO media_item_cast \
                  (id, media_item_id, person_id, character_name, billing_order, created_at) ",
@@ -387,6 +389,7 @@ impl WriteActor {
         }
 
         for (member, person_id) in cast.iter().zip(&person_ids) {
+            replacement::checkpoint()?;
             if !member.translations.is_empty() {
                 self.replace_person_translations(
                     person_id.as_str(),
@@ -443,6 +446,7 @@ impl WriteActor {
         let person_ids = self.reconcile_people(provider, &members).await?;
 
         for batch in items.chunks((4000 / crew.len()).max(1)) {
+            replacement::checkpoint()?;
             let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT OR IGNORE INTO media_item_crew \
                  (id, media_item_id, person_id, job, created_at) ",
@@ -463,6 +467,7 @@ impl WriteActor {
         }
 
         for (member, person_id) in crew.iter().zip(&person_ids) {
+            replacement::checkpoint()?;
             if !member.translations.is_empty() {
                 self.replace_person_translations(
                     person_id.as_str(),
@@ -514,6 +519,7 @@ impl WriteActor {
         let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
 
         for (i, (name, pid, image, remote_ids)) in members.iter().enumerate() {
+            replacement::checkpoint()?;
             let key: String = match pid {
                 Some(p) => (*p).to_owned(),
                 // Unkeyed member: the batch index keeps the key unique here but
@@ -701,6 +707,7 @@ impl WriteActor {
         let mut new_rows: Vec<(GenreId, String, String)> = Vec::new();
 
         for (name, gid, remote_ids, canonical_key_hint) in genres {
+            replacement::checkpoint()?;
             let mut candidates: Vec<(String, String)> = Vec::new();
             if let Some(g) = gid {
                 candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
@@ -793,6 +800,7 @@ impl WriteActor {
         let mut new_rows: Vec<(CompanyId, String, Option<String>, Option<String>)> = Vec::new();
 
         for (name, cid, slug) in companies {
+            replacement::checkpoint()?;
             let key: String = match cid {
                 Some(c) => (*c).to_owned(),
                 None => (*name).to_owned(),
@@ -894,6 +902,7 @@ impl WriteActor {
         let company_ids = self.reconcile_companies(provider, &members).await?;
 
         for batch in items.chunks((4000 / companies.len()).max(1)) {
+            replacement::checkpoint()?;
             let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT OR IGNORE INTO media_item_companies \
                  (id, media_item_id, company_id, created_at) ",

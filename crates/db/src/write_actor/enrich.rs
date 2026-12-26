@@ -354,6 +354,7 @@ impl WriteActor {
                 .map(|s| (s.season_number, s))
                 .collect();
         for s in &metadata.seasons {
+            replacement::checkpoint()?;
             if let Some(season) = by_number.get(&s.season_number) {
                 // TVDb ships null season names for many shows, and a NULL name
                 // left the show flagged unresolved forever — fall back to
@@ -551,6 +552,7 @@ impl WriteActor {
         if !written {
             return Ok(false);
         }
+        replacement::checkpoint()?;
         self.write_episode_associations(item_id, metadata, ep)
             .await?;
         Ok(true)
@@ -572,6 +574,7 @@ impl WriteActor {
 
         // Episode ratings use the episode's own vote sample, not an
         // attention signal.
+        replacement::checkpoint()?;
         let episode_scores = ProviderMetadata {
             provider: metadata.provider.clone(),
             vote_average: ep.vote_average,
@@ -580,6 +583,7 @@ impl WriteActor {
         };
         self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
             .await?;
+        replacement::checkpoint()?;
 
         self.insert_entity_provider_ids(
             "episode",
@@ -592,6 +596,7 @@ impl WriteActor {
 
         // Stills are artwork variants too — one idempotent row per
         // (item, kind, url) so the image cache can serve Next-Up backdrops.
+        replacement::checkpoint()?;
         if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
             let still_image = ProviderImage::new(still, "still");
             self.insert_images(
@@ -662,6 +667,7 @@ impl WriteActor {
             tracing::warn!(%show_id, count = provider_gaps.len(), "show enrichment: provider episodes without a local file (D3)");
         }
         for batch in provider_gaps.chunks(500) {
+            replacement::checkpoint()?;
             let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT INTO show_provider_episode_gaps \
                      (show_id, season_number, episode_number, name, provider, updated_at) ",

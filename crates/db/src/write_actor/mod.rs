@@ -1533,20 +1533,24 @@ impl WriteActor {
                 metadata,
                 checked,
                 ..
-            } => self
-                .replace_show_match(show_id, library_id, metadata, checked)
-                .await
-                .map(CommandOutcome::EnrichShow),
+            } => replacement::within_budget(
+                self.command_timeout,
+                self.replace_show_match(show_id, library_id, metadata, checked),
+            )
+            .await
+            .map(CommandOutcome::EnrichShow),
             WriteCommand::ReplaceItemMatch {
                 item,
                 metadata,
                 parsed,
                 library_type,
                 ..
-            } => self
-                .replace_item_match(item, metadata, parsed.as_ref(), library_type)
-                .await
-                .map(|()| CommandOutcome::Rows(1)),
+            } => replacement::within_budget(
+                self.command_timeout,
+                self.replace_item_match(item, metadata, parsed.as_ref(), library_type),
+            )
+            .await
+            .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::EnrichShow {
                 show_id, metadata, ..
             } => self

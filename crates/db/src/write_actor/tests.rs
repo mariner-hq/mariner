@@ -1353,6 +1353,86 @@ async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay()
             .unwrap();
     assert_eq!(gaps, 4600);
 
+    // Simulate 850 ms elapsed halfway through a dense one-second Apply.
+    // SQLite's update hook observes real writes, not timing or poll counts.
+    let (mut actor, writer) = WriteActor::new_with_timeout(&db.db_path(), Duration::from_secs(1))
+        .await
+        .unwrap();
+    let (halfway, reached) = oneshot::channel();
+    let mut halfway = Some(halfway);
+    let mut written = 0;
+    actor
+        .conn
+        .lock_handle()
+        .await
+        .unwrap()
+        .set_update_hook(move |event| {
+            if event.table == "provider_ids"
+                && matches!(event.operation, sqlx::sqlite::SqliteOperation::Insert)
+            {
+                written += 1;
+                if written == 200
+                    && let Some(signal) = halfway.take()
+                {
+                    let _ = signal.send(());
+                }
+            }
+        });
+    let mut dense = snapshot();
+    dense.seasons[0].episodes.truncate(400);
+    dense.provider_id = "dense".into();
+    dense.title = "Should roll back".into();
+    for ep in &mut dense.seasons[0].episodes {
+        ep.name = Some("Should roll back".into());
+    }
+    let old =
+        crate::models::media_metadata::find_by_media_item_id(&db.pool, state.media_item_id.clone())
+            .await
+            .unwrap();
+    let generation = writer.match_ticket(show.id.as_str()).await;
+    let (reply, mut result) = oneshot::channel();
+    enqueue(writer.clone(), inspect().await, dense, reply).await;
+    tokio::time::pause();
+    let worker = actor.spawn();
+    // Keep virtual time stationary while SQLite runs on its own thread.
+    tokio::select! {
+        signal = reached => signal.unwrap(),
+        outcome = &mut result => panic!("replacement finished before episode checkpoint: {outcome:?}"),
+        () = async { loop { tokio::task::yield_now().await; } } => unreachable!(),
+    }
+    tokio::time::advance(Duration::from_millis(850)).await;
+    tokio::time::resume();
+    let err = result.await.unwrap().unwrap_err();
+    assert!(err.to_string().contains("writer budget"), "{err}");
+    assert!(generation.commit().await.is_ok());
+    assert_eq!(
+        tv_show::find_by_id(&db.pool, show.id.clone())
+            .await
+            .unwrap()
+            .provider_id
+            .as_deref(),
+        Some("sparse")
+    );
+    assert_eq!(
+        crate::models::media_metadata::find_by_media_item_id(&db.pool, state.media_item_id.clone())
+            .await
+            .unwrap(),
+        old
+    );
+    let checkpoint = test_support::seed_playback_state(
+        &writer,
+        &db.pool,
+        &state.user_id,
+        &state.media_item_id,
+        50.,
+        100.,
+    )
+    .await;
+    assert_eq!(checkpoint.position_seconds, 50.);
+    assert!(writer.health().is_healthy());
+    writer.shutdown();
+    worker.await.unwrap();
+
     // An actor timeout under lock contention must not advance the generation
     // or mutate a committed target.
     let (actor, writer) = WriteActor::new_with_timeout(&db.db_path(), Duration::from_millis(25))

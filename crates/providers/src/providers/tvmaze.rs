@@ -2,7 +2,11 @@
 //! `/shows/{id}/{seasons,episodes,cast,images}`, and `/shows/{id}/akas`;
 //! response examples and limits: <https://www.tvmaze.com/api>.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use mariner_types::LibraryType;
@@ -34,6 +38,15 @@ pub struct TvmazeProvider {
 }
 
 impl TvmazeProvider {
+    #[cfg(feature = "test-utils")]
+    pub fn for_test_server(base: String) -> Self {
+        Self {
+            base,
+            client: crate::http_client::build_test_http_client(),
+            pacer: Arc::new(RateLimiter::new(&LIMIT)),
+        }
+    }
+
     pub fn new(pacers: &ProviderPacerRegistry) -> Result<Self, ProviderError> {
         Ok(Self {
             client: build_http_client()?,
@@ -195,38 +208,9 @@ impl TvmazeProvider {
         };
         let episodes = self.extras::<Episode>(id, resource, replacement).await?;
         if replacement {
-            let mut parents = std::collections::HashSet::new();
-            if rows.iter().any(|s| !parents.insert(s.number))
-                || episodes
-                    .iter()
-                    .any(|ep| ep.number.is_none() || !parents.contains(&ep.season))
-            {
-                return Err(ProviderError::ProviderFailure(
-                    "ambiguous TVmaze episode inventory".into(),
-                ));
-            }
+            self.verify_inventory(&rows, &episodes).await?;
         }
-        let mut seasons = seasons(rows, episodes);
-        if replacement {
-            for season in &mut seasons {
-                // episodeOrder counts regular episodes; the gateway compares
-                // the inclusive inventory. Never assign an unnumbered special a slot.
-                let specials = season
-                    .episodes
-                    .iter()
-                    .filter(|ep| {
-                        ep.episode_type
-                            .as_deref()
-                            .is_some_and(|kind| kind.ends_with("_special"))
-                    })
-                    .count();
-                if let Some(count) = &mut season.episode_count {
-                    *count = count.checked_add(specials as i64).ok_or_else(|| {
-                        ProviderError::ProviderFailure("invalid TVmaze episode count".into())
-                    })?;
-                }
-            }
-        }
+        let seasons = seasons(rows, episodes, replacement);
         let cast = self
             .extras::<Credit>(id, "cast", replacement)
             .await?
@@ -303,6 +287,55 @@ impl TvmazeProvider {
             ..Default::default()
         })
     }
+    // https://www.tvmaze.com/api#season-episode-list includes specials.
+    // episodeOrder is an ordering hint, not an authoritative inventory.
+    async fn verify_inventory(
+        &self,
+        seasons: &[Season],
+        episodes: &[Episode],
+    ) -> Result<(), ProviderError> {
+        let invalid =
+            || ProviderError::ProviderFailure("ambiguous TVmaze episode inventory".into());
+        let mut parents = BTreeMap::new();
+        let mut season_ids = HashSet::new();
+        for season in seasons {
+            if !season_ids.insert(season.id) || parents.insert(season.number, Vec::new()).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        let mut ids = HashSet::new();
+        for ep in episodes {
+            if !ids.insert(ep.id) || (ep.number.is_none() && !ep.is_special()) {
+                return Err(invalid());
+            }
+            parents.get_mut(&ep.season).ok_or_else(invalid)?.push(ep);
+        }
+        for season in seasons {
+            let rows = &parents[&season.number];
+            let regular = rows.iter().filter(|ep| !ep.is_special()).count();
+            if season
+                .episode_order
+                .is_some_and(|n| usize::try_from(n) == Ok(regular))
+            {
+                continue;
+            }
+            let independent: Vec<Episode> = self
+                .get(&format!("/seasons/{}/episodes", season.id))
+                .await?;
+            let mut expected: HashSet<_> = rows.iter().map(|ep| ep.identity()).collect();
+            if independent.len() != expected.len()
+                || independent
+                    .iter()
+                    .any(|ep| !expected.remove(&ep.identity()))
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "contradictory TVmaze season inventory".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn year(date: &Option<String>) -> Option<i64> {
@@ -328,16 +361,18 @@ fn overview(summary: Option<String>) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
+fn seasons(rows: Vec<Season>, episodes: Vec<Episode>, replacement: bool) -> Vec<ProviderSeason> {
     let mut by_number = BTreeMap::new();
     for row in rows {
         by_number.insert(
             row.number,
             ProviderSeason {
                 season_number: row.number,
+                // Preserve the scan hint, but do not present it as an exact
+                // count to the replacement gateway after verification.
+                episode_count: if replacement { None } else { row.episode_order },
                 provider_id: Some(row.id.to_string()),
                 name: row.name.filter(|name| !name.trim().is_empty()),
-                episode_count: row.episode_order,
                 overview: overview(row.summary),
                 poster_url: row.image.and_then(Image::url),
                 year: year(&row.premiere_date),
@@ -347,13 +382,18 @@ fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
         );
     }
     for ep in episodes {
-        let Some(number) = ep.number else { continue };
         let season = by_number
             .entry(ep.season)
             .or_insert_with(|| ProviderSeason {
                 season_number: ep.season,
                 ..Default::default()
             });
+        let Some(number) = ep.number else {
+            if ep.is_special() {
+                season.unnumbered_special_ids.push(ep.id.to_string());
+            }
+            continue;
+        };
         season.episodes.push(ProviderEpisode {
             season_number: ep.season,
             episode_number: number,
@@ -463,6 +503,20 @@ struct Episode {
     summary: Option<String>,
     rating: Option<Rating>,
     r#type: Option<String>,
+}
+
+impl Episode {
+    // https://api.tvmaze.com/shows/1292/episodes?specials=1 and
+    // https://api.tvmaze.com/shows/526/episodes?specials=1
+    fn is_special(&self) -> bool {
+        matches!(
+            self.r#type.as_deref(),
+            Some("significant_special" | "insignificant_special")
+        )
+    }
+    fn identity(&self) -> (u64, i64, Option<i64>, Option<&str>) {
+        (self.id, self.season, self.number, self.r#type.as_deref())
+    }
 }
 
 #[derive(Deserialize)]
@@ -693,12 +747,12 @@ mod tests {
                 .expect(1)
                 .mount(&server)
                 .await;
-            let result = provider.fetch_replacement("1", "en").await;
+            let metadata = provider.fetch_replacement("1", "en").await.unwrap();
             if number.is_none() {
-                assert!(result.unwrap_err().to_string().contains("ambiguous TVmaze"));
+                assert_eq!(metadata.seasons[0].unnumbered_special_ids, ["2"]);
+                assert_eq!(metadata.seasons[0].episodes.len(), 1);
             } else {
-                let metadata = result.unwrap();
-                assert_eq!(metadata.seasons[0].episode_count, Some(2));
+                assert_eq!(metadata.seasons[0].episodes.len(), 2);
                 assert_eq!(
                     metadata.seasons[0].episodes[1].provider_id.as_deref(),
                     Some("2")

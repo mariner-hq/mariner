@@ -3,6 +3,41 @@ use super::*;
 use crate::models::media_item::MediaItemWithLibrary;
 use std::collections::HashMap;
 
+tokio::task_local! {
+    static DEADLINE: tokio::time::Instant;
+}
+
+/// Scope the cooperative limit to this savepoint, including shared association
+/// writers. Leave the final fifth for finishing a step and rolling back.
+/// The actor's original hard watchdog still covers a stuck SQLite operation.
+pub(super) async fn within_budget<T>(
+    timeout: Duration,
+    operation: impl Future<Output = Result<T, WriteError>>,
+) -> Result<T, WriteError> {
+    let deadline = tokio::time::Instant::now() + (timeout - timeout / 5);
+    DEADLINE
+        .scope(deadline, async {
+            let value = operation.await?;
+            checkpoint()?;
+            Ok(value)
+        })
+        .await
+}
+
+/// Call only at safe boundaries, never cancel an in-flight SQLite statement.
+pub(super) fn checkpoint() -> Result<(), WriteError> {
+    if DEADLINE
+        .try_with(|deadline| tokio::time::Instant::now() >= *deadline)
+        .unwrap_or(false)
+    {
+        return Err(ModelError::WriteUnavailable(
+            "Metadata replacement exceeded the writer budget; no changes were applied.".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn rejected(message: &str) -> WriteError {
     ModelError::InvalidFieldValue {
         field_name: "provider".into(),
@@ -15,6 +50,30 @@ fn check_owner(owner: Option<&str>) -> Result<(), WriteError> {
     if owner == Some("nfo") {
         return Err(rejected(
             "Local NFO metadata owns this match. Update the NFO first.",
+        ));
+    }
+    Ok(())
+}
+
+/// Never guess a provider's unnumbered special from a local S00 slot,
+/// a previously identified special, or an extra slot in its own season.
+fn check_special(
+    metadata: &ProviderMetadata,
+    season: i64,
+    number: Option<i64>,
+    previous: Option<&str>,
+    covered: bool,
+) -> Result<(), WriteError> {
+    let special = previous.is_some_and(|kind| kind == "special" || kind.ends_with("_special"));
+    if metadata.seasons.iter().any(|s| {
+        !s.unnumbered_special_ids.is_empty()
+            && (season == 0
+                || number.is_none_or(|n| n <= 0)
+                || special
+                || (!covered && s.season_number == season))
+    }) {
+        return Err(rejected(
+            "The provider has unnumbered specials. Resolve the ambiguous local special with an NFO before applying.",
         ));
     }
     Ok(())
@@ -39,9 +98,10 @@ impl WriteActor {
         check_owner(owner.as_deref())?;
 
         let seasons = tv_season::find_by_show_id(&mut self.conn, show_id.clone()).await?;
+        checkpoint()?;
         let local = sqlx::query!(
             "SELECT mi.id AS \"id!: ItemId\", mi.path, mi.season_id AS \"season_id?: SeasonId\", \
-             mm.provider AS \"provider?: String\", ts.season_number AS \"season!: i64\", \
+             mm.provider AS \"provider?: String\", mm.episode_type AS \"episode_type?: String\", ts.season_number AS \"season!: i64\", \
              mi.episode_number AS \"number?: i64\" FROM media_items mi \
              JOIN tv_seasons ts ON ts.id = mi.season_id \
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
@@ -64,17 +124,26 @@ impl WriteActor {
                 "Show files changed while checking local metadata. Refresh and retry.",
             ));
         }
-        let local: Vec<_> = local
-            .into_iter()
-            .filter(|row| row.provider.as_deref() != Some("nfo") && !checked[&row.id].protected)
-            .map(|row| (row.id, row.season, row.number))
-            .collect();
         let by_slot: HashMap<_, _> = metadata
             .seasons
             .iter()
             .flat_map(|s| &s.episodes)
             .map(|ep| ((ep.season_number, ep.episode_number), ep))
             .collect();
+        let local: Vec<_> = local
+            .into_iter()
+            .filter(|row| row.provider.as_deref() != Some("nfo") && !checked[&row.id].protected)
+            .collect();
+        for row in &local {
+            check_special(
+                metadata,
+                row.season,
+                row.number,
+                row.episode_type.as_deref(),
+                row.number
+                    .is_some_and(|n| by_slot.contains_key(&(row.season, n))),
+            )?;
+        }
 
         self.clear_match("show", &[show_id.as_str()]).await?;
         self.clear_match(
@@ -84,7 +153,7 @@ impl WriteActor {
         .await?;
         self.clear_match(
             "episode",
-            &local.iter().map(|(id, ..)| id.as_str()).collect::<Vec<_>>(),
+            &local.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         )
         .await?;
 
@@ -92,17 +161,23 @@ impl WriteActor {
             .execute_enrich_show_start(show_id.clone(), metadata, true)
             .await?;
         let mut matched = Vec::new();
-        for (id, season, number) in local {
-            if let Some(ep) = number.and_then(|number| by_slot.get(&(season, number)))
-                && self.write_episode(&id, metadata, ep, true).await?
+        for row in local {
+            checkpoint()?;
+            if let Some(ep) = row
+                .number
+                .and_then(|number| by_slot.get(&(row.season, number)))
+                && self.write_episode(&row.id, metadata, ep, true).await?
             {
-                matched.push(id);
+                matched.push(row.id);
             }
         }
+        checkpoint()?;
         self.insert_episode_links(&matched, metadata).await?;
+        checkpoint()?;
         result.episodes_written = matched.len() as u64;
         self.execute_enrich_show_finish(show_id.clone(), library_id.clone(), metadata)
             .await?;
+        checkpoint()?;
         result.remaining =
             tv_show::show_metadata_gaps_on(&mut self.conn, show_id, tv_show::APPLY_GAPS_PATH_LIMIT)
                 .await?;
@@ -133,13 +208,13 @@ impl WriteActor {
         parsed: Option<&ParsedFilename>,
         library_type: &LibraryType,
     ) -> Result<(), WriteError> {
-        let owner: Option<String> = sqlx::query_scalar!(
-            "SELECT mm.provider AS \"provider?: String\" FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+        let owner = sqlx::query!(
+            "SELECT mm.provider AS \"provider?: String\", mm.episode_type AS \"episode_type?: String\" FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE mi.id = ? AND mi.library_id = ? AND mi.path = ? AND mi.season_id IS ? AND mi.episode_number IS ?",
             item.id, item.library_id, item.path, item.season_id, item.episode_number
         ).fetch_optional(&mut self.conn).await?
             .ok_or_else(|| ModelError::MediaItemNotFound(item.id.to_string()))?;
-        check_owner(owner.as_deref())?;
+        check_owner(owner.provider.as_deref())?;
         let kind = match library_type {
             LibraryType::Tv => "episode",
             _ => library_type.as_str(),
@@ -195,8 +270,16 @@ impl WriteActor {
                 .seasons
                 .iter()
                 .flat_map(|s| &s.episodes)
-                .find(|ep| Some(ep.season_number) == season && Some(ep.episode_number) == number)
-                .ok_or_else(|| rejected("The selected series has no matching episode number."))?;
+                .find(|ep| Some(ep.season_number) == season && Some(ep.episode_number) == number);
+            check_special(
+                metadata,
+                season.unwrap_or_default(),
+                number,
+                owner.episode_type.as_deref(),
+                ep.is_some(),
+            )?;
+            let ep =
+                ep.ok_or_else(|| rejected("The selected series has no matching episode number."))?;
             self.clear_match(kind, &[item.id.as_str()]).await?;
             self.write_episode(&item.id, metadata, ep, true).await?;
             self.insert_episode_links(std::slice::from_ref(&item.id), metadata)
@@ -286,6 +369,7 @@ impl WriteActor {
         mut query: sqlx::QueryBuilder<sqlx::Sqlite>,
         ids: &[&str],
     ) -> Result<(), WriteError> {
+        checkpoint()?;
         query.push(" IN (");
         let mut values = query.separated(", ");
         for id in ids {
