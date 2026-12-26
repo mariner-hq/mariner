@@ -1000,6 +1000,23 @@ includes authentication and request parsing in the normal 30 s budget.
 Once admitted, both await the writer's definitive reply. The show writer
 reads gap counts and capped paths inside its savepoint so a failed gap
 query rolls back the replacement rather than failing after commit.
+Replacement checks elapsed time between completed database operations.
+At 80% of the command timeout it returns a normal savepoint error, leaving
+the previous generation and writer available. The remaining fifth is a
+margin, not a guarantee: a stuck SQLite step, rollback or commit still has
+the terminal hard watchdog described below.
+
+TVmaze Apply includes specials. Typed specials with no number are retained
+as evidence, never assigned a slot. An unprotected local season-zero,
+unnumbered, previously special or extra same-season file makes such a
+replacement ambiguous. Missing or disputed order hints require a matching
+independent season inventory, including special identities and coordinates.
+TVDb series and season records establish coverage; the translated endpoint
+does not guarantee one row per episode. Missing text and omitted localized
+rows are optional, but unknown IDs, inconsistent totals, repeated rows and
+failed pages abort Apply. TMDb base season requests (including season zero)
+and localized calls use the same provider limiter.
+
 Show replacement rechecks file membership, paths and coordinates against
 the sidecar inspection. An NFO replaces only the final media extension;
 the historical twice-stripped path is read only for a unique on-disk owner.

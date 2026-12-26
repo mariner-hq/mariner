@@ -584,4 +584,11 @@ an explicit `BEGIN IMMEDIATE` test lock measured 127.38 ms inspection,
 1.393 s commit and 1.394 s through the last checkpoint. Both observations
 exceed a one-second command timeout; neither is an upper bound.
 
+With cooperative checkpoints enabled, the default-budget run measured
+128.70 ms inspection, 1.499 s commit and 1.500 s through the last queued
+checkpoint. The one-second regression uses a separate 400-file dense
+inventory and advances virtual time to 850 ms after 200 registry inserts.
+It verifies savepoint rollback, unchanged generation and a successful
+subsequent playback write. This is a correctness test, not a latency sample.
+
 Reproduce with `cargo test -p mariner-core dense_replacement_inspection -- --ignored --nocapture`.

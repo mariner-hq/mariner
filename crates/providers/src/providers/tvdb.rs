@@ -1031,16 +1031,14 @@ impl TvdbProvider {
             else {
                 continue;
             };
-            let localized: std::collections::HashMap<i64, (Option<String>, Option<String>)> =
+            // getSeriesSeasonEpisodesTranslated does not promise one row per
+            // base episode. Validate pagination against its own total and
+            // identities against the base inventory, never text availability.
+            let mut localized: std::collections::HashMap<i64, (Option<String>, Option<String>)> =
                 response
                     .into_iter()
                     .map(|ep| (ep.id, (ep.name, ep.overview)))
                     .collect();
-            if replacement && localized.len() != inventory_size {
-                return Err(ProviderError::ProviderFailure(
-                    "incomplete TVDb localized inventory".into(),
-                ));
-            }
             for episodes in episodes_by_show.values_mut() {
                 for ep in episodes.iter_mut() {
                     let Some(episode_id) = ep
@@ -1050,12 +1048,7 @@ impl TvdbProvider {
                     else {
                         continue;
                     };
-                    let Some((name, overview)) = localized.get(&episode_id) else {
-                        if replacement {
-                            return Err(ProviderError::ProviderFailure(
-                                "missing TVDb localized episode".into(),
-                            ));
-                        }
+                    let Some((name, overview)) = localized.remove(&episode_id) else {
                         continue;
                     };
                     let base_language = "en";
@@ -1089,6 +1082,11 @@ impl TvdbProvider {
                         });
                     }
                 }
+            }
+            if replacement && !localized.is_empty() {
+                return Err(ProviderError::ProviderFailure(
+                    "unknown TVDb localized episode".into(),
+                ));
             }
         }
         Ok(())
@@ -3152,7 +3150,14 @@ mod tests {
     #[tokio::test]
     async fn replacement_reconciles_season_inventory_and_all_translation_pages() {
         use serde_json::json;
-        for scenario in ["complete", "contradiction", "wrong-slot", "failed-page"] {
+        for scenario in [
+            "complete",
+            "contradiction",
+            "wrong-slot",
+            "failed-page",
+            "unknown",
+            "short",
+        ] {
             let (server, provider) = mock_setup().await;
             let one = json!({"id":7,"seasonNumber":1,"number":1,"name":"First"});
             let two = json!({"id":8,"seasonNumber":1,"number":2,"name":"Second"});
@@ -3185,10 +3190,23 @@ mod tests {
                     continue;
                 };
                 let endpoint = format!("/v4/series/42/episodes/default/{code}");
-                let more = scenario != "contradiction";
+                let more = scenario != "contradiction" && code != "ara" && code != "fra";
+                let first_rows = match (scenario, code) {
+                    ("unknown", _) => json!([{"id":999}]),
+                    (_, "ara") => json!([]),
+                    (_, "fra") => json!([{"id":7,"name":null}]),
+                    _ => json!([one]),
+                };
+                let total = if more {
+                    2
+                } else if code == "ara" {
+                    0
+                } else {
+                    1
+                };
                 let first = json!({
-                    "data":{"episodes":[one]},
-                    "links":{"next":more.then_some("next"),"total_items":if more {2} else {1}}
+                    "data":{"episodes":first_rows},
+                    "links":{"next":more.then_some("next"),"total_items":if scenario=="short" {3} else {total}}
                 });
                 Mock::given(path(endpoint.clone()))
                     .and(query_param("page", "0"))
@@ -3220,6 +3238,13 @@ mod tests {
                         .to_string()
                         .contains("contradictory TVDb season")
                 ),
+                "unknown" => assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unknown TVDb localized")
+                ),
+                "short" => assert!(result.unwrap_err().to_string().contains("total changed")),
                 _ => assert!(result.unwrap_err().to_string().contains("503")),
             }
         }

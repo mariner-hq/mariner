@@ -1351,6 +1351,18 @@ impl TmdbProvider {
         }
         ids_by_person
     }
+    async fn base_season(&self, path: &str, lang: &str) -> Result<TmdbSeasonDetail, ProviderError> {
+        self.pacer.acquire().await;
+        self.get_json(
+            path,
+            &[
+                ("language", lang),
+                ("append_to_response", "videos,translations"),
+            ],
+        )
+        .await
+    }
+
     /// Fetch details with a specific request language tag. The detail request,
     /// base-language translation set, and per-language fallback fan-out all use
     /// this language context.
@@ -1641,16 +1653,7 @@ impl TmdbProvider {
                             // WARNed so an episode-less season stays
                             // distinguishable from a failed one.
                             let path = format!("tv/{tmdb_id}/season/{}", s.season_number);
-                            match self
-                                .get_json::<TmdbSeasonDetail>(
-                                    &path,
-                                    &[
-                                        ("language", lang),
-                                        ("append_to_response", "videos,translations"),
-                                    ],
-                                )
-                                .await
-                            {
+                            match self.base_season(&path, lang).await {
                                 Ok(season_detail) => {
                                     super::verify_response_id(
                                         &s.id.to_string(),
@@ -2568,6 +2571,58 @@ mod tests {
             &pacers,
         );
         (server, provider)
+    }
+
+    #[tokio::test]
+    async fn base_seasons_including_zero_share_one_sliding_window() {
+        use futures_util::poll;
+        let server = MockServer::start().await;
+        let pacers = ProviderPacerRegistry::new();
+        let window = Duration::from_secs(1);
+        let shared = pacers.register(
+            "tmdb",
+            &RateLimit {
+                requests: 1,
+                window,
+                source: "test",
+            },
+        );
+        let provider = TmdbProvider::with_mock_base(
+            MockBaseConfig {
+                access_token: "test".into(),
+                client: crate::http_client::build_test_http_client(),
+                base_url: format!("{}/3", server.uri()),
+                language: "en".into(),
+            },
+            &pacers,
+        );
+        for n in [0, 1] {
+            Mock::given(path(format!("/3/tv/1/season/{n}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"id":n+10,"episodes":[]})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let specials = provider.base_season("tv/1/season/0", "en");
+        let regular = provider.base_season("tv/1/season/1", "en");
+        tokio::pin!(specials, regular);
+        tokio::time::pause();
+        assert!(poll!(&mut specials).is_pending());
+        assert!(poll!(Box::pin(shared.acquire())).is_pending());
+        assert!(poll!(&mut regular).is_pending());
+        // Move beyond Tokio's millisecond timer granularity. The second
+        // request consumes the new window before polling its HTTP response.
+        tokio::time::advance(window + Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert!(poll!(&mut regular).is_pending());
+        assert!(poll!(Box::pin(shared.acquire())).is_pending());
+        tokio::time::resume();
+        let (zero, one) = tokio::join!(specials, regular);
+        assert_eq!(zero.unwrap().id, Some(10));
+        assert_eq!(one.unwrap().id, Some(11));
     }
 
     #[tokio::test]
