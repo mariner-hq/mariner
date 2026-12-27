@@ -212,7 +212,8 @@ impl WriteActor {
         library_type: &LibraryType,
     ) -> Result<(), WriteError> {
         let owner = sqlx::query!(
-            "SELECT mm.provider AS \"provider?: String\", mm.episode_type AS \"episode_type?: String\" FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+            "SELECT mm.provider AS \"provider?: String\", mm.episode_type AS \"episode_type?: String\", \
+             mi.track_number FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE mi.id = ? AND mi.library_id = ? AND mi.path = ? AND mi.season_id IS ? AND mi.episode_number IS ?",
             item.id, item.library_id, item.path, item.season_id, item.episode_number
         ).fetch_optional(&mut self.conn).await?
@@ -242,6 +243,13 @@ impl WriteActor {
                         "Select a single episode file. Multi-episode files cannot be matched individually.",
                     ));
                 };
+                if item.episode_number.is_some()
+                    && item.episode_number != parsed.episodes.first().copied()
+                {
+                    return Err(rejected(
+                        "The filename conflicts with the stored episode number. Resolve the file linkage before applying.",
+                    ));
+                }
                 // Use the exact title key used by write_tv_linkage, under the same writer lock.
                 let parent = tv_show::find_by_title_and_library(
                     &mut self.conn,
@@ -297,8 +305,15 @@ impl WriteActor {
             if *library_type == LibraryType::Music
                 && let Some(parsed) = parsed
             {
-                self.write_music_linkage(item.id.clone(), metadata, parsed)
-                    .await?;
+                // Use the writer's current coordinate, not the pre-fetch
+                // snapshot: a rename need not change track ordering.
+                self.write_music_linkage(
+                    item.id.clone(),
+                    metadata,
+                    parsed,
+                    owner.track_number.or(parsed.track_number),
+                )
+                .await?;
             }
         }
         Ok(())

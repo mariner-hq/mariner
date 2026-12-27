@@ -126,7 +126,7 @@ impl WriteActor {
                     .await?;
             }
             LibraryType::Music => {
-                self.write_music_linkage(item_id.clone(), metadata, parsed)
+                self.write_music_linkage(item_id.clone(), metadata, parsed, parsed.track_number)
                     .await?;
             }
             _ => {}

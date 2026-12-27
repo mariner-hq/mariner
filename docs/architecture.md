@@ -994,7 +994,9 @@ It runs only for explicit Apply, **even if the provider and key are unchanged**.
 Provider values and derived scores start empty before the ordinary upsert;
 omitted data cannot be recovered from a previous snapshot by a merge. The
 scan grouping key (`title_key`), file coordinates and track numbers survive;
-music Apply detaches the old album before relinking. Owned rows are removed
+music Apply detaches the old album before relinking and uses the filename
+only to fill a missing track number. An unlinked episode with conflicting
+stored and parsed numbers rejects Apply before cleanup. Owned rows are removed
 by their foreign key or `(entity_type, entity_id)`, never by provider alone.
 People, taxonomy, shared albums, user state and file analysis survive.
 NFO and pinned artwork remain protected even on a URL collision. Search

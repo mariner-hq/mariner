@@ -546,6 +546,44 @@ async fn ambiguous_unlinked_episode_apply_never_attaches_a_different_slot() {
     );
 }
 
+#[tokio::test]
+async fn unlinked_episode_apply_rejects_a_conflicting_stored_number() {
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let lib = test_support::seed_library(h, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(h, &lib.id, "Full Test Show", None).await;
+    let svc = enrichment_service(p.clone(), h.clone()).await;
+    svc.apply_provider_metadata_for_show(show.id, "stub", "stub-tv-full")
+        .await
+        .unwrap();
+    let item = test_support::seed_media_item_with(
+        h,
+        &lib.id,
+        "/tv/Full Test Show.S01E01.mkv",
+        test_support::SeedMediaItemOptions {
+            episode_number: Some(2),
+            ..Default::default()
+        },
+    )
+    .await;
+    let before = test_support::seed_media_metadata(h, &item.id, "Old episode").await;
+    let err = svc
+        .apply_provider_metadata(item.id.clone(), "stub", "stub-tv-full")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("stored episode number"), "{err}");
+    assert_eq!(
+        media_item::find_by_id(p, item.id.clone()).await.unwrap(),
+        item
+    );
+    assert_eq!(
+        media_metadata::find_by_media_item_id(p, item.id)
+            .await
+            .unwrap(),
+        before
+    );
+}
+
 async fn episode_keys(pool: &SqlitePool, id: &ItemId) -> Vec<(String, String, String)> {
     use models::provider_id::{ProviderIdEntity, find_ids_for_entity};
     find_ids_for_entity(pool, ProviderIdEntity::Episode, id.as_str())

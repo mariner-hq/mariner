@@ -133,6 +133,7 @@ impl WriteActor {
         item_id: ItemId,
         metadata: &ProviderMetadata,
         parsed: &ParsedFilename,
+        track_number: Option<i64>,
     ) -> Result<(), WriteError> {
         let artist_name: Option<String> = metadata
             .artist_credits
@@ -236,7 +237,7 @@ impl WriteActor {
             }
         };
 
-        if let Some(track_number) = parsed.track_number {
+        if let Some(track_number) = track_number {
             let now = crate::util::now_secs()
                 .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
             // Inlined: the actor doesn't create nested transactions.
