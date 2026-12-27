@@ -567,6 +567,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stats.in_progress_items, 1);
+        assert_eq!(stats.total_started_items, 2);
         assert_eq!(stats.totals.total_plays, 5);
         assert_eq!(stats.totals.total_completed_items, 2);
         assert_eq!(stats.totals.total_watched_seconds, 500);

@@ -12623,6 +12623,11 @@
             "format": "int64",
             "description": "Total completed viewings, rewatches included."
           },
+          "total_started_items": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct titles with current progress or at least one lifetime play.\nOlder servers omit this completion-rate denominator."
+          },
           "total_watched_seconds": {
             "type": "integer",
             "format": "int64"

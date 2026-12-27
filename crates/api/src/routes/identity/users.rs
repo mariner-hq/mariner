@@ -493,6 +493,7 @@ mod stats_tests {
         assert_eq!(body["total_watched_seconds"], 3600);
         assert_eq!(body["total_completed_items"], 1);
         assert_eq!(body["in_progress_items"], 1);
+        assert_eq!(body["total_started_items"], 2);
         assert_eq!(body["monthly"].as_array().unwrap().len(), 6);
         assert_eq!(body["library_breakdown"][0]["library_name"], "Movies");
         assert_eq!(body["library_breakdown"][0]["completed_items"], 1);

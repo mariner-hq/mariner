@@ -834,6 +834,9 @@ erDiagram
   `playback_watch_months` credits full duration in the completion's UTC month
   only when the counter increases. The upgrade uses each legacy row's stored
   duration and update month, the only historical values available.
+  Admin `total_started_items` counts the union of titles with lifetime plays
+  or current progress in the same read snapshot as the numerator. An ongoing
+  rewatch is still in progress but contributes only one title to the rate.
 - **Playback reconciliation:** `playback_sync` keeps one revision and at most
   one bounded retry receipt per viewer/item, cascading with either parent.
   Existing rows start at one; zero means no history. SQLite triggers advance

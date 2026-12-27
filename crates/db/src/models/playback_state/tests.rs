@@ -414,6 +414,124 @@ async fn continue_watching_orders_most_recently_updated_first() {
 }
 
 #[tokio::test]
+async fn invalid_counter_updates_leave_credits_fence_and_receipt_unchanged() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    let ctx = setup().await;
+    let item = insert_test_media_item(&ctx.handle, ctx.t, "count_guard").await;
+    let save = PlaybackMutation {
+        expected_revision: 0,
+        receipt: Some("retry-completion".into()),
+        change: PlaybackChange::Save {
+            params: UpsertPlaybackState {
+                user_id: ctx.user_id.clone(),
+                media_item_id: item.clone(),
+                position_seconds: 99.0,
+                duration_seconds: 100.0,
+                completion: CompletionUpdate::Set(true),
+                updated_at: ctx.t,
+            },
+            replay: false,
+        },
+    };
+    assert!(compare_and_set(&ctx.handle, save).await.unwrap());
+    let before = snapshot(&ctx.pool, &ctx.user_id, &item).await.unwrap();
+    let credits = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(before.receipt.as_deref(), Some("retry-completion"));
+    assert_eq!(before.revision, 1);
+    assert_eq!(
+        (credits.total_plays, credits.total_watched_seconds),
+        (1, 100)
+    );
+
+    // Bypass the normal completion calculation. A fractional increase
+    // exercises the storage-class check independently of the decrease check.
+    for invalid in [SqlValue::integer(0), SqlValue::real(1.5)] {
+        let err = ctx
+            .handle
+            .update(
+                WritePriority::High,
+                TableName::PlaybackState,
+                vec!["play_count"],
+                vec![invalid],
+                vec!["user_id", "media_item_id"],
+                vec![
+                    SqlValue::text(ctx.user_id.to_string()),
+                    SqlValue::text(item.to_string()),
+                ],
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("invalid lifetime play count"),
+            "{err}"
+        );
+        let after = snapshot(&ctx.pool, &ctx.user_id, &item).await.unwrap();
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.receipt, before.receipt);
+        assert_eq!(
+            stats_for_user(&ctx.pool, ctx.user_id.clone())
+                .await
+                .unwrap(),
+            credits
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_started_titles_count_rewatches_once_and_exclude_empty_resets() {
+    let ctx = setup().await;
+    let first = insert_test_media_item(&ctx.handle, ctx.t, "rewatch").await;
+    let second = insert_test_media_item(&ctx.handle, ctx.t, "new").await;
+    let save = async |item: &ItemId, completed| {
+        upsert_at(
+            &ctx.pool,
+            &ctx.handle,
+            ctx.user_id.clone(),
+            item.clone(),
+            if completed { 99.0 } else { 50.0 },
+            100.0,
+            completed,
+            ctx.t,
+        )
+        .await
+    };
+    let check = async |started, in_progress| {
+        let stats = admin_stats_for_user(&ctx.pool, ctx.user_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(stats.totals.total_completed_items, 1);
+        assert_eq!(stats.totals.total_plays, 1);
+        assert_eq!(stats.in_progress_items, in_progress);
+        assert_eq!(stats.total_started_items, started);
+    };
+    save(&first, true).await;
+    save(&first, false).await;
+    check(1, 1).await;
+    let reset = async |item, expected_revision| {
+        assert!(
+            compare_and_set(
+                &ctx.handle,
+                PlaybackMutation {
+                    expected_revision,
+                    receipt: None,
+                    change: PlaybackChange::Reset(ctx.user_id.clone(), item),
+                }
+            )
+            .await
+            .unwrap()
+        );
+    };
+    reset(first, 2).await;
+    save(&second, false).await;
+    check(2, 1).await;
+    reset(second, 1).await;
+    check(1, 0).await;
+}
+
+#[tokio::test]
 async fn reset_clears_only_progress_and_keeps_lifetime_statistics_and_fence() {
     let ctx = setup().await;
     let item = insert_test_media_item(&ctx.handle, ctx.t, "stats_reset").await;

@@ -4003,6 +4003,12 @@ export interface components {
              * @description Total completed viewings, rewatches included.
              */
             total_plays: number;
+            /**
+             * Format: int64
+             * @description Distinct titles with current progress or at least one lifetime play.
+             *     Older servers omit this completion-rate denominator.
+             */
+            total_started_items?: number;
             /** Format: int64 */
             total_watched_seconds: number;
         };

@@ -114,6 +114,8 @@ pub struct TopWatchedTitle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminUserWatchStats {
     pub totals: UserWatchStats,
+    /// Distinct items with lifetime plays or current progress, including both only once.
+    pub total_started_items: i64,
     pub in_progress_items: i64,
     pub library_breakdown: Vec<LibraryWatchStat>,
     pub top_titles: Vec<TopWatchedTitle>,

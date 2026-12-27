@@ -312,6 +312,16 @@ pub async fn stats_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<UserWatchStats, ModelError> {
+    let mut tx = pool.begin().await?;
+    let stats = read_watch_stats(&mut tx, &user_id).await?;
+    tx.commit().await?;
+    Ok(stats)
+}
+
+async fn read_watch_stats(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &UserId,
+) -> Result<UserWatchStats, ModelError> {
     struct StatsTotals {
         total_watched_seconds: i64,
         total_completed_items: i64,
@@ -325,9 +335,9 @@ pub async fn stats_for_user(
                 COUNT(*) AS \"total_completed_items!: i64\", \
                 CAST(COALESCE(SUM(play_count), 0) AS INTEGER) AS \"total_plays!: i64\" \
          FROM playback_lifetime WHERE user_id = ?1",
-        user_id.clone()
+        user_id
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await
     .map_err(ModelError::from)?;
 
@@ -344,10 +354,10 @@ pub async fn stats_for_user(
                 CAST(SUM(m.watched_seconds) AS INTEGER) AS \"watched_seconds!: i64\" \
          FROM playback_state ps JOIN playback_watch_months m ON m.playback_id = ps.id \
          WHERE ps.user_id = ?1 AND m.month >= ?2 GROUP BY m.month",
-        user_id.clone(),
+        user_id,
         cutoff
     )
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
     .map_err(ModelError::from)?;
 
@@ -374,20 +384,23 @@ pub async fn stats_for_user(
 }
 
 /// Admin user-detail stats: the light totals plus in-progress count, a
-/// per-library breakdown and the top watched titles. Only in-progress
-/// depends on current resume state; the other counters are lifetime totals.
+/// per-library breakdown and the top watched titles. Started titles include
+/// both lifetime completions and current progress without double-counting.
 pub async fn admin_stats_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<AdminUserWatchStats, ModelError> {
-    let totals = stats_for_user(pool, user_id.clone()).await?;
-
-    let in_progress_items = sqlx::query_scalar!(
-        "SELECT COUNT(*) AS \"count!: i64\" \
-         FROM playback_progress WHERE user_id = ?1 AND completed = 0",
-        user_id.clone()
+    // Both sides of the completion rate must describe the same snapshot.
+    // The unique viewer/item key makes this union distinct even mid-rewatch.
+    let mut tx = pool.begin().await?;
+    let totals = read_watch_stats(&mut tx, &user_id).await?;
+    let titles = sqlx::query!(
+        "SELECT COUNT(*) AS \"started!: i64\", \
+                COUNT(CASE WHEN has_progress = 1 AND completed = 0 THEN 1 END) AS \"in_progress!: i64\" \
+         FROM playback_state WHERE user_id = ?1 AND (play_count > 0 OR has_progress = 1)",
+        user_id
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(ModelError::from)?;
 
@@ -407,9 +420,9 @@ pub async fn admin_stats_for_user(
          WHERE ps.user_id = ?1 \
          GROUP BY mi.library_id, l.name \
          ORDER BY 3 DESC",
-        user_id.clone()
+        user_id
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(ModelError::from)?;
 
@@ -426,15 +439,17 @@ pub async fn admin_stats_for_user(
          WHERE ps.user_id = ?1 \
          ORDER BY 4 DESC \
          LIMIT 6",
-        user_id.clone()
+        user_id
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(ModelError::from)?;
+    tx.commit().await?;
 
     Ok(AdminUserWatchStats {
         totals,
-        in_progress_items,
+        total_started_items: titles.started,
+        in_progress_items: titles.in_progress,
         library_breakdown,
         top_titles,
     })
