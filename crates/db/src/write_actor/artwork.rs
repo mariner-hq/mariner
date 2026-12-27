@@ -173,7 +173,9 @@ impl WriteActor {
              DO UPDATE SET provider = excluded.provider, \
                  width = excluded.width, height = excluded.height, \
                  language = excluded.language, score = excluded.score, \
-                 sort = excluded.sort, updated_at = excluded.updated_at"
+                 sort = excluded.sort, updated_at = excluded.updated_at \
+             WHERE {}",
+            replacement::artwork_filter(table.as_str())
         ));
         qb.build().execute(&mut self.conn).await?;
         Ok(())

@@ -2,6 +2,9 @@
 use super::*;
 use crate::models::media_item::MediaItemWithLibrary;
 use std::collections::HashMap;
+mod ownership;
+use ownership::Target;
+pub(super) use ownership::artwork_filter;
 
 tokio::task_local! {
     static DEADLINE: tokio::time::Instant;
@@ -145,14 +148,14 @@ impl WriteActor {
             )?;
         }
 
-        self.clear_match("show", &[show_id.as_str()]).await?;
+        self.clear_match(Target::Show, &[show_id.as_str()]).await?;
         self.clear_match(
-            "season",
+            Target::Season,
             &seasons.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         )
         .await?;
         self.clear_match(
-            "episode",
+            Target::Item(&LibraryType::Tv),
             &local.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         )
         .await?;
@@ -215,10 +218,7 @@ impl WriteActor {
         ).fetch_optional(&mut self.conn).await?
             .ok_or_else(|| ModelError::MediaItemNotFound(item.id.to_string()))?;
         check_owner(owner.provider.as_deref())?;
-        let kind = match library_type {
-            LibraryType::Tv => "episode",
-            _ => library_type.as_str(),
-        };
+        let target = Target::Item(library_type);
         if *library_type == LibraryType::Tv {
             // The picker returns series details. Never write the series title
             // or its provider id as the identity of an individual episode.
@@ -280,7 +280,7 @@ impl WriteActor {
             )?;
             let ep =
                 ep.ok_or_else(|| rejected("The selected series has no matching episode number."))?;
-            self.clear_match(kind, &[item.id.as_str()]).await?;
+            self.clear_match(target, &[item.id.as_str()]).await?;
             self.write_episode(&item.id, metadata, ep, true).await?;
             self.insert_episode_links(std::slice::from_ref(&item.id), metadata)
                 .await?;
@@ -291,73 +291,24 @@ impl WriteActor {
                     .await?;
             }
         } else {
-            self.clear_match(kind, &[item.id.as_str()]).await?;
+            self.clear_match(target, &[item.id.as_str()]).await?;
             self.execute_enrich_item_full(item.id.clone(), metadata, library_type, false, true)
                 .await?;
-            if *library_type == LibraryType::Music {
-                sqlx::query!(
-                    "UPDATE media_items SET album_id = NULL WHERE id = ?",
-                    item.id
-                )
-                .execute(&mut self.conn)
-                .await?;
-                if let Some(parsed) = parsed {
-                    self.write_music_linkage(item.id.clone(), metadata, parsed)
-                        .await?;
-                }
+            if *library_type == LibraryType::Music
+                && let Some(parsed) = parsed
+            {
+                self.write_music_linkage(item.id.clone(), metadata, parsed)
+                    .await?;
             }
         }
         Ok(())
     }
 
-    /// Delete only owner links, never shared taxonomy, people, user edits or
-    /// files. Bound the parameter count independently of series length.
-    async fn clear_match(&mut self, kind: &str, ids: &[&str]) -> Result<(), WriteError> {
-        let statements: &[&str] = match kind {
-            "show" => &[
-                "DELETE FROM tv_show_images WHERE provider <> 'nfo' AND show_id",
-                "DELETE FROM tv_show_trailers WHERE show_id",
-            ],
-            "season" => &[
-                "DELETE FROM tv_season_images WHERE provider <> 'nfo' AND season_id",
-                "DELETE FROM tv_season_trailers WHERE season_id",
-                "UPDATE tv_seasons SET provider_id=NULL, name=NULL, poster_url=NULL, overview=NULL, \
-                 year=NULL, air_date=NULL, image_url=NULL, backdrop_url=NULL WHERE id",
-            ],
-            _ => &[
-                "DELETE FROM media_item_genres WHERE media_item_id",
-                "DELETE FROM media_item_cast WHERE media_item_id",
-                "DELETE FROM media_item_crew WHERE media_item_id",
-                "DELETE FROM media_item_companies WHERE media_item_id",
-                "DELETE FROM media_item_trailers WHERE media_item_id",
-                "DELETE FROM media_item_images WHERE provider <> 'nfo' AND NOT EXISTS \
-                 (SELECT 1 FROM metadata_overrides o WHERE o.media_item_id = media_item_images.media_item_id \
-                  AND o.field_name = media_item_images.kind || '_url' AND o.override_value = media_item_images.url) AND media_item_id",
-                // Retain the row id. An uncovered slot is reviewable and has
-                // no inherited fields, including fields from legacy item writes.
-                "UPDATE media_metadata SET title='', year=NULL, runtime=NULL, overview=NULL, poster_url=NULL, \
-                 provider=NULL, provider_id=NULL, release_date=NULL, vote_average=NULL, vote_count=NULL, \
-                 content_rating=NULL, needs_review=1, air_date=NULL, still_url=NULL, tagline=NULL, budget=NULL, \
-                 revenue=NULL, status=NULL, original_language=NULL, original_country=NULL, absolute_number=NULL, \
-                 finale_type=NULL, production_code=NULL, episode_type=NULL, backdrop_url=NULL, \
-                 mariner_score=NULL, mariner_popularity=NULL WHERE media_item_id",
-            ],
-        };
+    async fn clear_match(&mut self, target: Target<'_>, ids: &[&str]) -> Result<(), WriteError> {
+        // Only policy constants supply SQL identifiers. Bind owner ids separately
+        // and bound the parameter count independently of series length.
         for chunk in ids.chunks(500) {
-            for statement in statements {
-                let query = sqlx::QueryBuilder::new(*statement);
-                self.execute_for_owners(query, chunk).await?;
-            }
-            for table in [
-                "provider_ids",
-                "provider_scores",
-                "metadata_translations",
-                "alternate_titles",
-                "metadata_refresh_state",
-            ] {
-                let mut query =
-                    sqlx::QueryBuilder::new(format!("DELETE FROM {table} WHERE entity_type = "));
-                query.push_bind(kind).push(" AND entity_id");
+            for query in ownership::cleanup(target) {
                 self.execute_for_owners(query, chunk).await?;
             }
         }
