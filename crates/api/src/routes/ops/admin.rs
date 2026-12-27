@@ -70,10 +70,10 @@ pub fn router() -> Router<crate::AppState> {
 }
 
 #[derive(Clone, Default)]
-struct Admission(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct InboundComplete(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
-impl Admission {
-    fn accepted(&self) {
+impl InboundComplete {
+    fn mark(&self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -88,23 +88,23 @@ pub(crate) fn apply_router() -> Router<crate::AppState> {
             "/api/v1/admin/shows/:show_id/metadata/apply",
             post(apply_show_metadata),
         )
-        .layer(axum::middleware::from_fn(admission_deadline))
+        .layer(axum::middleware::from_fn(inbound_deadline))
 }
 
-/// One task polls both the handler and the deadline. The handler marks
-/// acceptance synchronously after send, before it can yield to the timer.
-async fn admission_deadline(
+/// The same task polls extraction and the handler. Once the admin and body
+/// are validated, core owns the preparation deadline and writer completion.
+async fn inbound_deadline(
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let admission = Admission::default();
-    req.extensions_mut().insert(admission.clone());
+    let inbound = InboundComplete::default();
+    req.extensions_mut().insert(inbound.clone());
     let request = next.run(req);
     tokio::pin!(request);
     match tokio::time::timeout(crate::routes::NON_STREAMING_REQUEST_TIMEOUT, &mut request).await {
         Ok(response) => response,
-        Err(_) if admission.0.load(std::sync::atomic::Ordering::Relaxed) => request.await,
+        Err(_) if inbound.0.load(std::sync::atomic::Ordering::Relaxed) => request.await,
         Err(_) => axum::http::StatusCode::REQUEST_TIMEOUT.into_response(),
     }
 }
@@ -683,7 +683,7 @@ async fn search_metadata(
     tag = "admin"
 )]
 async fn apply_metadata(
-    axum::Extension(admission): axum::Extension<Admission>,
+    axum::Extension(inbound): axum::Extension<InboundComplete>,
     State(service): State<Option<EnrichmentService>>,
     auth: AuthUser,
     Path(item_id): Path<String>,
@@ -709,16 +709,10 @@ async fn apply_metadata(
             },
         ));
     }
-    let completion = service
-        .admit_item_match(
-            ItemId::parse_str(&item_id)?,
-            &req.provider,
-            &req.provider_id,
-        )
-        .await
-        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    admission.accepted();
-    completion
+    let item_id = ItemId::parse_str(&item_id)?;
+    inbound.mark();
+    service
+        .apply_provider_metadata(item_id, &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(axum::http::StatusCode::NO_CONTENT)
@@ -798,7 +792,7 @@ async fn search_show_metadata(
     tag = "admin"
 )]
 async fn apply_show_metadata(
-    axum::Extension(admission): axum::Extension<Admission>,
+    axum::Extension(inbound): axum::Extension<InboundComplete>,
     State(service): State<Option<EnrichmentService>>,
     auth: AuthUser,
     Path(show_id): Path<String>,
@@ -825,12 +819,9 @@ async fn apply_show_metadata(
         ));
     }
     let show_id = ShowId::parse_str(&show_id)?;
-    let completion = service
-        .admit_show_match(show_id, &req.provider, &req.provider_id)
-        .await
-        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    admission.accepted();
-    let result = completion
+    inbound.mark();
+    let result = service
+        .apply_provider_metadata_for_show(show_id, &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(Json(ApplyShowMetadataResponse::from_gaps(result.remaining)))
@@ -838,6 +829,7 @@ async fn apply_show_metadata(
 
 #[cfg(test)]
 mod tests {
+    mod apply_deadline;
     use super::*;
     use crate::test_helpers::body_json;
     use axum::body::Body;
@@ -1845,7 +1837,7 @@ mod tests {
         assert_eq!(pending.await.unwrap().status(), StatusCode::REQUEST_TIMEOUT);
         tokio::time::resume();
         assert_eq!(handle.queued_low_writes(), 0);
-        // Consume almost all the preparation budget before permitting admission.
+        // Consume almost all the inbound budget before preparation begins.
         let (ready, reading) = tokio::sync::oneshot::channel();
         let (release, delayed) = tokio::sync::oneshot::channel();
         let item = apply(
@@ -1878,7 +1870,8 @@ mod tests {
             () = async { while handle.queued_low_writes() < 2 { tokio::task::yield_now().await; } } => {}
         }
         tokio::time::pause();
-        tokio::time::advance(crate::routes::NON_STREAMING_REQUEST_TIMEOUT * 2).await;
+        // Both admitted commands must survive even the preparation deadline.
+        tokio::time::advance(std::time::Duration::from_secs(121)).await;
         assert!(futures::poll!(&mut item).is_pending());
         assert!(futures::poll!(&mut series).is_pending());
         tokio::time::resume();

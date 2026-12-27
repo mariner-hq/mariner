@@ -995,8 +995,9 @@ writing finishes its bounded chunks before replacement; a fetch that returns
 after a replacement commits cannot write the earlier snapshot. Scheduled
 refresh also checks its due-list identity before writing a verdict. Bulk jobs
 commit each target independently, so retrying after interruption is safe.
-Bulk and direct Apply bound preparation and queue admission. Direct Apply
-includes authentication and request parsing in the normal 30 s budget.
+Direct Apply bounds authentication and request parsing by the normal 30 s
+budget. Then, like bulk Apply, it gives preparation and queue admission a
+separate `[enrichment] per_item_timeout_seconds` budget (default 120 s).
 Once admitted, both await the writer's definitive reply. The show writer
 reads gap counts and capped paths inside its savepoint so a failed gap
 query rolls back the replacement rather than failing after commit.

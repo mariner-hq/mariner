@@ -59,7 +59,8 @@ pub const LONG_RUNNING_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Build the versioned API sub-router (`/api/v1/...`).
 ///
-/// Direct Apply uses the ordinary budget through admission only. For other routes,
+/// Direct Apply uses the ordinary budget for authentication and body extraction,
+/// then the per-target enrichment deadline through admission. For other routes,
 /// ordinary buffered requests get [`NON_STREAMING_REQUEST_TIMEOUT`], the
 /// bulk-enrichment admin surface gets [`LONG_RUNNING_REQUEST_TIMEOUT`], and the
 /// streaming surface stays outside any deadline.

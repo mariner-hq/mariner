@@ -350,7 +350,7 @@ impl EnrichmentService {
         }
     }
 
-    async fn with_target_deadline<T>(
+    pub(super) async fn with_target_deadline<T>(
         &self,
         work: impl Future<Output = Result<T, EnrichmentError>>,
     ) -> Result<T, EnrichmentError> {
@@ -385,18 +385,15 @@ impl EnrichmentService {
             EnrichmentTargetKind::Item => {
                 let id = ItemId::parse_str(&target.id)
                     .map_err(|e| EnrichmentError::InvalidRequest(e.to_string()))?;
-                let committed = self
-                    .with_target_deadline(self.admit_item_match(id, provider, provider_id))
-                    .await?;
-                committed.await
+                self.apply_provider_metadata(id, provider, provider_id)
+                    .await
             }
             EnrichmentTargetKind::Show => {
                 let id = ShowId::parse_str(&target.id)
                     .map_err(|e| EnrichmentError::InvalidRequest(e.to_string()))?;
-                let committed = self
-                    .with_target_deadline(self.admit_show_match(id, provider, provider_id))
-                    .await?;
-                committed.await.map(|_| ())
+                self.apply_provider_metadata_for_show(id, provider, provider_id)
+                    .await
+                    .map(|_| ())
             }
         }
     }

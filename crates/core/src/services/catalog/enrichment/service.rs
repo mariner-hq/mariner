@@ -967,14 +967,14 @@ impl EnrichmentService {
         provider: &str,
         provider_id: &str,
     ) -> Result<(), EnrichmentError> {
-        self.admit_item_match(item_id, provider, provider_id)
+        self.with_target_deadline(self.admit_item_match(item_id, provider, provider_id))
             .await?
             .await
     }
 
     /// Once the send succeeds, dropping the receiver cannot cancel the write.
-    /// Only admission may run under a bulk target's deadline.
-    pub async fn admit_item_match(
+    /// Direct and bulk Apply both time out only through admission.
+    async fn admit_item_match(
         &self,
         item_id: ItemId,
         provider: &str,
@@ -1044,12 +1044,12 @@ impl EnrichmentService {
         provider: &str,
         provider_id: &str,
     ) -> Result<mariner_db::write_actor::EnrichShowFullResult, EnrichmentError> {
-        self.admit_show_match(show_id, provider, provider_id)
+        self.with_target_deadline(self.admit_show_match(show_id, provider, provider_id))
             .await?
             .await
     }
 
-    pub async fn admit_show_match(
+    async fn admit_show_match(
         &self,
         show_id: ShowId,
         provider: &str,
