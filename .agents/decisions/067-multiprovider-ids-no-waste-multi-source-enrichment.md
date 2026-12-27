@@ -6,6 +6,8 @@ date: 2026-10-04
 status: amended
 enforced_by:
   - crates/db/src/models/provider_id/tests.rs
+  - crates/db/src/write_actor/replacement/ownership/schema_tests.rs
+  - crates/core/src/services/catalog/enrichment/tests/replacement.rs
 ---
 
 # ADR-067: Multiprovider IDs & no-waste multi-source enrichment
@@ -45,6 +47,11 @@ every relevant provider field (not a lossy subset) for movies, TV and music.
   ids and localized names are best effort: they enrich independent people,
   whose existing records are never cleared by Apply. Linked TV files use
   the parent provider and exact slot; changing series requires show Apply.
+- **Ownership (D4, amended 2026-12-28):** even same-key Apply resets provider
+  fields and owned links before upsert and rebuilds derived data. Protect
+  file identity, shared entities, pinned artwork and user state. Migrations
+  must classify new mixed-row fields and relations in the writer policy that
+  generates cleanup SQL. Split whole-row rules before mixing ownership.
 - **Id-only reconcile:** `write_cast`/`write_crew`/`write_genres`/
   `write_companies` reuse an existing row claiming any candidate id, seed
   every observed id, else create. People collapse cross-provider via the
@@ -76,3 +83,5 @@ filling missing fields from the superseded work would conflate two identities.
 ## Enforcement
 
 - `crates/db/src/models/provider_id/tests.rs` — the tests that prove this decision.
+- `crates/db/src/write_actor/replacement/ownership/schema_tests.rs` — schema drift and populated resets.
+- `crates/core/src/services/catalog/enrichment/tests/replacement.rs` — Apply ownership.

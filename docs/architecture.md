@@ -989,6 +989,26 @@ overrides and NFO-owned episodes survive; NFO-owned roots reject Apply.
 Deleted image ids cannot serve old bytes; normal image maintenance sweeps the
 orphan files. Mutable artwork routes require browser revalidation.
 
+The writer's `replacement/ownership.rs` policy generates the cleanup SQL.
+It runs only for explicit Apply, **even if the provider and key are unchanged**.
+Provider values and derived scores start empty before the ordinary upsert;
+omitted data cannot be recovered from a previous snapshot by a merge. The
+scan grouping key (`title_key`), file coordinates and track numbers survive;
+music Apply detaches the old album before relinking. Owned rows are removed
+by their foreign key or `(entity_type, entity_id)`, never by provider alone.
+People, taxonomy, shared albums, user state and file analysis survive.
+NFO and pinned artwork remain protected even on a URL collision. Search
+triggers, score aggregation and gap reconciliation update derived results
+in the same transaction. Apply records no undo snapshot.
+
+When adding a migration, classify each new field on `tv_shows`, `tv_seasons`,
+`media_items` or `media_metadata` in that policy. Classify each new table,
+including polymorphic relations without foreign keys; unrelated tables need
+an explicit exclusion in the schema test. Whole-row rules own all columns
+of each affected row. Split mixed ownership before adding a local field to
+a replaced relation. Run `cargo test -p mariner-db --lib replacement::ownership`
+against the embedded migrations and exercise the populated Apply fixture.
+
 An in-flight generation per root (shared by a show and its episodes) fences
 stale requests. Provider I/O runs outside the commit lease. A scan already
 writing finishes its bounded chunks before replacement; a fetch that returns

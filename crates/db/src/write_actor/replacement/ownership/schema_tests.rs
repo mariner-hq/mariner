@@ -52,9 +52,15 @@ async fn coverage(pool: &SqlitePool) -> BTreeSet<String> {
                     "media_item_id" => "media_items",
                     _ => panic!("unknown owner {table}.{key}"),
                 };
-                let actual = sqlx::query_scalar::<_,String>(
-                    "SELECT \"table\" FROM pragma_foreign_key_list(?) WHERE \"from\"=? AND \"to\"='id'"
-                ).bind(table).bind(key).fetch_one(pool).await.unwrap();
+                let actual = sqlx::query_scalar::<_, String>(
+                    "SELECT \"table\" FROM pragma_foreign_key_list(?)
+                     WHERE \"from\"=? AND \"to\"='id'",
+                )
+                .bind(table)
+                .bind(key)
+                .fetch_one(pool)
+                .await
+                .unwrap();
                 assert_eq!(actual, parent, "{table}.{key}");
             }
             Registry => assert!(
@@ -66,10 +72,14 @@ async fn coverage(pool: &SqlitePool) -> BTreeSet<String> {
     }
     // An existing unrelated table can acquire an owner just as a new
     // table can. Refuse an exclusion that now points at a match.
-    let references=sqlx::query_scalar::<_,String>(
+    let references = sqlx::query_scalar::<_, String>(
         "SELECT DISTINCT t.name FROM pragma_table_list t JOIN pragma_foreign_key_list(t.name) fk
-         WHERE t.schema='main' AND fk.\"table\" IN ('tv_shows','tv_seasons','media_items','media_metadata')"
-    ).fetch_all(pool).await.unwrap();
+         WHERE t.schema='main' AND fk.\"table\" IN
+         ('tv_shows','tv_seasons','media_items','media_metadata')",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
     for table in OUTSIDE.split_ascii_whitespace() {
         if references.iter().any(|name| name == table)
             || schema.get(table).is_some_and(|columns| {
@@ -182,25 +192,32 @@ async fn production_cleanup_resets_populated_fields_before_any_upsert() {
                 }
             }
         }
-        sqlx::query(&format!("UPDATE {table} SET {}", seed.join(",")))
+        QueryBuilder::<Sqlite>::new(format!("UPDATE {table} SET {}", seed.join(",")))
+            .build()
             .execute(&mut actor.conn)
             .await
             .unwrap();
-        let snapshot = format!("SELECT json_array({}) FROM {table}", preserved.join(","));
-        let before = sqlx::query_scalar::<_, String>(&snapshot)
+        let snapshot = || {
+            QueryBuilder::<Sqlite>::new(format!(
+                "SELECT json_array({}) FROM {table}",
+                preserved.join(",")
+            ))
+        };
+        let before = snapshot()
+            .build_query_scalar::<String>()
             .fetch_one(&mut actor.conn)
             .await
             .unwrap();
         actor.clear_match(target, &[id]).await.unwrap();
-        let cleared = sqlx::query_scalar::<_, bool>(&format!(
-            "SELECT {} FROM {table}",
-            expected.join(" AND ")
-        ))
-        .fetch_one(&mut actor.conn)
-        .await
-        .unwrap();
+        let cleared =
+            QueryBuilder::<Sqlite>::new(format!("SELECT {} FROM {table}", expected.join(" AND ")))
+                .build_query_scalar::<bool>()
+                .fetch_one(&mut actor.conn)
+                .await
+                .unwrap();
         assert!(cleared, "{table} retained provider fields");
-        let after = sqlx::query_scalar::<_, String>(&snapshot)
+        let after = snapshot()
+            .build_query_scalar::<String>()
             .fetch_one(&mut actor.conn)
             .await
             .unwrap();

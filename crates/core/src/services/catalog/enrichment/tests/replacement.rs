@@ -947,6 +947,154 @@ async fn tvdb_artwork_503_preserves_an_existing_movie_and_its_artwork() {
 }
 
 #[tokio::test]
+async fn authoritative_same_match_clears_omissions_but_keeps_local_art_and_shared_people() {
+    use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
+    use mariner_providers::{ProviderRemoteId, ProviderTrailer};
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let dir = TempDir::new().unwrap();
+    let (_, item) = setup_library_with_item(h, LibraryType::Movie, &dir, "Movie.mkv").await;
+    let apply = |record: ProviderMetadata| async {
+        let service = EnrichmentService::new(
+            p.clone(),
+            Gateway::new().with_match_providers(
+                LibraryType::Movie,
+                vec![Arc::new(StubProvider::with_custom_data(vec![record]))],
+            ),
+            EventBus::new(),
+            h.clone(),
+        );
+        service
+            .apply_provider_metadata(item.id.clone(), "stub", "stub-movie-full")
+            .await
+            .unwrap();
+    };
+    let mut full = StubProvider::new()
+        .fetch_details("stub-movie-full")
+        .await
+        .unwrap();
+    full.remote_ids.push(ProviderRemoteId {
+        source: "imdb".into(),
+        id: "old-alias".into(),
+    });
+    full.trailers.push(ProviderTrailer {
+        provider_id: Some("old-trailer".into()),
+        ..Default::default()
+    });
+    let pinned = "https://example.test/pinned.jpg";
+    let local = "https://example.test/local.jpg";
+    full.images = vec![
+        ProviderImage::new(pinned, "poster"),
+        ProviderImage::new(local, "backdrop"),
+        ProviderImage::new("https://example.test/obsolete.jpg", "poster"),
+    ];
+    apply(full).await;
+    test_support::seed_metadata_override(h, &item.id, "poster_url", pinned).await;
+    h.update(
+        WritePriority::Low,
+        TableName::MediaItemImages,
+        vec!["provider"],
+        vec![SqlValue::text("nfo")],
+        vec!["media_item_id", "url"],
+        vec![SqlValue::text(item.id.as_str()), SqlValue::text(local)],
+    )
+    .await
+    .unwrap();
+    let images = || models::media_image::find_by_item_id(p, item.id.clone());
+    let mut protected = images().await.unwrap();
+    assert_eq!(protected.len(), 3);
+    protected.retain(|image| image.url == pinned || image.url == local);
+    let linked = || async {
+        sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM media_item_genres WHERE media_item_id=?1),
+                    (SELECT COUNT(*) FROM media_item_cast WHERE media_item_id=?1),
+                    (SELECT COUNT(*) FROM media_item_crew WHERE media_item_id=?1),
+                    (SELECT COUNT(*) FROM media_item_trailers WHERE media_item_id=?1),
+                    (SELECT COUNT(*) FROM provider_scores WHERE entity_type='movie' AND entity_id=?1)",
+        )
+        .bind(&item.id)
+        .fetch_one(p)
+        .await
+        .unwrap()
+    };
+    let (genres, cast, crew, trailers, scores) = linked().await;
+    assert!(genres > 0 && cast > 0 && crew > 0 && trailers > 0 && scores > 0);
+    let people =
+        || sqlx::query_scalar::<_, String>("SELECT id FROM people ORDER BY id").fetch_all(p);
+    let shared = people().await.unwrap();
+    assert!(!shared.is_empty());
+    let aliases = || {
+        models::provider_id::find_ids_for_entity(
+            p,
+            models::provider_id::ProviderIdEntity::Movie,
+            item.id.as_str(),
+        )
+    };
+    assert!(
+        aliases()
+            .await
+            .unwrap()
+            .iter()
+            .any(|key| key.provider_key == "old-alias")
+    );
+    let sparse = || ProviderMetadata {
+        provider: "stub".into(),
+        provider_id: "stub-movie-full".into(),
+        media_type: ProviderMediaType::Movie,
+        title: "Corrected".into(),
+        ..Default::default()
+    };
+    // A scheduled partial refresh of the same identity can omit namespaces.
+    // Its merge semantics must not bleed into the following explicit Apply.
+    let (reply, result) = tokio::sync::oneshot::channel();
+    h.send_low(WriteCommand::EnrichItemFull {
+        item_id: item.id.clone(),
+        library_id: item.library_id.clone(),
+        metadata: StubProvider::new()
+            .fetch_details("stub-movie-full")
+            .await
+            .unwrap(),
+        library_type: LibraryType::Movie,
+        needs_review: false,
+        refresh: true,
+        reply,
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.await.unwrap().unwrap().items_written, 1);
+    assert!(
+        aliases()
+            .await
+            .unwrap()
+            .iter()
+            .any(|key| key.provider_key == "old-alias")
+    );
+    // Same URLs, different order and dimensions must not adopt local rows.
+    let mut collision = sparse();
+    collision.images = vec![
+        ProviderImage::new(local, "backdrop"),
+        ProviderImage::new(pinned, "poster"),
+    ];
+    collision.images[1].width = Some(999);
+    apply(collision).await;
+    assert_eq!(images().await.unwrap(), protected);
+    assert_eq!(aliases().await.unwrap().len(), 1);
+    assert_eq!(linked().await, (0, 0, 0, 0, 0));
+    apply(sparse()).await;
+    assert_eq!(images().await.unwrap(), protected);
+    assert_eq!(linked().await, (0, 0, 0, 0, 0));
+    assert_eq!(people().await.unwrap(), shared);
+    let remaining = aliases().await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].provider_key, "stub-movie-full");
+    let row = media_metadata::find_by_media_item_id(p, item.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(row.title, "Corrected");
+    assert!(row.overview.is_none() && row.mariner_score.is_none());
+}
+
+#[tokio::test]
 async fn manual_movie_replacement_survives_filename_rescan_and_protects_sidecars() {
     let db = test_support::test_db().await;
     let dir = TempDir::new().unwrap();
