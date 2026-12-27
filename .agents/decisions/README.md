@@ -81,7 +81,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-071](071-user-owned-resources-are-private-to-their-owner.md) | User-owned resources are private to their owner | backend | accepted | `share.rs` |
 | [ADR-072](072-profiles-own-viewer-persona-and-preferences.md) | Profiles own viewer persona and preferences | backend | amended | `tests.rs` |
 | [ADR-073](073-workspace-crate-boundaries.md) | Workspace crate boundaries | backend | amended | `adr-073.sh` |
-| [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend | accepted | `adr-074.sh` |
+| [ADR-074](074-data-lifecycle-restrict-by-default.md) | Data lifecycle -- RESTRICT by default, CASCADE exceptions, explicit retention | backend | amended | `adr-074.sh` |
 | [ADR-075](075-code-organisation-boundaries-decomposition-grouping.md) | Code organisation — boundaries, decomposition, grouping | process | accepted | `adr-075.sh` |
 | [ADR-076](076-onboarding-state-is-account-scoped.md) | Onboarding state is account-scoped and the tour is self-contained | frontend | accepted | `preferences.rs` |
 | [ADR-077](077-client-devices-are-browser-installations.md) | Client devices are browser installations, not physical machines | backend | amended | `tests.rs` |
