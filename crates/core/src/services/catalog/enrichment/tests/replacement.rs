@@ -670,6 +670,74 @@ async fn repeated_episode_identity_across_seasons_cannot_replace_populated_rows(
 }
 
 #[tokio::test]
+async fn music_apply_relinks_without_renumbering_a_renamed_track() {
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let lib = test_support::seed_library(h, "Music", LibraryType::Music, "").await;
+    let old = test_support::seed_album(h, "Original Album").await;
+    let user = test_support::seed_user(h, "listener", false).await;
+    let record = ProviderMetadata {
+        provider: "stub".into(),
+        provider_id: "release".into(),
+        media_type: ProviderMediaType::Music,
+        title: "New Album".into(),
+        ..Default::default()
+    };
+    let svc = EnrichmentService::new(
+        p.clone(),
+        Gateway::new().with_match_providers(
+            LibraryType::Music,
+            vec![Arc::new(StubProvider::with_custom_data(vec![record]))],
+        ),
+        EventBus::new(),
+        h.clone(),
+    );
+    // A scanner relink can change the path without changing the file's
+    // existing track number. Only a missing coordinate needs the filename.
+    for (name, stored, expected) in [
+        ("01 Song.flac", Some(7), 7),
+        ("02 Other.flac", None, 2),
+        ("Unnumbered.flac", Some(9), 9),
+    ] {
+        let item = test_support::seed_media_item_with(
+            h,
+            &lib.id,
+            &format!("/music/Artist/New Album/{name}"),
+            test_support::SeedMediaItemOptions {
+                album_id: Some(old.id.clone()),
+                track_number: stored,
+                ..Default::default()
+            },
+        )
+        .await;
+        let playback = test_support::seed_playback_state(h, p, &user.id, &item.id, 42., 100.).await;
+        svc.apply_provider_metadata(item.id.clone(), "stub", "release")
+            .await
+            .unwrap();
+        let after = media_item::find_by_id(p, item.id.clone()).await.unwrap();
+        assert_eq!(after.id, item.id);
+        assert_eq!(after.path, item.path);
+        let album = after.album_id.expect("Apply linked the new album");
+        assert_ne!(album, old.id);
+        assert_eq!(
+            models::album::find_by_id(p, album).await.unwrap().title,
+            mariner_types::normalize_name("New Album")
+        );
+        assert_eq!(
+            models::album::find_by_id(p, old.id.clone()).await.unwrap(),
+            old
+        );
+        assert_eq!(
+            models::playback_state::find_by_user_and_item(p, user.id.clone(), item.id)
+                .await
+                .unwrap(),
+            Some(playback)
+        );
+        assert_eq!(after.track_number, Some(expected), "{name}");
+    }
+}
+
+#[tokio::test]
 async fn invalid_music_details_leave_existing_album_and_metadata_intact() {
     use mariner_providers::{
         ItunesProvider, MusicBrainzProvider, ProviderPacerRegistry,
