@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: PlaybackStateId\", user_id AS \"user_id!: UserId\", media_item_id AS \"media_item_id!: ItemId\", position_seconds AS \"position_seconds!: f64\", duration_seconds AS \"duration_seconds!: f64\", completed AS \"completed!: bool\", play_count AS \"play_count!: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM playback_state WHERE user_id = ?1 AND media_item_id = ?2",
+  "query": "SELECT id AS \"id!: PlaybackStateId\", user_id AS \"user_id!: UserId\", media_item_id AS \"media_item_id!: ItemId\", position_seconds AS \"position_seconds!: f64\", duration_seconds AS \"duration_seconds!: f64\", completed AS \"completed!: bool\", play_count AS \"play_count!: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM playback_progress WHERE user_id = ?1 AND media_item_id = ?2",
   "describe": {
     "columns": [
       {
@@ -118,5 +118,5 @@
       false
     ]
   },
-  "hash": "9af752772a3c8b6d4ae4fa98e6cb30785985be5df9d039bb2712d2a8d9908223"
+  "hash": "b692d0e4c2488c6daa8848264e49c5236edd5950cbe6b9be25defd6964da43a9"
 }

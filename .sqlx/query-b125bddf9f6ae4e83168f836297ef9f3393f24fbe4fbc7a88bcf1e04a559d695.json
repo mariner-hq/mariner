@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM playback_state WHERE user_id = ?1 AND completed = 0",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM playback_progress WHERE user_id = ?1 AND completed = 0",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "e3e5938ed0239e5de8549c242c6cae8a4b6b13e14a3c5815c698d6f08784c3ca"
+  "hash": "b125bddf9f6ae4e83168f836297ef9f3393f24fbe4fbc7a88bcf1e04a559d695"
 }

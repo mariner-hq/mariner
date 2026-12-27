@@ -36,7 +36,7 @@ pub struct PlaybackState {
     pub duration_seconds: f64,
     /// Set at ≥95% of duration; completed rows leave continue-watching.
     pub completed: bool,
-    /// Completed viewings for this pair, incremented on each rewatch.
+    /// Lifetime completed viewings for this pair, including before a reset.
     pub play_count: i64,
     pub created_at: i64,
     pub updated_at: i64,

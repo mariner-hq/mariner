@@ -45,6 +45,7 @@ metadata_refresh_state(entity_type,entity_id)
 metadata_translations(entity_type,entity_id,language,field)
 person_translations(person_id,language,field)
 playback_sync(user_id,media_item_id)
+playback_watch_months(playback_id,month)
 profile_preferences(profile_id,key)
 scan_collisions(library_id,loser_path)
 search_index_rows(entity_type,entity_id)
@@ -75,6 +76,8 @@ user_libraries(user_id,library_id)
 
 ## Amendments
 
+- 2026-12-28 — `playback_watch_months` uses `(playback_id, month)` WITHOUT
+  ROWID. A UTC duration bucket has no independent identity (ADR-110).
 - 2026-12-26 — `playback_sync` uses the composite UUID primary key
   `(user_id, media_item_id)` WITHOUT ROWID. A revision fence has no independent
   identity. Its optional last mutation UUID identifies a retry, not an entity.

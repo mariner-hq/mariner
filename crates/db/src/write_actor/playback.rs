@@ -31,19 +31,23 @@ impl WriteActor {
                     .await?;
             }
             PlaybackChange::Reset(..) => {
-                let deleted = sqlx::query(
-                    "DELETE FROM playback_state WHERE user_id = ? AND media_item_id = ?",
+                // Reset only current progress. Even a repeated reset advances
+                // the fence once, without recording a new viewing or activity.
+                let cleared = sqlx::query(
+                    "UPDATE playback_state SET has_progress = 0, completed = 0, \
+                     position_seconds = 0, duration_seconds = 0 \
+                     WHERE user_id = ? AND media_item_id = ?",
                 )
                 .bind(user)
                 .bind(item)
                 .execute(&mut self.conn)
                 .await?;
-                if deleted.rows_affected() == 0 {
-                    // No DELETE trigger fires for a virgin item or a previous reset.
+                if cleared.rows_affected() == 0 {
+                    // A virgin item or an older tombstone has no row to update.
                     sqlx::query(
                         "INSERT INTO playback_sync (user_id, media_item_id, revision) \
                          VALUES (?, ?, 1) ON CONFLICT(user_id, media_item_id) \
-                         DO UPDATE SET revision = revision + 1",
+                         DO UPDATE SET revision = revision + 1, receipt = NULL",
                     )
                     .bind(user)
                     .bind(item)
@@ -95,6 +99,9 @@ impl WriteActor {
                   completed, play_count, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7) \
              ON CONFLICT(user_id, media_item_id) DO UPDATE SET \
+                 has_progress = 1, \
+                 created_at = CASE WHEN playback_state.has_progress = 0 THEN excluded.created_at \
+                                   ELSE playback_state.created_at END, \
                  position_seconds = excluded.position_seconds, \
                  duration_seconds = excluded.duration_seconds, \
                  play_count = playback_state.play_count + \
