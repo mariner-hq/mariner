@@ -164,8 +164,8 @@ pub async fn get_playback_sync(
 }
 
 /// Save against the observed revision. Progress cannot undo completion: use replay
-/// against a known completion. Explicit reset deletes the entire watch history for this
-/// item, including play count and statistics, retaining a revision tombstone. Never
+/// against a known completion. Explicit reset clears current progress and completion,
+/// returning null state while retaining lifetime plays, watch statistics and revision. Never
 /// reset on ordinary restart or download removal. Use a fresh mutation UUID per
 /// immutable request and retry with exactly the same payload. Probed duration wins;
 /// below 5% is ignored, at least 95% completes. An identical last accepted mutation

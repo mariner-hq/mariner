@@ -980,6 +980,48 @@ mod tests {
             assert_eq!(response.outcome, expected);
             assert_eq!(response.state.unwrap().play_count, 3);
         }
+
+        for expected in [SyncOutcome::Applied, SyncOutcome::Duplicate] {
+            let reset = SyncRequest::Reset(
+                crate::PlaybackMutationId::parse_str("851ad8f9-049f-492e-a52a-2ef1458b0f23")
+                    .unwrap(),
+                PlaybackRevision::new(5).unwrap(),
+            );
+            let response = service
+                .reconcile(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    true,
+                    None,
+                    Some(reset),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.outcome, expected);
+            assert_eq!(response.revision, 6);
+            assert!(response.state.is_none());
+        }
+        for expected in [SyncOutcome::Applied, SyncOutcome::Duplicate] {
+            let finish = SyncRequest::Progress(
+                crate::PlaybackMutationId::parse_str("5d1864ba-8d3c-4c80-a9cf-bb317bcb8f38")
+                    .unwrap(),
+                Some(PlaybackRevision::new(6).unwrap()),
+                ProgressSample::new(950.0, DURATION).unwrap(),
+            );
+            let response = service
+                .reconcile(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    true,
+                    None,
+                    Some(finish),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.outcome, expected);
+            assert_eq!(response.revision, 7);
+            assert_eq!(response.state.unwrap().play_count, 4);
+        }
     }
 
     #[tokio::test]
@@ -1541,6 +1583,95 @@ mod tests {
         );
         assert_eq!(up_next[0].season_number, 1);
         assert_eq!(up_next[0].show_title, "Test Show");
+    }
+
+    #[tokio::test]
+    async fn reset_removes_up_next_anchor_but_not_plays_across_restart_and_stream_start() {
+        let mut ctx = setup().await;
+        let (_, _, season, _) = seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+        let episode = episode_by_number(&ctx.pool, &season, 1).await;
+        save_state(&ctx, &episode, 960.0, true, ctx.t).await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        assert_eq!(
+            service
+                .up_next(ctx.user_id.clone(), true, None)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let reset = || {
+            Some(SyncRequest::Reset(
+                crate::PlaybackMutationId::parse_str("2554d09a-84fa-4a2b-8c29-82c054ff03bd")
+                    .unwrap(),
+                PlaybackRevision::new(1).unwrap(),
+            ))
+        };
+        let response = service
+            .reconcile(ctx.user_id.clone(), episode.clone(), true, None, reset())
+            .await
+            .unwrap();
+        assert!(response.state.is_none());
+        ctx._db.shutdown().await;
+        let path = ctx._db.db_path();
+        let pool = mariner_db::db::init_pool(&path).await.unwrap();
+        let (actor, handle) = mariner_db::write_actor::WriteActor::new(&path)
+            .await
+            .unwrap();
+        let task = actor.spawn();
+        let service = PlaybackService::new(pool.clone()).with_write_actor(handle.clone());
+        let retry = service
+            .reconcile(ctx.user_id.clone(), episode.clone(), true, None, reset())
+            .await
+            .unwrap();
+        assert_eq!(retry.outcome, SyncOutcome::Duplicate);
+        assert!(retry.state.is_none());
+        assert!(
+            service
+                .up_next(ctx.user_id.clone(), true, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let before = playback_state::stats_for_user(&pool, ctx.user_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(before.total_plays, 1);
+        let started = service
+            .start_session(
+                ctx.user_id.clone(),
+                episode.clone(),
+                PlaybackSessionOptions {
+                    position_seconds: 0.0,
+                    duration_seconds: 2000.0,
+                },
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!started.completed);
+        assert_eq!(started.play_count, 1);
+        assert_eq!(
+            playback_state::stats_for_user(&pool, ctx.user_id.clone())
+                .await
+                .unwrap(),
+            before
+        );
+        service
+            .update_position(ctx.user_id.clone(), episode, 1950.0, 2000.0, true, None)
+            .await
+            .unwrap();
+        let after = playback_state::stats_for_user(&pool, ctx.user_id)
+            .await
+            .unwrap();
+        assert_eq!(after.total_plays, 2);
+        assert_eq!(
+            after.total_watched_seconds,
+            before.total_watched_seconds + 2000
+        );
+        handle.shutdown();
+        task.await.unwrap();
     }
 
     #[tokio::test]

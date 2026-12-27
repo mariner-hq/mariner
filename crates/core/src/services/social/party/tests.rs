@@ -3158,6 +3158,23 @@ async fn party_heartbeat_checkpoints_at_ten_seconds_and_marks_completion() {
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/party_hb_status.mkv").await;
+    use mariner_db::models::playback_state::{self, PlaybackChange, PlaybackMutation};
+    ctx.playback
+        .update_position(alice.id.clone(), item.clone(), 7100.0, 7200.0, true, None)
+        .await
+        .unwrap();
+    assert!(
+        playback_state::compare_and_set(
+            &ctx.handle,
+            PlaybackMutation {
+                expected_revision: 1,
+                receipt: None,
+                change: PlaybackChange::Reset(alice.id.clone(), item.clone()),
+            }
+        )
+        .await
+        .unwrap()
+    );
 
     let svc = ctx.service(FakeOps::default());
     let party = svc
@@ -3191,6 +3208,7 @@ async fn party_heartbeat_checkpoints_at_ten_seconds_and_marks_completion() {
     let row = playback_row(&ctx, &alice.id, &item).await;
     assert_eq!(row.position_seconds, 0.0);
     assert!(!row.completed);
+    assert_eq!(row.play_count, 1, "party begin preserves pre-reset plays");
 
     // At the cadence, the authoritative clock crosses 95% and completes the row.
     svc.heartbeat_tick(t0 + Duration::from_secs(11), &ctx.playback)
@@ -3198,7 +3216,13 @@ async fn party_heartbeat_checkpoints_at_ten_seconds_and_marks_completion() {
     let row = playback_row(&ctx, &alice.id, &item).await;
     assert!(row.position_seconds > 7_000.0);
     assert!(row.completed, "checkpoint marks the item completed");
-    assert_eq!(row.play_count, 1);
+    assert_eq!(row.play_count, 2);
+    svc.heartbeat_tick(t0 + Duration::from_secs(22), &ctx.playback)
+        .await;
+    let stats = playback_state::stats_for_user(&ctx._db.pool, alice.id)
+        .await
+        .unwrap();
+    assert_eq!((stats.total_plays, stats.total_watched_seconds), (2, 14400));
 }
 
 #[tokio::test]
