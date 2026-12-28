@@ -64,6 +64,7 @@ pub(super) struct Index {
     entries: Mutex<VecDeque<Arc<Manifest>>>,
     scans: Arc<Semaphore>,
     budget: Arc<Semaphore>,
+    lifetime: Arc<()>,
 }
 
 impl Default for Index {
@@ -72,6 +73,7 @@ impl Default for Index {
             entries: Mutex::default(),
             scans: Arc::new(Semaphore::new(2)),
             budget: Arc::new(Semaphore::new(MAX_BLOCKS)),
+            lifetime: Arc::new(()),
         }
     }
 }
@@ -80,7 +82,7 @@ impl Index {
     pub(super) async fn lookup(
         &self,
         attachment: &ServedDownload,
-    ) -> Result<Arc<Manifest>, TransferError> {
+    ) -> Result<(Arc<Manifest>, Option<String>), TransferError> {
         let file = tokio::fs::File::open(&attachment.file_path)
             .await
             .map_err(|_| TransferError::Missing)?;
@@ -93,13 +95,17 @@ impl Index {
         let mut entries = self.entries.lock().await;
         entries.retain(|entry| !entry.invalid.load(Ordering::Acquire));
         if let Some(entry) = entries.iter().find(|entry| entry.generation == generation) {
-            return Ok(Arc::clone(entry));
+            let etag = entry.hashes.borrow().as_ref().map(|c| c.etag.to_owned());
+            return Ok((Arc::clone(entry), etag));
         }
         let slot = Arc::clone(&self.scans)
             .try_acquire_owned()
             .map_err(|_| TransferError::Busy)?;
         let count = u32::try_from(generation.size.div_ceil(BLOCK as u64))
             .map_err(|_| TransferError::Busy)?;
+        if count as usize > MAX_BLOCKS {
+            return Err(TransferError::Busy);
+        }
         while entries.len() >= MAX_INDEXES || self.budget.available_permits() < count as usize {
             let Some(i) = entries
                 .iter()
@@ -121,16 +127,17 @@ impl Index {
         });
         entries.push_back(Arc::clone(&entry));
         let scan = Arc::clone(&entry);
+        let lifetime = Arc::downgrade(&self.lifetime);
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            match scan.build(file, count) {
+            match scan.build(file, count, lifetime) {
                 Ok(hashes) => {
                     sender.send_replace(Some(hashes));
                 }
                 Err(_) => scan.invalid.store(true, Ordering::Release),
             }
         });
-        Ok(entry)
+        Ok((entry, None))
     }
 }
 
@@ -156,11 +163,20 @@ impl Manifest {
         }
     }
 
-    fn build(&self, mut file: File, count: u32) -> Result<Content, TransferError> {
+    fn build(
+        &self,
+        mut file: File,
+        count: u32,
+        lifetime: std::sync::Weak<()>,
+    ) -> Result<Content, TransferError> {
         let mut hashes = Vec::with_capacity(count as usize);
         let mut digest = Sha256::new();
         let mut buffer = vec![0; BLOCK];
         for i in 0..count {
+            // Blocking work cannot be aborted; stop at the next block on shutdown.
+            if lifetime.strong_count() == 0 {
+                return Err(TransferError::Failed);
+            }
             let remaining = self.generation.size - u64::from(i) * BLOCK as u64;
             let bytes = &mut buffer[..remaining.min(BLOCK as u64) as usize];
             file.read_exact(bytes).map_err(|_| TransferError::Changed)?;
@@ -209,5 +225,112 @@ impl Manifest {
         }
         bytes.drain(..(offset - start) as usize);
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attachment(path: PathBuf) -> ServedDownload {
+        ServedDownload {
+            file_size: path.metadata().unwrap().len() as i64,
+            file_path: path,
+            filename: "source".into(),
+            content_type: "video/mp4",
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_cold_mints_share_one_index_and_capacity_is_hard_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("first");
+        std::fs::write(&path, vec![7; BLOCK + 1]).unwrap();
+        let first = attachment(path);
+        let index = Index::default();
+        let (a, b) = tokio::join!(index.lookup(&first), index.lookup(&first));
+        let (a, b) = (a.unwrap().0, b.unwrap().0);
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(index.budget.available_permits(), MAX_BLOCKS - 2);
+        let etag = a.wait(Duration::from_secs(10)).await.unwrap().unwrap();
+        let slots = index.scans.acquire_many(2).await.unwrap();
+        assert_eq!(index.lookup(&first).await.unwrap().1, Some(etag));
+        let second = dir.path().join("second");
+        std::fs::write(&second, "unrelated").unwrap();
+        assert!(matches!(
+            index.lookup(&attachment(second)).await,
+            Err(TransferError::Busy)
+        ));
+        drop(slots);
+        let changed = dir.path().join("new");
+        std::fs::write(&changed, vec![8; BLOCK + 1]).unwrap();
+        std::fs::rename(changed, &first.file_path).unwrap();
+        assert!(matches!(a.open(&first).await, Err(TransferError::Changed)));
+        assert!(!Arc::ptr_eq(&index.lookup(&first).await.unwrap().0, &a));
+    }
+
+    #[tokio::test]
+    async fn pending_wait_disconnect_revocation_and_expiry_release_capacity() {
+        use super::super::{DownloadService, Grant, Resource};
+        use crate::{ItemId, SessionId, UserId};
+        use mariner_db::TokenHash;
+        use tokio_util::sync::CancellationToken;
+
+        let db = crate::test_support::test_db().await;
+        let service = DownloadService::new(db.pool.clone(), PathBuf::new(), 60);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        // Hold the sender open to model a slow disk without wall-clock sleeps.
+        let (_sender, hashes) = watch::channel(None);
+        let manifest = Arc::new(Manifest {
+            generation: Generation::new(file.path().to_owned(), &file.path().metadata().unwrap())
+                .unwrap(),
+            invalid: AtomicBool::new(false),
+            hashes,
+            _budget: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
+        });
+        assert!(manifest.wait(Duration::ZERO).await.unwrap().is_none());
+        let resource = Resource::Original(ItemId::new());
+        let grant = Grant {
+            session: TokenHash::from_raw("parent"),
+            session_id: SessionId::new(),
+            owner: UserId::new(),
+            resource: resource.clone(),
+            manifest,
+            etag: None,
+            revoked: CancellationToken::new(),
+            expires_at: DownloadService::now() + 60,
+        };
+        let token = service
+            .transfers
+            .insert(grant.clone(), 0, None)
+            .await
+            .unwrap()
+            .token;
+        let pending = || Box::pin(service.await_ticket(&token, &resource));
+        let slots = service.transfers.waiters.available_permits();
+        let mut disconnected = pending();
+        assert!(futures_util::poll!(&mut disconnected).is_pending());
+        assert_eq!(service.transfers.waiters.available_permits(), slots - 1);
+        drop(disconnected);
+        assert_eq!(service.transfers.waiters.available_permits(), slots);
+        let mut waiting = pending();
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        service.revoke_tickets(&grant.session_id, &resource).await;
+        assert!(matches!(waiting.await, Err(TransferError::Unauthorized)));
+        let expired = Grant {
+            expires_at: DownloadService::now(),
+            etag: Some("\"old\"".into()),
+            ..grant
+        };
+        let token = service
+            .transfers
+            .insert(expired, 0, None)
+            .await
+            .unwrap()
+            .token;
+        assert!(matches!(
+            service.open_transfer(&token, &resource).await,
+            Err(TransferError::Unauthorized)
+        ));
     }
 }

@@ -138,12 +138,18 @@ macro_rules! attachment_routes {
                 (status = 409, description = "Preparation incomplete"),
                 (status = 412, description = "Representation changed; mint again"),
                 (status = 422, description = "Invalid id"),
-                (status = 429, description = "Capacity reached; retry with backoff")
+                (status = 429, description = "Capacity reached; retry with backoff"),
+                (status = 503, description = "Server shutting down; mint again after restart")
             )
         )]
-        async fn $wait(State(service): State<DownloadService>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
+        async fn $wait(State(state): State<crate::AppState>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
             let resource = Resource::$variant($id::parse_str(&id)?);
-            Ok(ticket_response(service.await_ticket(&bearer(&headers)?, &resource).await?))
+            let token = bearer(&headers)?;
+            tokio::select! {
+                biased;
+                _ = state.shutdown.cancelled() => Err(ApiError::ServiceUnavailable("server shutting down".into())),
+                ticket = state.download_service.await_ticket(&token, &resource) => Ok(ticket_response(ticket?)),
+            }
         }
 
         /// Fetch verified bytes with the transfer bearer alone. Append only an exact

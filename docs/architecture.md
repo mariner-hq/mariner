@@ -981,6 +981,8 @@ integration test `metadata_override_does_not_destroy_provider_values`.
 
 ## 5. Request Lifecycle
 
+Background attachments use session-issued, resource-specific readiness and transfer grants; a bounded shared SHA-256 index verifies each served block against the full representation (see `services/media/download/transfer.rs` and the generated `downloads` contract).
+
 ```mermaid
 sequenceDiagram
     participant Client

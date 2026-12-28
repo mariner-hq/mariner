@@ -563,6 +563,7 @@ async fn delete_admin_download(
 
 #[cfg(test)]
 mod tests {
+    mod tickets;
     use super::*;
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 const LIFETIME: i64 = 86_400;
 const MAX_GRANTS: usize = 4096;
@@ -54,6 +55,7 @@ struct Grant {
     owner: UserId,
     resource: Resource,
     manifest: Arc<Manifest>,
+    revoked: CancellationToken,
     etag: Option<String>,
     expires_at: i64,
 }
@@ -132,8 +134,7 @@ impl DownloadService {
         let session = TokenHash::from_raw(session_token);
         let (viewer, attachment) = self.resolve_transfer(&session, &resource).await?;
         drop(self.transfers.check_capacity(&viewer.user.id).await?);
-        let manifest = self.transfers.index.lookup(&attachment).await?;
-        let etag = manifest.wait(Duration::from_millis(50)).await?;
+        let (manifest, etag) = self.transfers.index.lookup(&attachment).await?;
         self.transfers
             .insert(
                 Grant {
@@ -142,6 +143,7 @@ impl DownloadService {
                     owner: viewer.user.id,
                     resource,
                     manifest,
+                    revoked: CancellationToken::new(),
                     etag,
                     expires_at: Self::now() + LIFETIME,
                 },
@@ -162,7 +164,12 @@ impl DownloadService {
             .waiters
             .try_acquire()
             .map_err(|_| TransferError::Busy)?;
-        let etag = grant.manifest.wait(Duration::from_secs(240)).await?;
+        let remaining = (grant.expires_at - Self::now()).clamp(0, 240) as u64;
+        let etag = tokio::select! {
+            biased;
+            _ = grant.revoked.cancelled() => return Err(TransferError::Unauthorized),
+            result = grant.manifest.wait(Duration::from_secs(remaining)) => result?,
+        };
         // Never delegate from the pre-wait authorization snapshot.
         let (viewer, attachment) = self.resolve_transfer(&grant.session, resource).await?;
         if viewer.session_id != grant.session_id || viewer.user.id != grant.owner {
@@ -191,11 +198,13 @@ impl DownloadService {
     }
 
     pub async fn revoke_tickets(&self, session_id: &SessionId, resource: &Resource) {
-        self.transfers
-            .grants
-            .lock()
-            .await
-            .retain(|_, grant| &grant.session_id != session_id || &grant.resource != resource);
+        self.transfers.grants.lock().await.retain(|_, grant| {
+            if &grant.session_id == session_id && &grant.resource == resource {
+                grant.revoked.cancel();
+                return false;
+            }
+            true
+        });
     }
 
     pub async fn open_transfer(

@@ -10845,6 +10845,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Server shutting down; mint again after restart */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     transfer_prepared: {
@@ -11908,6 +11915,13 @@ export interface operations {
             };
             /** @description Capacity reached; retry with backoff */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Server shutting down; mint again after restart */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
