@@ -186,7 +186,14 @@ pub async fn find_valid_with_user(
     pool: &SqlitePool,
     token: &str,
 ) -> Result<Option<ValidatedSessionRow>, ModelError> {
-    let token_hash = TokenHash::from_raw(token);
+    find_valid_by_hash(pool, &TokenHash::from_raw(token)).await
+}
+
+/// Recheck delegated requests without retaining the parent session secret.
+pub async fn find_valid_by_hash(
+    pool: &SqlitePool,
+    token_hash: &TokenHash,
+) -> Result<Option<ValidatedSessionRow>, ModelError> {
     sqlx::query_as!(
         ValidatedSessionRow,
         "SELECT u.id AS \"id!: UserId\", \

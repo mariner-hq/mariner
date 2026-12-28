@@ -1,0 +1,213 @@
+//! A generation owns one immutable block index. File metadata is a fast
+//! invalidation hint; only the block hashes authorize bytes for that generation.
+
+use super::{ServedDownload, TransferError};
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
+use std::fs::{File, Metadata};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch};
+
+const BLOCK: usize = 1024 * 1024;
+const MAX_INDEXES: usize = 256;
+const MAX_BLOCKS: usize = 2 * 1024 * 1024; // 64 MiB total, including live readers.
+type Hash = [u8; 32];
+
+#[derive(PartialEq, Eq)]
+struct Generation {
+    path: PathBuf,
+    size: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+    #[cfg(not(unix))]
+    created: SystemTime,
+}
+
+impl Generation {
+    fn new(path: PathBuf, metadata: &Metadata) -> Result<Self, TransferError> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        if !metadata.is_file() {
+            return Err(TransferError::Missing);
+        }
+        Ok(Self {
+            path,
+            size: metadata.len(),
+            modified: metadata.modified().map_err(|_| TransferError::Failed)?,
+            #[cfg(unix)]
+            identity: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+            #[cfg(not(unix))]
+            created: metadata.created().map_err(|_| TransferError::Failed)?,
+        })
+    }
+
+    fn check(&self, file: &File) -> Result<(), TransferError> {
+        let metadata = file.metadata().map_err(|_| TransferError::Missing)?;
+        if Self::new(self.path.clone(), &metadata)? != *self {
+            return Err(TransferError::Changed);
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Index {
+    entries: Mutex<VecDeque<Arc<Manifest>>>,
+    scans: Arc<Semaphore>,
+    budget: Arc<Semaphore>,
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            entries: Mutex::default(),
+            scans: Arc::new(Semaphore::new(2)),
+            budget: Arc::new(Semaphore::new(MAX_BLOCKS)),
+        }
+    }
+}
+
+impl Index {
+    pub(super) async fn lookup(
+        &self,
+        attachment: &ServedDownload,
+    ) -> Result<Arc<Manifest>, TransferError> {
+        let file = tokio::fs::File::open(&attachment.file_path)
+            .await
+            .map_err(|_| TransferError::Missing)?;
+        let metadata = file.metadata().await.map_err(|_| TransferError::Missing)?;
+        let generation = Generation::new(attachment.file_path.to_owned(), &metadata)?;
+        if generation.size != attachment.file_size as u64 {
+            return Err(TransferError::Changed);
+        }
+        let file = file.into_std().await;
+        let mut entries = self.entries.lock().await;
+        entries.retain(|entry| !entry.invalid.load(Ordering::Acquire));
+        if let Some(entry) = entries.iter().find(|entry| entry.generation == generation) {
+            return Ok(Arc::clone(entry));
+        }
+        let slot = Arc::clone(&self.scans)
+            .try_acquire_owned()
+            .map_err(|_| TransferError::Busy)?;
+        let count = u32::try_from(generation.size.div_ceil(BLOCK as u64))
+            .map_err(|_| TransferError::Busy)?;
+        while entries.len() >= MAX_INDEXES || self.budget.available_permits() < count as usize {
+            let Some(i) = entries
+                .iter()
+                .position(|entry| Arc::strong_count(entry) == 1)
+            else {
+                return Err(TransferError::Busy);
+            };
+            entries.remove(i);
+        }
+        let budget = Arc::clone(&self.budget)
+            .try_acquire_many_owned(count)
+            .map_err(|_| TransferError::Busy)?;
+        let (sender, hashes) = watch::channel(None);
+        let entry = Arc::new(Manifest {
+            generation,
+            invalid: AtomicBool::new(false),
+            hashes,
+            _budget: budget,
+        });
+        entries.push_back(Arc::clone(&entry));
+        let scan = Arc::clone(&entry);
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            match scan.build(file, count) {
+                Ok(hashes) => {
+                    sender.send_replace(Some(hashes));
+                }
+                Err(_) => scan.invalid.store(true, Ordering::Release),
+            }
+        });
+        Ok(entry)
+    }
+}
+
+pub(super) struct Manifest {
+    generation: Generation,
+    invalid: AtomicBool,
+    hashes: watch::Receiver<Option<Content>>,
+    _budget: OwnedSemaphorePermit,
+}
+
+struct Content {
+    etag: String,
+    blocks: Vec<Hash>,
+}
+
+impl Manifest {
+    pub(super) async fn wait(&self, timeout: Duration) -> Result<Option<String>, TransferError> {
+        let mut hashes = self.hashes.clone();
+        match tokio::time::timeout(timeout, hashes.wait_for(Option::is_some)).await {
+            Ok(Ok(content)) => Ok(content.as_ref().map(|c| c.etag.to_owned())),
+            Ok(Err(_)) => Err(TransferError::Changed),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn build(&self, mut file: File, count: u32) -> Result<Content, TransferError> {
+        let mut hashes = Vec::with_capacity(count as usize);
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; BLOCK];
+        for i in 0..count {
+            let remaining = self.generation.size - u64::from(i) * BLOCK as u64;
+            let bytes = &mut buffer[..remaining.min(BLOCK as u64) as usize];
+            file.read_exact(bytes).map_err(|_| TransferError::Changed)?;
+            digest.update(&*bytes);
+            hashes.push(Sha256::digest(bytes).into());
+        }
+        self.generation.check(&file)?;
+        Ok(Content {
+            etag: format!("\"{:x}\"", digest.finalize()),
+            blocks: hashes,
+        })
+    }
+
+    pub(super) async fn open(&self, attachment: &ServedDownload) -> Result<File, TransferError> {
+        let file = tokio::fs::File::open(&attachment.file_path)
+            .await
+            .map_err(|_| TransferError::Missing)?;
+        let metadata = file.metadata().await.map_err(|_| TransferError::Missing)?;
+        if self.invalid.load(Ordering::Acquire)
+            || Generation::new(attachment.file_path.to_owned(), &metadata)? != self.generation
+            || attachment.file_size as u64 != self.generation.size
+        {
+            return Err(TransferError::Changed);
+        }
+        Ok(file.into_std().await)
+    }
+
+    pub(super) fn read(&self, file: &mut File, offset: u64) -> Result<Vec<u8>, TransferError> {
+        let index = offset / BLOCK as u64;
+        let expected = self
+            .hashes
+            .borrow()
+            .as_ref()
+            .and_then(|v| v.blocks.get(index as usize))
+            .copied()
+            .ok_or(TransferError::Changed)?;
+        let start = index * BLOCK as u64;
+        let mut bytes = vec![0; (self.generation.size - start).min(BLOCK as u64) as usize];
+        file.seek(SeekFrom::Start(start))
+            .map_err(|_| TransferError::Failed)?;
+        file.read_exact(&mut bytes)
+            .map_err(|_| TransferError::Changed)?;
+        if Hash::from(Sha256::digest(&bytes)) != expected {
+            self.invalid.store(true, Ordering::Release);
+            return Err(TransferError::Changed);
+        }
+        bytes.drain(..(offset - start) as usize);
+        Ok(bytes)
+    }
+}
