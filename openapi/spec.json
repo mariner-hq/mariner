@@ -3665,6 +3665,246 @@
         }
       }
     },
+    "/api/v1/downloads/{id}/file/ticket": {
+      "post": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Mint or refresh a ticket using the viewer session. Existing tickets remain valid.\nA 202 starts one shared scan; schedule the readiness GET with its bearer.\nX-Mariner-Download-Tickets: 1 distinguishes handled responses from unknown routes.",
+        "operationId": "issue_prepared_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadTicketResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Indexing; Retry-After: 2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReadinessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "404": {
+            "description": "Missing, expired, deleted or inaccessible; do not automatically recreate"
+          },
+          "409": {
+            "description": "Preparation incomplete"
+          },
+          "412": {
+            "description": "Representation changed"
+          },
+          "422": {
+            "description": "Invalid id"
+          },
+          "429": {
+            "description": "Capacity reached; retry with backoff"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Revoke all readiness and transfer tickets for this session and attachment.",
+        "operationId": "revoke_prepared_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked or already absent"
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "422": {
+            "description": "Invalid id"
+          }
+        }
+      }
+    },
+    "/api/v1/downloads/{id}/file/ticket/ready": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Wait up to 240 seconds for a content digest. Retry with the same readiness\nbearer after disconnect or 202. Only a 200 bearer can fetch bytes.",
+        "operationId": "await_prepared_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadTicketResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Still indexing; Retry-After: 2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReadinessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked readiness ticket"
+          },
+          "404": {
+            "description": "Missing or inaccessible attachment"
+          },
+          "409": {
+            "description": "Preparation incomplete"
+          },
+          "412": {
+            "description": "Representation changed; mint again"
+          },
+          "422": {
+            "description": "Invalid id"
+          },
+          "429": {
+            "description": "Capacity reached; retry with backoff"
+          }
+        },
+        "security": [
+          {
+            "downloadReadiness": []
+          }
+        ]
+      }
+    },
+    "/api/v1/downloads/{id}/file/transfer": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Fetch verified bytes with the transfer bearer alone. Append only an exact\n206 range with matching strong ETag and total size. A 200 replaces the file.",
+        "operationId": "transfer_prepared",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Single quoted ticket ETag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "One byte range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "description": "Only a matching strong ETag permits a partial response",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full attachment"
+          },
+          "206": {
+            "description": "Verified single byte range"
+          },
+          "401": {
+            "description": "Invalid, expired or revoked transfer ticket"
+          },
+          "404": {
+            "description": "Missing or inaccessible attachment"
+          },
+          "409": {
+            "description": "Preparation incomplete"
+          },
+          "412": {
+            "description": "Representation changed or validator mismatch"
+          },
+          "416": {
+            "description": "Unsatisfiable range"
+          },
+          "422": {
+            "description": "Invalid id"
+          },
+          "428": {
+            "description": "If-Match required"
+          },
+          "429": {
+            "description": "Capacity reached; retry with backoff"
+          }
+        },
+        "security": [
+          {
+            "downloadTransfer": []
+          }
+        ]
+      }
+    },
     "/api/v1/downloads/{id}/retry": {
       "post": {
         "tags": [
@@ -4626,6 +4866,246 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/items/{id}/download/original/ticket": {
+      "post": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Mint or refresh a ticket using the viewer session. Existing tickets remain valid.\nA 202 starts one shared scan; schedule the readiness GET with its bearer.\nX-Mariner-Download-Tickets: 1 distinguishes handled responses from unknown routes.",
+        "operationId": "issue_original_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadTicketResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Indexing; Retry-After: 2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReadinessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "404": {
+            "description": "Missing, expired, deleted or inaccessible; do not automatically recreate"
+          },
+          "409": {
+            "description": "Preparation incomplete"
+          },
+          "412": {
+            "description": "Representation changed"
+          },
+          "422": {
+            "description": "Invalid id"
+          },
+          "429": {
+            "description": "Capacity reached; retry with backoff"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Revoke all readiness and transfer tickets for this session and attachment.",
+        "operationId": "revoke_original_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked or already absent"
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "422": {
+            "description": "Invalid id"
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/download/original/ticket/ready": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Wait up to 240 seconds for a content digest. Retry with the same readiness\nbearer after disconnect or 202. Only a 200 bearer can fetch bytes.",
+        "operationId": "await_original_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadTicketResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Still indexing; Retry-After: 2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReadinessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked readiness ticket"
+          },
+          "404": {
+            "description": "Missing or inaccessible attachment"
+          },
+          "409": {
+            "description": "Preparation incomplete"
+          },
+          "412": {
+            "description": "Representation changed; mint again"
+          },
+          "422": {
+            "description": "Invalid id"
+          },
+          "429": {
+            "description": "Capacity reached; retry with backoff"
+          }
+        },
+        "security": [
+          {
+            "downloadReadiness": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/download/original/transfer": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Fetch verified bytes with the transfer bearer alone. Append only an exact\n206 range with matching strong ETag and total size. A 200 replaces the file.",
+        "operationId": "transfer_original",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Single quoted ticket ETag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "One byte range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "description": "Only a matching strong ETag permits a partial response",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full attachment"
+          },
+          "206": {
+            "description": "Verified single byte range"
+          },
+          "401": {
+            "description": "Invalid, expired or revoked transfer ticket"
+          },
+          "404": {
+            "description": "Missing or inaccessible attachment"
+          },
+          "409": {
+            "description": "Preparation incomplete"
+          },
+          "412": {
+            "description": "Representation changed or validator mismatch"
+          },
+          "416": {
+            "description": "Unsatisfiable range"
+          },
+          "422": {
+            "description": "Invalid id"
+          },
+          "428": {
+            "description": "If-Match required"
+          },
+          "429": {
+            "description": "Capacity reached; retry with backoff"
+          }
+        },
+        "security": [
+          {
+            "downloadTransfer": []
+          }
+        ]
       }
     },
     "/api/v1/items/{id}/enrich": {
@@ -13661,6 +14141,24 @@
           }
         }
       },
+      "DownloadReadinessResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds. Session revocation, restart or explicit revocation can end it earlier."
+          },
+          "token": {
+            "type": "string",
+            "description": "Bearer for the corresponding readiness GET only. Never put it in a URL."
+          }
+        }
+      },
       "DownloadRequest": {
         "type": "object",
         "properties": {
@@ -13820,6 +14318,34 @@
               "null"
             ],
             "description": "`playback_active` when the preparation is parked behind playback."
+          }
+        }
+      },
+      "DownloadTicketResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at",
+          "etag",
+          "file_size"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string",
+            "description": "Quoted lowercase SHA-256 of the entire attachment. Send verbatim in If-Match."
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds. Session revocation, restart or explicit revocation can end it earlier."
+          },
+          "file_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "token": {
+            "type": "string",
+            "description": "Bearer for the corresponding transfer GET only. Never put it in a URL."
           }
         }
       },
@@ -20252,6 +20778,16 @@
         "in": "cookie",
         "name": "mariner_session",
         "description": "Opaque session token set as the `mariner_session` HttpOnly cookie by login, registration, or the OIDC callback."
+      },
+      "downloadReadiness": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Readiness bearer from a 202 download ticket response; only for the corresponding readiness GET."
+      },
+      "downloadTransfer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Transfer bearer from a 200 download ticket response; only for the corresponding attachment transfer."
       }
     }
   },

@@ -1,5 +1,7 @@
 //! Download endpoints — enqueue, list, serve, cancel/retry, delete, plus admin views.
 
+pub mod tickets;
+
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{AdminDownloadResponse, DownloadOptionsResponse, DownloadResponse};
@@ -19,6 +21,7 @@ use utoipa::ToSchema;
 
 pub fn router() -> Router<crate::AppState> {
     Router::new()
+        .merge(tickets::router())
         .route(
             "/api/v1/items/:id/download",
             axum::routing::post(request_download),

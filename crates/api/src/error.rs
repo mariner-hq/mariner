@@ -47,6 +47,12 @@ pub struct ErrorBody {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ApiError {
+    #[error("invalid download ticket or session")]
+    InvalidTicket,
+    #[error("a single strong If-Match is required")]
+    MissingValidator,
+    #[error("download representation changed")]
+    RepresentationChanged,
     /// A domain-model error (e.g. library/media-item/metadata not found).
     #[error("{0}")]
     Model(#[from] ModelError),
@@ -618,6 +624,13 @@ impl From<QueueError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
+            ApiError::InvalidTicket => (StatusCode::UNAUTHORIZED, "invalid_ticket"),
+            ApiError::MissingValidator => {
+                (StatusCode::PRECONDITION_REQUIRED, "precondition_required")
+            }
+            ApiError::RepresentationChanged => {
+                (StatusCode::PRECONDITION_FAILED, "representation_changed")
+            }
             ApiError::Model(e) => match e {
                 ModelError::LibraryNotFound(_)
                 | ModelError::MediaItemNotFound(_)
