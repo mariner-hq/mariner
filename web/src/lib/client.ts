@@ -217,8 +217,8 @@ export const client = {
         },
       },
       transfer: {
-        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/downloads/{id}/file/transfer", { params: { path: { id } }, ...init }),
+        get: (id: string, header: paths["/api/v1/downloads/{id}/file/transfer"]["get"]["parameters"]["header"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/downloads/{id}/file/transfer", { params: { path: { id }, header }, ...init }),
       },
     },
     items: {
@@ -243,8 +243,8 @@ export const client = {
             },
           },
           transfer: {
-            get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-              api.GET("/api/v1/items/{id}/download/original/transfer", { params: { path: { id } }, ...init }),
+            get: (id: string, header: paths["/api/v1/items/{id}/download/original/transfer"]["get"]["parameters"]["header"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+              api.GET("/api/v1/items/{id}/download/original/transfer", { params: { path: { id }, header }, ...init }),
           },
         },
       },
