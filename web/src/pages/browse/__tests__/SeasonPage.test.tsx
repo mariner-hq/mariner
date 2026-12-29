@@ -29,7 +29,7 @@ const mocks = createClientMocks(clientRef.current!);
 const seasonGetMock = mocks("shows.seasons.getById.get");
 const seasonItemsMock = mocks("shows.seasons.items.get");
 const showGetMock = mocks("shows.getById.get");
-const showsListMock = mocks("shows.list.get");
+const showsListMock = mocks("shows.related.get");
 const authMeMock = mocks("auth.me.get");
 const providersGetMock = mocks("admin.metadata.providers.get");
 

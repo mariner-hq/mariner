@@ -30,7 +30,7 @@ export function SeasonPage() {
   const [resolveOpen, setResolveOpen] = useState(false);
   // Seasons recommend shows like the show page; the current show is excluded by id so it never
   // appears in its own row.
-  const { related } = useRelatedShows(showDetail?.show.library_id ?? "", showDetail?.show.id ?? "");
+  const { related } = useRelatedShows(showDetail?.show.id ?? "", currentUser?.profile);
   const pinPoster = usePosterPin();
 
   const seasonArt: string | null =

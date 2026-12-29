@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
+import { artworkResolver } from "@/lib/artwork";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
@@ -57,10 +58,7 @@ export function useEnrichmentCompletion() {
   );
   // Kind routes are mutable. A new URL also resets a mounted image's
   // failed-load fallback and bypasses older immutable browser entries.
-  return useCallback((src: string) =>
-    /^\/api\/v1\/(items|shows|seasons)\/[^/?]+\/images\/(poster|backdrop|still)$/.test(src)
-      ? `${src}?art=${revision}`
-      : src, [revision]);
+  return useMemo(() => artworkResolver(revision ?? 0), [revision]);
 }
 
 /** Live-updates on scan completion, on the terminal `enrichment.progress` tick

@@ -18,6 +18,7 @@ the section is still expected to exist before the tag is cut (see the
 ### Added
 
 - Movie pages suggest related titles using franchise, cast, genre and regional context. Equivalent editions share one place in the results.
+- Show, season and episode pages suggest related series using cast, genre and regional context. Repeated episode credits count once per series.
 - Playback progress syncs across devices. Resetting progress keeps lifetime plays, and finishing a rewatch counts again.
 - Downloads can resume after a server restart. Clients can retry or cancel an individual attempt and verify the file before appending bytes.
 - Signed-in clients can request smaller posters, backdrops, stills and headshots with `?size=thumb`.

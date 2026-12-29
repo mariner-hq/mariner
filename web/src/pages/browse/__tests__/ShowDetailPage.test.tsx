@@ -28,7 +28,7 @@ import { strings } from "@/lib/strings";
 const mocks = createClientMocks(clientRef.current!);
 const showGetMock = mocks("shows.getById.get");
 const seasonItemsMock = mocks("shows.seasons.items.get");
-const showsListMock = mocks("shows.list.get");
+const showsListMock = mocks("shows.related.get");
 const authMeMock = mocks("auth.me.get");
 const providersGetMock = mocks("admin.metadata.providers.get");
 

@@ -31,7 +31,7 @@ export function ShowDetailPage() {
   const { data: currentUser } = useCurrentUser();
   const isAdmin = currentUser?.is_admin === true;
   const [resolveOpen, setResolveOpen] = useState(false);
-  const { related } = useRelatedShows(data?.show.library_id ?? "", data?.show.id ?? "");
+  const { related } = useRelatedShows(data?.show.id ?? "", currentUser?.profile);
   const pinPoster = usePosterPin();
   const showRating = useShowRating();
 

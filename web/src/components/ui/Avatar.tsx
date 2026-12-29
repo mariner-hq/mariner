@@ -38,6 +38,7 @@ export function Avatar({ src, name, size = "md", className }: AvatarProps) {
     >
       {src ? (
         <ArtImage
+          thumbnail
           src={src}
           alt=""
           className="h-full w-full object-cover"

@@ -45,7 +45,7 @@ const favoriteDeleteMock = mocks("favorites.deleteById.delete");
 const showGetMock = mocks("shows.getById.get");
 const seasonGetMock = mocks("shows.seasons.getById.get");
 const seasonItemsMock = mocks("shows.seasons.items.get");
-const showsListMock = mocks("shows.list.get");
+const showsListMock = mocks("shows.related.get");
 const technicalInfoMock = mocks("items.technical_info.get");
 const genreItemsMock = mocks("genres.items.get");
 const relatedMock = mocks("items.related.get");
@@ -269,7 +269,7 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
     expect(relatedMock).not.toHaveBeenCalled();
   });
 
-  it("useRelatedShows returns other shows in the library, excluding the current one", async () => {
+  it("requests recommendations by series and excludes the source", async () => {
     showsListMock.mockResolvedValue(
       apiOk([
         { id: "show-2", library_id: "lib-tv", title: "Other", created_at: 1, updated_at: 1 },
@@ -277,12 +277,22 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
       ]),
     );
 
-    const { result } = renderHookWithProvider(() => useRelatedShows("lib-tv", "show-1"));
+    const profile = makeUser().profile;
+    const { result, rerender } = renderHookWithProvider(
+      ({ id, ceiling }) => useRelatedShows(id, { ...profile, max_content_rating: ceiling }),
+      { id: "show-1", ceiling: "PG" },
+    );
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.related.map((entry) => entry.id)).toEqual(["show-2"]);
-    // One past the row cap so excluding the current show still fills the row.
-    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv", limit: 21 });
+    expect(showsListMock).toHaveBeenCalledWith("show-1");
+    showsListMock.mockResolvedValue(apiOk([]));
+    rerender({ id: "show-1", ceiling: "G" });
+    expect(result.current.related).toEqual([]);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    rerender({ id: "show-2", ceiling: "G" });
+    await waitFor(() => expect(showsListMock).toHaveBeenCalledWith("show-2"));
+    expect(showsListMock).toHaveBeenCalledTimes(3);
   });
 });
 

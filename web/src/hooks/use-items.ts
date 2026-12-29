@@ -96,15 +96,17 @@ export function useTechnicalInfo(
 }
 
 /** Episodes recommend shows, never episodes. */
-export function useRelatedShows(libraryId: string, excludeId: string) {
+export function useRelatedShows(
+  showId: string,
+  profile: components["schemas"]["ProfileResponse"] | undefined,
+) {
   const query = useQuery({
-    queryKey: showKeys.related(libraryId),
-    // Fetch one past the row cap so excluding the current show still fills the row.
-    queryFn: async () =>
-      assertOk(await client.shows.list.get({ library_id: libraryId, limit: RELATED_MAX + 1 })),
-    enabled: libraryId.length > 0,
+    queryKey: showKeys.related(showId, profile?.id ?? "", profile?.max_content_rating),
+    queryFn: async () => assertOk(await client.shows.related.get(showId)),
+    enabled: !!profile && !!showId,
   });
-  const related = (query.data ?? []).filter((entry) => entry.id !== excludeId).slice(0, RELATED_MAX);
+  const related = (query.isEnabled && !query.isError ? query.data ?? [] : [])
+    .filter((entry) => entry.id !== showId).slice(0, RELATED_MAX);
   return { ...query, related };
 }
 

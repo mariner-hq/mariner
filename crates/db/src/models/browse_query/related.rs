@@ -9,8 +9,8 @@ use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite};
 
 #[derive(Debug, sqlx::FromRow)]
-pub struct MovieSignals {
-    pub id: ItemId,
+pub struct TitleSignals<Id> {
+    pub id: Id,
     pub provider: Option<String>,
     pub provider_id: Option<String>,
     pub franchise_id: Option<String>,
@@ -24,6 +24,8 @@ pub struct MovieSignals {
     #[sqlx(json)]
     pub aliases: std::collections::BTreeMap<String, Vec<String>>,
 }
+
+pub type MovieSignals = TitleSignals<ItemId>;
 
 // Inlined at each indexed membership lookup: grants and rating parameters
 // bind once, without building a catalog-wide list of visible ids.
@@ -171,11 +173,34 @@ pub async fn related_movies<'a>(
 
 /// Request grants and effective ceiling, plus the profile ceiling before a
 /// session PIN override. A concurrent change of role or ceiling fails closed.
-pub struct MovieAccess<'a> {
+pub struct TitleAccess<'a> {
     pub user: &'a UserId,
     pub allowed: Option<&'a [LibraryId]>,
     pub restriction: Option<&'a ContentRestriction>,
     pub profile_rating: Option<&'a str>,
+}
+
+pub type MovieAccess<'a> = TitleAccess<'a>;
+
+pub(super) fn push_current_access(
+    b: &mut QueryBuilder<Sqlite>,
+    access: &TitleAccess<'_>,
+    library: &'static str,
+) {
+    b.push(" AND EXISTS (SELECT 1 FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.id = ")
+        .push_bind(access.user.clone())
+        .push(" AND u.is_admin = ")
+        .push_bind(access.allowed.is_none())
+        .push(" AND p.max_content_rating IS ")
+        .push_bind(access.profile_rating.map(str::to_owned))
+        .push(")");
+    if access.allowed.is_some() {
+        b.push(" AND EXISTS (SELECT 1 FROM user_libraries ul WHERE ul.user_id = ")
+            .push_bind(access.user.clone())
+            .push(" AND ul.library_id = ")
+            .push(library)
+            .push(")");
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -206,18 +231,8 @@ pub async fn visible_movie_cards<'a>(
     for id in ranked {
         b.push(", ").push_bind(id.clone());
     }
-    b.push(") AND EXISTS (SELECT 1 FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.id = ")
-        .push_bind(access.user.clone())
-        .push(" AND u.is_admin = ")
-        .push_bind(access.allowed.is_none())
-        .push(" AND p.max_content_rating IS ")
-        .push_bind(access.profile_rating.map(str::to_owned))
-        .push(")");
-    if access.allowed.is_some() {
-        b.push(" AND EXISTS (SELECT 1 FROM user_libraries ul WHERE ul.user_id = ")
-            .push_bind(access.user.clone())
-            .push(" AND ul.library_id = mi.library_id)");
-    }
+    b.push(")");
+    push_current_access(&mut b, &access, "mi.library_id");
     b.push(") SELECT m.*, EXISTS (SELECT 1 FROM user_favorites f WHERE f.user_id = ")
         .push_bind(access.user.clone())
         .push(" AND f.media_item_id = m.id) AS favorited FROM visible v CROSS JOIN media_items m ON m.id = v.id");

@@ -46,6 +46,7 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
 
   const art = (
     <ArtImage
+      thumbnail
       src={posterUrl}
       alt={displayTitle ?? item.id}
       fallback={<MissingArtwork className="h-full w-full" />}

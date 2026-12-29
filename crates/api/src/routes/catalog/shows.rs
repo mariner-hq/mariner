@@ -38,6 +38,7 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/shows", get(list_shows))
         .route("/api/v1/shows/:id", get(get_show))
+        .route("/api/v1/shows/:id/related", get(related_shows))
         .route("/api/v1/shows/:id/seasons", get(get_show_seasons))
         .route("/api/v1/shows/:id/items", get(get_show_items))
         .route("/api/v1/shows/:id/enrich", post(enrich_show))
@@ -93,13 +94,50 @@ pub async fn list_shows(
             allowed.as_deref(),
         )
         .await?;
-    let translations = state.show_service.translations_for_shows(&shows).await?;
+    show_cards(&state.show_service, &shows, &auth.ui_language).await
+}
+
+/// Up to twenty related series in relevance order, across visible libraries.
+#[utoipa::path(
+    get, path = "/api/v1/shows/{id}/related",
+    params(("id" = String, Path, description = "Source show id")),
+    responses(
+        (status = 200, description = "Ranked series", body = Vec<ShowSummaryResponse>),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Show unavailable", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody)
+    ), tag = "shows"
+)]
+pub async fn related_shows(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ShowSummaryResponse>>, ApiError> {
+    let viewer = auth.viewer(&state.library_service).await?;
+    let shows = state
+        .browse_service
+        .related_shows(
+            &ShowId::parse_str(&id)?,
+            &viewer,
+            auth.profile.max_content_rating.as_deref(),
+        )
+        .await?;
+    show_cards(&state.show_service, &shows, &auth.ui_language).await
+}
+
+async fn show_cards(
+    service: &ShowService,
+    shows: &[mariner_core::TvShow],
+    locale: &str,
+) -> Result<Json<Vec<ShowSummaryResponse>>, ApiError> {
+    let translations = service.translations_for_shows(shows).await?;
     let result = shows
         .iter()
         .map(|show| {
             ShowSummaryResponse::from_show(show).localized(
                 translations.get(&show.id).unwrap_or(&Default::default()),
-                &auth.ui_language,
+                locale,
             )
         })
         .collect();
@@ -396,6 +434,112 @@ mod tests {
         .await
         .expect("seed episode");
         (show.id.to_string(), season.id.to_string(), episode.id)
+    }
+
+    #[tokio::test]
+    async fn related_shows_rank_series_once_and_gate_both_ends() {
+        use mariner_core::test_support::{
+            SeedMediaItemOptions, credit_as_cast, seed_enriched_tv_show, seed_genre, seed_library,
+            seed_media_item_with, seed_person, seed_tv_season, tag_genre, test_db,
+        };
+        let db = test_db().await;
+        let h = &db.handle;
+        let tv = seed_library(h, "TV", LibraryType::Tv, "").await;
+        let other = seed_library(h, "Other", LibraryType::Tv, "").await;
+        let private = seed_library(h, "Private", LibraryType::Tv, "").await;
+        let lead = seed_person(h, "Lead").await;
+        let genres = [seed_genre(h, "Drama").await, seed_genre(h, "History").await];
+        let mut ids = Vec::new();
+        let t = now_secs();
+        for (index, (library, title, rating, count, billed)) in [
+            (&tv, "Source", "PG", 1, true),
+            (&other, "Short", "G", 1, true),
+            (&tv, "Long", "PG", 12, false),
+            (&other, "Source", "PG", 1, true),
+            (&tv, "Restricted", "R", 1, true),
+            (&private, "Private", "G", 1, true),
+            (&tv, "Empty", "G", 0, true),
+            (&tv, "Unrelated", "G", 1, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let show = seed_enriched_tv_show(h, &library.id, title, Some(rating)).await;
+            let season = seed_tv_season(h, &show.id, 1).await;
+            ids.push(show.id);
+            for n in 1..=count {
+                let episode = seed_media_item_with(
+                    h,
+                    &library.id,
+                    &format!("/tv/{index}/{n}.mkv"),
+                    SeedMediaItemOptions {
+                        season_id: Some(season.id.clone()),
+                        episode_number: Some(n),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                for genre in genres.iter().take(if title == "Unrelated" { 1 } else { 2 }) {
+                    tag_genre(
+                        h,
+                        &mariner_core::NewMediaItemGenre {
+                            media_item_id: episode.id.clone(),
+                            genre_id: genre.id.clone(),
+                            created_at: t,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+                if billed {
+                    credit_as_cast(
+                        h,
+                        &NewMediaItemCast {
+                            media_item_id: episode.id,
+                            person_id: lead.id.clone(),
+                            billing_order: Some(0),
+                            character_name: None,
+                            created_at: t,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+        }
+        let (state, token) =
+            crate::test_helpers::standard_user_state(&db, &[tv.id, other.id], Some("PG")).await;
+        let app = router().with_state(state);
+        let request = |id: &ShowId, cookie: &str| {
+            Request::builder()
+                .uri(format!("/api/v1/shows/{id}/related"))
+                .header("cookie", format!("mariner_session={cookie}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let response = app.clone().oneshot(request(&ids[0], &token)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        assert_eq!(body.as_array().unwrap().len(), 2, "{body}");
+        assert_eq!(body[0]["id"], ids[1].as_str());
+        assert_eq!(body[1]["id"], ids[2].as_str());
+        for id in &ids[4..7] {
+            assert_eq!(
+                app.clone()
+                    .oneshot(request(id, &token))
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+        assert_eq!(
+            app.oneshot(request(&ids[0], "invalid"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]

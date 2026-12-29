@@ -4,6 +4,8 @@ import { renderWithProvider } from "@/test/render-page";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
 import { PosterCard } from "@/components/media/PosterCard";
+import { ArtSourceContext } from "@/components/ui/art-source";
+import { artworkResolver } from "@/lib/artwork";
 import { mockItems } from "@/lib/mock";
 import { strings } from "@/lib/strings";
 
@@ -103,10 +105,14 @@ describe("PosterCard", () => {
     seasonGet.mockClear();
     showGet.mockClear();
 
-    renderWithProvider(<PosterCard item={episode} />);
+    renderWithProvider(
+      <ArtSourceContext.Provider value={artworkResolver(3)}>
+        <PosterCard item={episode} />
+      </ArtSourceContext.Provider>,
+    );
 
     const img = await screen.findByRole("img");
-    expect(img).toHaveAttribute("src", "/api/v1/shows/show-1/images/poster");
+    expect(img).toHaveAttribute("src", "/api/v1/shows/show-1/images/poster?art=3&size=thumb");
     expect(seasonGet).not.toHaveBeenCalled();
     expect(showGet).not.toHaveBeenCalled();
   });

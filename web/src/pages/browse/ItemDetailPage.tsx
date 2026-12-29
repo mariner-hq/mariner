@@ -52,8 +52,8 @@ export function ItemDetailPage() {
   // Episodes recommend shows; the containing show is excluded (resolved via its season).
   const { data: seasonData } = useSeason(item?.season_id ?? "");
   const { related: relatedShows } = useRelatedShows(
-    item?.season_id ? item.library_id : "",
-    seasonData?.show.id ?? "",
+    item?.season_id ? seasonData?.show.id ?? "" : "",
+    currentUser?.profile,
   );
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);

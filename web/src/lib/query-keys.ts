@@ -53,7 +53,8 @@ export const showKeys = {
   seasonDetail: (id: string) => ["seasons", id] as const,
   seasonsAll: ["seasons"] as const,
   seasonItems: (seasonId: string) => ["seasons", seasonId, "items"] as const,
-  related: (libraryId: string) => ["shows", "related", libraryId] as const,
+  related: (id: string, profileId: string, ceiling?: string | null) =>
+    ["browse", "related", "show", id, profileId, ceiling ?? null] as const,
 };
 
 export const personKeys = {

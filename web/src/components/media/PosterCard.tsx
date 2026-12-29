@@ -74,6 +74,7 @@ export function PosterCard({
 
   const art = (
     <ArtImage
+      thumbnail
       src={posterUrl}
       alt={displayTitle ?? item.id}
       fallback={placeholder}
