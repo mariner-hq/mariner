@@ -106,7 +106,7 @@ async fn related_movies_recheck_winners_and_source_in_the_card_snapshot() {
     .unwrap();
     let ranked = rank(&seed, &candidates);
     assert_eq!(ranked.len(), 2);
-    let read = || service.related_page(&id, &ranked, &viewer, None);
+    let read = || service.related_movies(&id, &viewer, None);
     assert_eq!(read().await.unwrap().total, 2);
 
     // Interleave commits after selection, before loading actual metadata.
@@ -163,6 +163,18 @@ fn chapter(title: &str, key: &str, imdb: &str) -> ProviderMetadata {
         id: imdb.into(),
     }];
     movie
+}
+
+#[tokio::test]
+async fn related_movies_exclude_transitive_editions_of_the_source() {
+    let c = Catalog::new().await;
+    let mut source = chapter("Source", "1", "tt1");
+    source.remote_ids.clear();
+    let id = c.add(source).await;
+    c.add(chapter("Other edition", "2", "tt1")).await;
+    c.add(chapter("Bridge", "1", "tt1")).await;
+    c.add(chapter("Sequel", "3", "tt3")).await;
+    assert_eq!(c.rail(&id).await, ["Sequel"]);
 }
 
 #[tokio::test]

@@ -8,7 +8,10 @@ use mariner_db::models::ModelError;
 use mariner_db::models::browse_query::{
     MovieAccess, MovieSignals, related_movies, visible_movie_cards,
 };
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 #[cfg(test)]
 mod tests;
@@ -22,32 +25,24 @@ impl BrowseService {
         viewer: &Viewer,
         profile_rating: Option<&str>,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
+        // Keep identities, eligibility and hydrated cards on one read snapshot.
+        let mut tx = self.pool.begin().await.map_err(ModelError::from)?;
         let (seed, candidates) = related_movies(
-            &self.pool,
+            &mut *tx,
             id,
             viewer.allowed_libraries(),
             viewer.restriction(),
         )
         .await?;
-        self.related_page(id, &rank(&seed, &candidates), viewer, profile_rating)
-            .await
-    }
-
-    async fn related_page(
-        &self,
-        id: &ItemId,
-        ranked: &[ItemId],
-        viewer: &Viewer,
-        profile_rating: Option<&str>,
-    ) -> Result<PaginatedLibraryResult, ServiceError> {
+        let ranked = rank(&seed, &candidates);
         let user = viewer
             .user_id
             .as_ref()
             .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))?;
         let cards = visible_movie_cards(
-            &self.pool,
+            &mut *tx,
             id,
-            ranked,
+            &ranked,
             MovieAccess {
                 user,
                 allowed: viewer.allowed_libraries(),
@@ -56,6 +51,7 @@ impl BrowseService {
             },
         )
         .await?;
+        tx.commit().await.map_err(ModelError::from)?;
         let items: Vec<_> = cards
             .into_iter()
             .map(|card| {
@@ -182,29 +178,57 @@ fn identities(movie: &MovieSignals) -> impl Iterator<Item = (String, &str)> {
         })
 }
 
+// A lower-ranked edition can bridge two higher-ranked editions through
+// different providers. Resolve the connected components before taking winners.
+fn identity_groups<'a>(movies: impl Iterator<Item = &'a MovieSignals>) -> Vec<usize> {
+    let mut groups = Vec::new();
+    let mut owners = HashMap::new();
+    for (index, movie) in movies.enumerate() {
+        groups.push(index);
+        for key in identities(movie) {
+            if let Some(other) = owners.insert(key, index) {
+                let a = root(&mut groups, other);
+                let b = root(&mut groups, index);
+                groups[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    for i in 0..groups.len() {
+        groups[i] = root(&mut groups, i);
+    }
+    groups
+}
+
+fn root(groups: &mut [usize], mut i: usize) -> usize {
+    while groups[i] != i {
+        groups[i] = groups[groups[i]];
+        i = groups[i];
+    }
+    i
+}
+
 fn rank(seed: &MovieSignals, candidates: &[MovieSignals]) -> Vec<ItemId> {
+    let groups = identity_groups(std::iter::once(seed).chain(candidates));
     let seed_language = language(seed);
     let mut ranked: Vec<_> = candidates
         .iter()
-        .filter_map(|movie| {
+        .zip(groups.into_iter().skip(1))
+        .filter_map(|(movie, group)| {
             Some((
                 Reverse(affinity(seed, seed_language.as_deref(), movie)?),
                 movie,
+                group,
             ))
         })
         .collect();
-    ranked
-        .sort_unstable_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.id.as_str().cmp(y.id.as_str())));
-    let mut seen: HashSet<_> = identities(seed).collect();
+    ranked.sort_unstable_by(|(a, x, _), (b, y, _)| {
+        a.cmp(b).then_with(|| x.id.as_str().cmp(y.id.as_str()))
+    });
+    let mut seen = HashSet::from([0]);
     ranked
         .into_iter()
-        .filter_map(|(_, movie)| {
-            if identities(movie).any(|identity| seen.contains(&identity)) {
-                return None;
-            }
-            seen.extend(identities(movie));
-            Some(movie.id.clone())
-        })
+        .filter(|(_, _, group)| seen.insert(*group))
+        .map(|(_, movie, _)| movie.id.clone())
         .take(RAIL_SIZE)
         .collect()
 }

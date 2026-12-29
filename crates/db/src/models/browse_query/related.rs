@@ -6,7 +6,7 @@ use crate::models::error::ModelError;
 use crate::models::{EffectiveMetadata, MediaItem, metadata_override};
 use crate::{GenreId, ItemId, LibraryId, PersonId, UserId};
 use mariner_types::ContentRestriction;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite};
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct MovieSignals {
@@ -137,8 +137,8 @@ fn push_genres(b: &mut QueryBuilder<Sqlite>, seed: &MovieSignals) {
     }
 }
 
-pub async fn related_movies(
-    pool: &SqlitePool,
+pub async fn related_movies<'a>(
+    pool: impl sqlx::Acquire<'a, Database = Sqlite>,
     id: &ItemId,
     allowed: Option<&[LibraryId]>,
     restriction: Option<&ContentRestriction>,
@@ -187,8 +187,8 @@ pub struct MovieCard {
 
 /// Reauthorize the source and winners in the same snapshot that supplies
 /// the actual cards, including their overrides and translated fields.
-pub async fn visible_movie_cards(
-    pool: &SqlitePool,
+pub async fn visible_movie_cards<'a>(
+    pool: impl sqlx::Acquire<'a, Database = Sqlite>,
     source: &ItemId,
     ranked: &[ItemId],
     access: MovieAccess<'_>,
@@ -245,7 +245,7 @@ pub async fn visible_movie_cards(
 mod tests {
     use super::*;
     use crate::test_support::test_pool;
-    use sqlx::Row;
+    use sqlx::{Row, SqlitePool};
 
     #[tokio::test]
     async fn related_movies_bound_common_genres_and_seek_membership_indexes() {
