@@ -23,6 +23,8 @@ function setup(overrides: { mode?: "direct" | "hls" | "remux" | null; mediaWindo
   const pendingSeekRef = { current: null as number | null };
   const finalizedRef = { current: overrides.finalized ?? false };
   const setStartSeconds = vi.fn();
+  const restart = vi.fn();
+  const setRemuxFinalized = vi.fn();
   const dispatch = vi.fn() as unknown as MediaDispatch;
   const view = renderHook(() =>
     usePlayerTransport({
@@ -35,11 +37,13 @@ function setup(overrides: { mode?: "direct" | "hls" | "remux" | null; mediaWindo
       playingRef,
       pendingSeekRef,
       finalizedRef,
+      setRemuxFinalized,
+      restart,
       setStartSeconds,
       dispatch,
     }),
   );
-  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, setStartSeconds, dispatch };
+  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, setStartSeconds, dispatch, restart, setRemuxFinalized };
 }
 
 beforeEach(() => {
@@ -121,6 +125,19 @@ describe("usePlayerTransport", () => {
     act(() => view.result.current.seek(754));
     expect(videoRef.current.currentTime).toBe(754);
     expect(setStartSeconds).not.toHaveBeenCalled();
+  });
+
+  it("only starts replay after an accepted origin seek", () => {
+    const { view, videoRef, liveRef, restart, setStartSeconds, setRemuxFinalized } = setup({ mode: "remux", finalized: true });
+    Object.defineProperty(videoRef.current, "currentTime", { set: () => { throw new Error("no metadata"); } });
+    act(() => view.result.current.seekExact(0));
+    expect(restart).not.toHaveBeenCalled();
+    liveRef.current.startSeconds = 754;
+    act(() => view.result.current.seek(0));
+    expect(setRemuxFinalized).toHaveBeenCalledWith(false);
+    expect(setStartSeconds).toHaveBeenCalledWith(0);
+    expect(restart).toHaveBeenCalledOnce();
+    expect(setStartSeconds).toHaveBeenCalledBefore(restart);
   });
 
   it("re-anchors a growing remux for a seek beyond the buffered edge (WI-5 v2)", () => {

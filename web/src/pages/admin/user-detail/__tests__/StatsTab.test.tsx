@@ -77,8 +77,24 @@ describe("StatsTab", () => {
     expect(await screen.findByText(strings.admin.users.statsTotalWatched)).toBeInTheDocument();
     // Total watches counts rewatches (plays), not distinct titles.
     expect(await screen.findByText("20")).toBeInTheDocument();
+    expect(await screen.findByText("80%")).toBeInTheDocument(); // older server
     expect(await screen.findByText("Movies")).toBeInTheDocument();
     expect((await screen.findAllByText("Example Title")).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["an unfinished rewatch", 1, "100%"],
+    ["a new unfinished title", 2, "50%"],
+  ] as const)("counts distinct titles for %s", async (_, started, rate) => {
+    statsRef.current = {
+      data: { ...STATS, total_completed_items: 1, in_progress_items: 1, total_started_items: started },
+      isPending: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
+    renderTab();
+    expect(await screen.findByText(rate)).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
   });
 
   it("renders the empty state when there is no watch history", async () => {

@@ -1,0 +1,162 @@
+import type { components } from "@/types/api";
+
+type Snapshot = components["schemas"]["PlaybackSyncResponse"];
+type Command = components["schemas"]["PlaybackSyncRequest"];
+const MAX_BOUNDARIES = 16;
+export interface PositionSample {
+  positionSeconds: number;
+  durationSeconds: number;
+}
+
+// randomUUID is unavailable on plain HTTP LAN origins.
+function mutationId() {
+  if (window.isSecureContext) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (digit) => {
+    const value = crypto.getRandomValues(new Uint8Array(1))[0];
+    return (digit === "x" ? value & 15 : (value & 3) | 8).toString(16);
+  });
+}
+
+/** One launch owns one revision chain. Only its own acknowledgements may
+ * advance it. The pending sample isn't a command until the prior one settles. */
+export function playbackWriter(
+  initial: Snapshot,
+  send: (body: Command) => Promise<Snapshot | undefined>,
+  changed: () => void,
+  events?: { overflow: () => void; settled: () => void },
+) {
+  let revision = initial.revision;
+  let replay = initial.state?.completed === true;
+  let completed = false;
+  let started = false;
+  let fenced = false;
+  // Retirement may happen across either await, even inside the drain loop.
+  const isFenced = () => fenced;
+  let running: Promise<void> | undefined;
+  let reconnectRequested = false;
+  let saturated = false;
+  let generation = 0;
+  let commandGeneration = 0;
+  // Only coalesce within a viewing. Preserve each prior viewing's final
+  // sample until its acknowledgement decides the next command's intent.
+  const boundaries: { sample: PositionSample; generation: number }[] = [];
+  let pending: PositionSample | undefined;
+  let uncertain: Command | undefined;
+
+  function nextCommand(): Command | undefined {
+    if (uncertain) return uncertain;
+    const boundary = boundaries.shift();
+    const sample = boundary?.sample ?? pending;
+    if (!sample) return;
+    const body: Command = {
+      intent: replay ? "replay" : "progress",
+      mutation_id: mutationId(),
+      ...(initial.launch_id ? { launch_id: initial.launch_id } : {}),
+      base_revision: revision,
+      position_seconds: sample.positionSeconds,
+      duration_seconds: sample.durationSeconds,
+    };
+    commandGeneration = boundary?.generation ?? generation;
+    if (!boundary) pending = undefined;
+    uncertain = body;
+    return body;
+  }
+
+  async function deliver(body: Command) {
+    let automaticRetry = true;
+    for (;;) {
+      try {
+        return await send(body);
+      } catch (error) {
+        if (fenced) return;
+        if (automaticRetry) {
+          automaticRetry = false;
+        } else if (reconnectRequested) {
+          // Coalesce online events during a send. A closed item has no
+          // future tick, so spend the latch only after both attempts fail.
+          reconnectRequested = false;
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+
+  async function drain() {
+    try {
+      while (!fenced && !completed) {
+        const body = nextCommand();
+        if (!body) return;
+        // A transport failure may mean the server committed. Keep that
+        // command ahead of later samples until an unambiguous response.
+        const ack = await deliver(body);
+        reconnectRequested = false;
+        if (isFenced()) return;
+        uncertain = undefined;
+        if (!ack || ack.version !== 1 || !ack.transport_read_only) {
+          fenced = true;
+        } else if (ack.outcome === "below_floor" && ack.revision === revision) {
+          continue;
+        } else if (
+          (ack.outcome === "applied" || ack.outcome === "duplicate") &&
+          (ack.revision === revision + 1 || (initial.launch_id && ack.revision > revision)) && ack.state
+        ) {
+          revision = ack.revision;
+          if (ack.state.completed && boundaries[0]?.generation === commandGeneration) boundaries.shift();
+          // A restart while this command was in flight owns the pending
+          // sample. Only the finishing generation's own tail is obsolete.
+          replay = ack.state.completed && commandGeneration !== generation;
+          completed = ack.state.completed && !replay;
+          if (completed) pending = undefined;
+        } else {
+          fenced = true;
+        }
+        changed();
+      }
+    } catch {
+      // Another tick, keepalive or online event can retry this identity.
+    } finally {
+      running = undefined;
+      if (!uncertain || fenced) events?.settled();
+    }
+  }
+
+  function retry() {
+    if (!running && !fenced && (uncertain || pending)) running = drain();
+    return running ?? Promise.resolve();
+  }
+
+  return {
+    begin: () => { started = true; },
+    retry,
+    reconnect: () => {
+      if (running) reconnectRequested = true;
+      else void retry();
+    },
+    retire: () => { fenced = true; },
+    outstanding: () => !fenced && Boolean(uncertain || pending || boundaries.length),
+    restart: (playing: boolean) => {
+      if (fenced || saturated || (!completed && !uncertain)) return;
+      if (pending) {
+        if (boundaries.length === MAX_BOUNDARIES) {
+          // Finish the accepted prefix, but never mix a later viewing into it.
+          saturated = true;
+          events?.overflow();
+          return;
+        }
+        boundaries.push({ sample: pending, generation });
+      }
+      generation++;
+      pending = undefined;
+      if (completed) replay = true;
+      completed = false;
+      started = playing;
+    },
+    mutate: (sample: PositionSample) => {
+      if (fenced || saturated || completed || ((replay || generation > 0) && !started) || !(sample.durationSeconds > 0) ||
+          !(sample.positionSeconds > 0)) return;
+      pending = sample;
+      void retry();
+    },
+  };
+}

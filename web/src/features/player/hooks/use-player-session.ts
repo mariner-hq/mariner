@@ -70,11 +70,12 @@ export function usePlayerSession({
   const dismissError = useCallback(() => {
     dispatch({ type: "dismissError" });
     if (mode === "direct" || mode === "remux") {
+      autoPlayRef.current = true;
       fallbackToHls();
       return;
     }
     void refetchHls();
-  }, [dispatch, mode, fallbackToHls, refetchHls]);
+  }, [dispatch, mode, autoPlayRef, fallbackToHls, refetchHls]);
 
   const open = useCallback(
     (itemId: string) => {
@@ -82,10 +83,13 @@ export function usePlayerSession({
       // Same item keeps the session; a different item resets via the activeItemId effect.
       // Clear the old anchor in the same batch as the id change — the HLS query
       // observes state before the reset effect, so a stale anchor would mint twice.
-      if (activeItemId !== itemId) setStartSeconds(null);
+      if (activeItemId !== itemId) {
+        if (activeItemId) persistNow();
+        setStartSeconds(null);
+      }
       setActiveItemId(itemId);
     },
-    [activeItemId, setIsMini, setActiveItemId, setStartSeconds],
+    [activeItemId, persistNow, setIsMini, setActiveItemId, setStartSeconds],
   );
 
   const close = useCallback(() => {

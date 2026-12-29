@@ -31,10 +31,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   return { ...actual, useNavigate: () => navigateRef.current };
 });
 
-vi.mock("@/features/player/lib/playback-launch", () => ({
-  setPlaybackLaunch: vi.fn(),
-}));
-
 import { HomePage } from "@/pages/shell/HomePage";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";

@@ -1880,6 +1880,20 @@ impl HlsService {
         request: PlaybackRequest,
         options: HlsSessionOptions,
     ) -> Result<StartedHlsSession, HlsServiceError> {
+        self.start_session_with_history(stream, Some(playback), events, request, options)
+            .await
+    }
+
+    /// `None` delegates progress to a revision-aware client. Authorization,
+    /// producer ownership, effective start and stream events stay identical.
+    pub async fn start_session_with_history(
+        &self,
+        stream: &StreamService,
+        playback: Option<&PlaybackService>,
+        events: &EventBus,
+        request: PlaybackRequest,
+        options: HlsSessionOptions,
+    ) -> Result<StartedHlsSession, HlsServiceError> {
         let PlaybackRequest {
             item_id,
             user_id,
@@ -1938,7 +1952,7 @@ impl HlsService {
             )
             .await?;
 
-        if !party_owned {
+        if let Some(playback) = playback.filter(|_| !party_owned) {
             // End the session if the row write fails, so a DB hiccup cannot hold the slot for
             // the idle timeout.
             if let Err(e) = playback

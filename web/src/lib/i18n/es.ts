@@ -808,6 +808,8 @@ export const esStrings: LocaleBundle = {
     thisBrowser: "Este navegador",
     buffering: "Cargando…",
     startingStream: "Iniciando transmisión…",
+    syncOverflow: "Demasiadas reproducciones sin guardar. Vuelve a abrir el reproductor con conexión para seguir guardando el progreso.",
+    syncPending: "El progreso anterior aún no se ha guardado. Comprueba tu conexión y vuelve a intentarlo.",
     streamTimeout:
       "Esta transmisión tarda demasiado en iniciar. Inténtalo de nuevo en un momento.",
     playFailure: "Este título no se puede reproducir en este dispositivo.",

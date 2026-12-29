@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT ps.media_item_id AS \"media_item_id!: ItemId\", mm.title AS \"title!: String\", mm.poster_url AS \"poster_url?: String\", CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) AS \"watched_seconds!: i64\", CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS \"plays!: i64\" FROM playback_state ps JOIN media_metadata mm ON mm.media_item_id = ps.media_item_id WHERE ps.user_id = ?1 AND ps.completed = 1 GROUP BY ps.media_item_id, mm.title, mm.poster_url ORDER BY CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) DESC LIMIT 6",
+  "query": "SELECT ps.media_item_id AS \"media_item_id!: ItemId\", mm.title AS \"title!: String\", mm.poster_url AS \"poster_url?: String\", CAST(ps.watched_seconds AS INTEGER) AS \"watched_seconds!: i64\", ps.play_count AS \"plays!: i64\" FROM playback_lifetime ps JOIN media_metadata mm ON mm.media_item_id = ps.media_item_id WHERE ps.user_id = ?1 ORDER BY 4 DESC LIMIT 6",
   "describe": {
     "columns": [
       {
@@ -46,7 +46,12 @@
         "name": "plays!: i64",
         "ordinal": 4,
         "type_info": "Integer",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "playback_state",
+            "name": "play_count"
+          }
+        }
       }
     ],
     "parameters": {
@@ -56,9 +61,9 @@
       false,
       false,
       true,
-      false,
+      true,
       false
     ]
   },
-  "hash": "e396eb8d2ff29fa9bb91843e1fa10f3317c719c007c75c96b4994c9545e6e50a"
+  "hash": "cca5bf907efd734527be1cb59d9888925185568c2ece81d2ad5e6d8e7996c716"
 }

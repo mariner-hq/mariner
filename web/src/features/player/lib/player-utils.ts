@@ -33,7 +33,8 @@ export function sessionWindowStart(
 /** Whether a saved position is worth resuming; the server already applies its
  *  floor and marks near-end positions completed. */
 export function isResumable(state: PlaybackStateResponse | null): boolean {
-  return Boolean(state && !state.completed && state.position_seconds > 0);
+  return Boolean(state && !state.completed && state.position_seconds > 0 &&
+    state.position_seconds < state.duration_seconds);
 }
 
 /** Validate a parsed localStorage value against SubtitleStyle; a stale app

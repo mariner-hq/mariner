@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.month AS \"month!: String\", CAST(SUM(m.watched_seconds) AS INTEGER) AS \"watched_seconds!: i64\" FROM playback_state ps JOIN playback_watch_months m ON m.playback_id = ps.id WHERE ps.user_id = ?1 AND m.month >= ?2 GROUP BY m.month",
+  "describe": {
+    "columns": [
+      {
+        "name": "month!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "playback_watch_months",
+            "name": "month"
+          }
+        }
+      },
+      {
+        "name": "watched_seconds!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "fdd27018c46e5691bca1f6ec873b424644a51dcd29c4745301a9e1a0900d5b6b"
+}

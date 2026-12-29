@@ -42,14 +42,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   return { ...actual, useNavigate: () => navigateRef.current };
 });
 
-const { setPlaybackLaunchMock } = vi.hoisted(() => ({
-  setPlaybackLaunchMock: vi.fn(),
-}));
-
-vi.mock("@/features/player/lib/playback-launch", () => ({
-  setPlaybackLaunch: setPlaybackLaunchMock,
-}));
-
 function renderHomePage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -86,7 +78,6 @@ function movieEntry(title: string, overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   homeGetMock.mockReset();
   navigateRef.current.mockReset();
-  setPlaybackLaunchMock.mockReset();
   // Default admin session for every test; the standard-user test overrides it.
   signInAs({ username: "alice", display_name: "Alice" });
 });
@@ -261,12 +252,9 @@ describe("HomePage", () => {
       to: "/player/$id",
       params: { id: "next-1" },
     });
-    // Nothing is saved for an unwatched episode — the player starts fresh instead
-    // of being handed a resume position from another rail.
-    expect(setPlaybackLaunchMock).not.toHaveBeenCalled();
   });
 
-  it("hands the continue-watching position to the player when its card is played", async () => {
+  it("opens the player with only the item id from continue watching", async () => {
     seedFeed({
       libraries: [LIBRARY],
       featured: [],
@@ -286,7 +274,7 @@ describe("HomePage", () => {
     renderHomePage();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.home.resume }));
-    expect(setPlaybackLaunchMock).toHaveBeenCalledWith("cw-1", 300, 1000);
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/player/$id", params: { id: "cw-1" } });
   });
 
   it("renders every library's recently-added row — one row per library", async () => {

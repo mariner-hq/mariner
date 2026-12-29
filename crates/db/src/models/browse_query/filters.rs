@@ -149,7 +149,7 @@ fn push_clause(
             match branch {
                 Branch::Item => {
                     b.push(
-                        "EXISTS (SELECT 1 FROM playback_state ps \
+                        "EXISTS (SELECT 1 FROM playback_progress ps \
                           WHERE ps.media_item_id = mi.id AND ps.user_id = ",
                     );
                     b.push_bind(viewer.clone());
@@ -159,7 +159,7 @@ fn push_clause(
                     b.push(
                         "EXISTS (SELECT 1 FROM tv_seasons tvs \
                           JOIN media_items emi ON emi.season_id = tvs.id \
-                          JOIN playback_state ps ON ps.media_item_id = emi.id \
+                          JOIN playback_progress ps ON ps.media_item_id = emi.id \
                           WHERE tvs.show_id = ts.id AND ps.user_id = ",
                     );
                     b.push_bind(viewer.clone());
