@@ -15,6 +15,20 @@ use mariner_core::services::download::transfer::{Resource, Ticket, TransferError
 use mariner_core::{DownloadAttemptId, services::DownloadServiceError};
 use tower_http::set_header::SetResponseHeaderLayer;
 
+const RETRY_AFTER_SECONDS: &str = "2";
+
+// The same minimum delay applies across both resource families. A busy
+// response does not reserve a place or predict when a slot will open.
+async fn capacity_backoff(mut response: Response) -> Response {
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        response
+            .headers_mut()
+            .entry(header::RETRY_AFTER)
+            .or_insert(HeaderValue::from_static(RETRY_AFTER_SECONDS));
+    }
+    response
+}
+
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route(
@@ -41,6 +55,7 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/downloads/:id/file/transfer",
             get(transfer_prepared).layer(axum::middleware::map_response(conditional_attachment)),
         )
+        .layer(axum::middleware::map_response(capacity_backoff))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, no-store"),
@@ -97,7 +112,7 @@ fn ticket_response(ticket: Ticket) -> Response {
         Ok(body) => Json(body).into_response(),
         Err(body) => (
             StatusCode::ACCEPTED,
-            [(header::RETRY_AFTER, "2")],
+            [(header::RETRY_AFTER, RETRY_AFTER_SECONDS)],
             Json(body),
         )
             .into_response(),
@@ -123,7 +138,7 @@ macro_rules! attachment_routes {
                 (status = 412, description = "Representation changed", body = ErrorBody),
                 (status = 413, description = "Attachment exceeds the 512 GiB verification limit; do not retry this representation", body = ErrorBody),
                 (status = 422, description = "Invalid id", body = ErrorBody),
-                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
+                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody, headers(("Retry-After" = String))),
                 (status = 500, description = "Verification failed", body = ErrorBody)
             )
         )]
@@ -138,7 +153,7 @@ macro_rules! attachment_routes {
                 description = "UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first.")),
             responses(
                 (status = 204, description = "Revoked or already absent"),
-                (status = 429, description = "Cancellation record capacity reached; retry with backoff", body = ErrorBody),
+                (status = 429, description = "Cancellation record capacity reached; retry with backoff", body = ErrorBody, headers(("Retry-After" = String))),
                 (status = 401, description = "Session required", body = ErrorBody),
                 (status = 422, description = "Invalid id", body = ErrorBody),
                 (status = 500, description = "Session lookup failed", body = ErrorBody)
@@ -167,7 +182,7 @@ macro_rules! attachment_routes {
                 (status = 409, description = "Preparation incomplete", body = ErrorBody),
                 (status = 412, description = "Representation changed; mint again", body = ErrorBody),
                 (status = 422, description = "Invalid id", body = ErrorBody),
-                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
+                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody, headers(("Retry-After" = String))),
                 (status = 500, description = "Verification failed", body = ErrorBody),
                 (status = 503, description = "Server shutting down; mint again after restart", body = ErrorBody)
             )
@@ -201,7 +216,7 @@ macro_rules! attachment_routes {
                 (status = 416, description = "Unsatisfiable range", headers(("ETag" = String), ("Accept-Ranges" = String), ("Content-Range" = String))),
                 (status = 422, description = "Invalid id", body = ErrorBody),
                 (status = 428, description = "If-Match required", body = ErrorBody),
-                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
+                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody, headers(("Retry-After" = String))),
                 (status = 500, description = "Verification failed", body = ErrorBody)
             )
         )]

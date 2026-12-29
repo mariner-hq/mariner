@@ -3784,6 +3784,13 @@
           },
           "429": {
             "description": "Capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3858,6 +3865,13 @@
           },
           "429": {
             "description": "Cancellation record capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3976,6 +3990,13 @@
           },
           "429": {
             "description": "Capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4220,6 +4241,13 @@
           },
           "429": {
             "description": "Capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5328,6 +5356,13 @@
           },
           "429": {
             "description": "Capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5402,6 +5437,13 @@
           },
           "429": {
             "description": "Cancellation record capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5520,6 +5562,13 @@
           },
           "429": {
             "description": "Capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5764,6 +5813,13 @@
           },
           "429": {
             "description": "Capacity reached; retry with backoff",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

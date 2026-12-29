@@ -872,12 +872,10 @@ async fn cold_slots_are_first_come_under_sustained_single_owner_load() {
     let path = format!("/api/v1/items/{item}/download/original/ticket");
     let start = Instant::now();
     for _ in 0..20 {
-        assert_eq!(
-            request(&app, "POST", &path, &other_session, &[])
-                .await
-                .status(),
-            429
-        );
+        let busy = request(&app, "POST", &path, &other_session, &[]).await;
+        assert_eq!(busy.status(), 429);
+        assert_eq!(busy.headers()["retry-after"], "2");
+        assert_eq!(busy.headers()["cache-control"], "private, no-store");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let held = start.elapsed();

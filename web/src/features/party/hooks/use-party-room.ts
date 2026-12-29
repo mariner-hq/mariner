@@ -19,8 +19,10 @@ import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
 
 export type PartyRoomStatus = "connecting" | "connected" | "evicted" | "ended";
 
-/** A reconnect refetch result: `fresh` carries the new detail, `gone` is a
- *  definitive no-room verdict, and `transient` is an error the browser retries. */
+// A paused room sends no heartbeats. Retry only failed snapshot reads, never
+// playback commands or successful connections on a polling interval.
+const RECOVERY_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
+
 export type PartyDetailRefresh =
   | { kind: "fresh"; detail: PartyDetail }
   | { kind: "gone" }
@@ -84,20 +86,23 @@ export function usePartyRoom(
   const endedRef = useRef(false);
   // A replacement may open before the failed handshake's detail GET
   // finishes. Only the latest connection may update membership or chat.
-  const refreshGeneration = useRef(0);
-  const invalidateRefresh = useCallback(() => { refreshGeneration.current++; }, []);
+  const recovery = useRef<AbortController | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const invalidateRefresh = useCallback(() => {
+    recovery.current?.abort();
+    recovery.current = null;
+    clearTimeout(retryTimer.current);
+    retryTimer.current = undefined;
+  }, []);
 
-  /** Refetch and apply the detail, distinguishing a definitive gone verdict
-   *  from a transient blip the browser will retry. */
-  const refreshDetail = useCallback(async (): Promise<PartyDetailRefresh> => {
-    const generation = ++refreshGeneration.current;
+  // Superseded reads return no result. They must never start another retry.
+  const refreshDetail = useCallback(async (signal: AbortSignal): Promise<PartyDetailRefresh | undefined> => {
     try {
-      const fresh = await fetchPartyDetail(queryClient, partyId, () => generation === refreshGeneration.current);
-      if (!fresh || generation !== refreshGeneration.current) return { kind: "transient" };
-      queryClient.setQueryData(partyKeys.detail(partyId), fresh);
+      const fresh = await fetchPartyDetail(queryClient, partyId, signal);
+      if (!fresh || signal.aborted) return;
       return { kind: "fresh", detail: fresh };
     } catch (error) {
-      if (generation !== refreshGeneration.current) return { kind: "transient" };
+      if (signal.aborted) return;
       return classifyPartyDetailError(error) === "gone" ? { kind: "gone" } : { kind: "transient" };
     }
   }, [partyId, queryClient]);
@@ -156,9 +161,17 @@ export function usePartyRoom(
   // except on pages that deliberately do not arm the seat.
   useEffect(() => {
     if (!subscribed) return;
-    const reconcile = () => {
-      if (endedRef.current) return;
-      void refreshDetail().then((result) => {
+    const attempt = (signal: AbortSignal, retries: number) => {
+      if (endedRef.current || signal.aborted) return;
+      void refreshDetail(signal).then((result) => {
+        if (!result || signal.aborted) return;
+        if (result.kind === "transient") {
+          const delay = RECOVERY_DELAYS_MS.at(retries);
+          if (delay !== undefined) {
+            retryTimer.current = setTimeout(() => attempt(signal, retries + 1), delay);
+          }
+          return;
+        }
         if (result.kind === "gone") {
           retirePartySnapshots(queryClient, partyId);
           // A gone room while the caller holds a seat means the room ended,
@@ -169,14 +182,21 @@ export function usePartyRoom(
           closePartyStream(partyId);
           return;
         }
-        const seatPresent =
-          result.kind === "fresh" && result.detail.seats.some((seat) => seat.user_id === myUserId);
-        if (result.kind === "fresh" && !seatPresent) {
+        // Commit the snapshot and its membership verdict together. Losing a
+        // seat can itself tear down this effect and abort the recovery.
+        queryClient.setQueryData(partyKeys.detail(partyId), result.detail);
+        if (!result.detail.seats.some((seat) => seat.user_id === myUserId)) {
           retirePartySnapshots(queryClient, partyId);
           setStatus("evicted");
           closePartyStream(partyId);
         }
       });
+    };
+    const reconcile = () => {
+      if (endedRef.current) return;
+      invalidateRefresh();
+      recovery.current = new AbortController();
+      attempt(recovery.current.signal, 0);
     };
     const offOpen = onPartyOpen(partyId, () => {
       if (endedRef.current) return;

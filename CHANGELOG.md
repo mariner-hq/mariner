@@ -28,6 +28,8 @@ the section is still expected to exist before the tag is cut (see the
 - Applying a new metadata match clears obsolete provider details together while keeping local edits, favorites and playback history. Incomplete show replacements leave the previous match intact.
 - Development images use commit tags. Stable releases update `latest`.
 - Series and season cast lists use billing order when actors have the same number of appearances.
+- Watch parties retry failed room updates after reconnecting, so a missed pause can recover even when the room stays quiet.
+- Related movies avoid repeated searches in sparse libraries. Busy download requests now include a `Retry-After` hint.
 
 ### Upgrade notes
 

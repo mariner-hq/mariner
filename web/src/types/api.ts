@@ -10955,6 +10955,7 @@ export interface operations {
             /** @description Capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11014,6 +11015,7 @@ export interface operations {
             /** @description Cancellation record capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11109,6 +11111,7 @@ export interface operations {
             /** @description Capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11247,6 +11250,7 @@ export interface operations {
             /** @description Capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -12152,6 +12156,7 @@ export interface operations {
             /** @description Capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -12211,6 +12216,7 @@ export interface operations {
             /** @description Cancellation record capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -12306,6 +12312,7 @@ export interface operations {
             /** @description Capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -12444,6 +12451,7 @@ export interface operations {
             /** @description Capacity reached; retry with backoff */
             429: {
                 headers: {
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {

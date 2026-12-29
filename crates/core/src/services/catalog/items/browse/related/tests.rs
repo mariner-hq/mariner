@@ -234,7 +234,8 @@ async fn related_movies_keep_aliases_in_a_saturated_language_lane() {
         |name: &str, language: &str| film(name, 2001, ("", language), &["Drama"], None, None);
     let id = c.add(make("Seed", "es-MX")).await;
     c.add(make("Older", "spa")).await;
-    for i in 0..70 {
+    // At exactly 64 newer hits, the independent regional lookup must run.
+    for i in 0..64 {
         c.add(make(&format!("Other {i}"), "English")).await;
     }
     assert_eq!(c.rail(&id).await, ["Older"]);
