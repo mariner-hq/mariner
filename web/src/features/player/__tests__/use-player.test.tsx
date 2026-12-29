@@ -1,3 +1,4 @@
+import { snapshot } from "./playback-snapshot";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { useEffect, useRef } from "react";
 import {
@@ -97,7 +98,6 @@ vi.mock("@/features/player/lib/hls-manifest", () => ({
 }));
 
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
-import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
   return {
@@ -169,7 +169,7 @@ type PlayerResult = Omit<PlayerContextValue, "state"> &
     state: PlayerContextValue["state"] & PlayerPositionContextValue;
   };
 
-function renderPlayer(itemId: string) {
+function renderPlayer(itemId: string, viewerId = "viewer") {
   const resultRef: { current: PlayerResult | null } = { current: null };
   // Context-split proof: once `armed`, every render must hand out the same
   // main-context objects (state/actions); position ticks must not re-create them.
@@ -205,7 +205,7 @@ function renderPlayer(itemId: string) {
   // mirroring the real layout: provider above the page, inside the router.
   const rootRoute = createRootRoute({
     component: () => (
-      <PlayerProvider>
+      <PlayerProvider key={viewerId} viewerId={viewerId}>
         <Outlet />
       </PlayerProvider>
     ),
@@ -286,8 +286,8 @@ function setupApi() {
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_state.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-  api("playback.items.playback_state.put").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
 }
 
@@ -344,7 +344,7 @@ describe("PlayerProvider", () => {
     expect(api("subtitles.items.subtitles.get")).toHaveBeenCalledWith("item-1");
     expect(api("items.trickplay.get")).toHaveBeenCalledWith("item-1");
     expect(api("playback.items.next_up.get")).toHaveBeenCalledWith("item-1");
-    expect(api("playback.items.playback_state.get")).toHaveBeenCalledWith("item-1");
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledWith("item-1");
     expect(resultRef.current?.sessionStart).toBe(0);
     expect(resultRef.current?.subtitleTracks).toHaveLength(1);
     expect(resultRef.current?.trickplay).toBeNull();
@@ -527,6 +527,56 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(playSpy).toHaveBeenCalled());
   });
 
+  it.each(["direct", "remux"])("keeps %s paused through a keyboard seek and rebuffer", async (mode) => {
+    setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      mode === "direct" || probe.startsWith("video/mp4") ? "probably" : "",
+    );
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe(mode));
+    const video = videoEl();
+    let paused = true;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    Object.defineProperty(video, "buffered", { value: { length: 1, end: () => 120 } });
+    playSpy.mockImplementation(() => {
+      paused = false;
+      fireEvent.play(video);
+      return Promise.resolve();
+    });
+    vi.mocked(video.pause).mockImplementation(() => {
+      paused = true;
+      fireEvent.pause(video);
+    });
+    fireEvent.canPlay(video);
+    expect(video.paused).toBe(false);
+    setMediaState(2590, 53);
+    fireEvent.keyDown(window, { key: " " });
+    expect(video.paused).toBe(true);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(video.currentTime).toBe(63);
+    fireEvent.seeked(video);
+    fireEvent.canPlay(video);
+    fireEvent.waiting(video);
+    fireEvent.canPlay(video);
+    expect(video.paused).toBe(true);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: " " });
+    expect(video.paused).toBe(false);
+  });
+
+  it("does not retry blocked direct autoplay on later readiness events", async () => {
+    setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    playSpy.mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    fireEvent.canPlay(videoEl());
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: " " });
+    expect(playSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("resumes in direct mode by seeking the element once metadata arrives", async () => {
     const api = setupApi();
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
@@ -549,7 +599,7 @@ describe("PlayerProvider", () => {
       },
       error: undefined,
     });
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
@@ -623,7 +673,7 @@ describe("PlayerProvider", () => {
       },
       error: undefined,
     });
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
@@ -674,7 +724,7 @@ describe("PlayerProvider", () => {
       },
       error: undefined,
     });
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("remux"));
@@ -688,6 +738,9 @@ describe("PlayerProvider", () => {
     // by it, and the seek bar is inert until the file finalizes.
     expect(resultRef.current?.sessionStart).toBe(754);
     expect(resultRef.current?.seekingDisabled).toBe(true);
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledOnce();
+    fireEvent.play(videoEl());
     setMediaState(2_590, 46); // media 46 = content 800
     await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
 
@@ -695,8 +748,54 @@ describe("PlayerProvider", () => {
     // restores the media position through the pendingSeek machinery.
     await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 5_000 });
     await waitFor(() => expect(videoEl().src).toContain("final=1"));
+    fireEvent.pause(videoEl()); // unloading the growing source
     fireEvent(videoEl(), new Event("canplay"));
     expect(videoEl().currentTime).toBe(46);
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-anchors a finalized remux at chapter zero before saving replay in content time", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      probe.startsWith("video/mp4") ? "maybe" : "",
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(null, { headers: { "accept-ranges": "bytes" } }),
+    ));
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState) });
+    const put = api("playback.items.playback_sync.put");
+    put.mockResolvedValueOnce({
+      data: { ...snapshot({ ...mockPlaybackState, completed: true, position_seconds: 2590 }, 2), outcome: "applied" },
+      response: new Response(),
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => { resultRef.current?.actions.resumeFromPosition(754); });
+    await waitFor(() => expect(videoEl().src).toContain("start_seconds=754"));
+    await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 3000 });
+    fireEvent.canPlay(videoEl());
+    fireEvent.play(videoEl());
+    setMediaState(1836, 1836);
+    await act(async () => { fireEvent.ended(videoEl()); });
+    expect(put).toHaveBeenCalledWith("item-1", expect.objectContaining({
+      intent: "progress", position_seconds: 2590, base_revision: 1,
+    }), { keepalive: true });
+    act(() => { resultRef.current?.actions.seekExact(0); });
+    const url = new URL(videoEl().src);
+    expect(url.searchParams.get("start_seconds")).toBeNull();
+    expect(url.searchParams.get("final")).toBeNull();
+    expect(url.searchParams.get("container")).toBe("mp4");
+    expect(resultRef.current?.sessionStart).toBe(0);
+    expect(resultRef.current?.seekingDisabled).toBe(true);
+    fireEvent.canPlay(videoEl());
+    fireEvent.play(videoEl());
+    setMediaState(2590, 315);
+    fireEvent.pause(videoEl());
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      intent: "replay", position_seconds: 315, base_revision: 2,
+    }), { keepalive: true });
   });
 
   it("position ticks re-render only the telemetry context, not the chrome", async () => {
@@ -783,29 +882,23 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.activeQuality).toBe("1");
   });
 
-  it("resumes from a continue-watching launch hint even when the state fetch misses", async () => {
+  it("starts a new viewer at zero after interrupted continue-watching discovery", async () => {
     const api = setupApi();
-    // The playback-state fetch 404s (a stale home list vs the row) — the launch
-    // hint must still open the resume dialog at the right spot.
-    api("playback.items.playback_state.get").mockResolvedValue({
-      data: undefined,
-      error: { code: "not_found", message: "no row" },
-    });
-    setPlaybackLaunch("item-1", 754, 2_590);
-
-    const { resultRef } = renderPlayer("item-1");
-    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
-    expect(resultRef.current?.resumePosition).toBe(754);
-
-    act(() => {
-      resultRef.current?.actions.resumeFromPosition(754);
-    });
-    await waitFor(() =>
-      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
-        "item-1",
-        expect.objectContaining({ start_seconds: 754 }),
-      ),
-    );
+    const get = api("playback.items.playback_sync.post");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    get.mockImplementationOnce(async () => {
+      await held;
+      return { data: snapshot(mockPlaybackState) };
+    }).mockResolvedValue({ data: { ...snapshot(), viewer_id: "other" } });
+    const first = renderPlayer("item-1");
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    first.unmount();
+    const { resultRef } = renderPlayer("item-1", "other");
+    release();
+    await waitForHls(resultRef);
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith("item-1", expect.objectContaining({ start_seconds: 0 }));
   });
 
   it("retries the session request when the transcode slot is busy", async () => {
@@ -825,7 +918,7 @@ describe("PlayerProvider", () => {
 
   it("offers to resume and mints the session at the saved position on choice", async () => {
     const api = setupApi();
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
@@ -858,10 +951,10 @@ describe("PlayerProvider", () => {
       data: mockItem({ id, title: id === "item-2" ? "Second Movie" : "Test Movie" }),
       error: undefined,
     }));
-    api("playback.items.playback_state.get").mockImplementation(async (id: string) =>
+    api("playback.items.playback_sync.post").mockImplementation(async (id: string) =>
       id === "item-2"
-        ? { data: { ...mockPlaybackState, media_item_id: "item-2", position_seconds: 600 }, error: undefined }
-        : { data: undefined, error: { code: "not_found", message: "no row" } },
+        ? { data: snapshot({ ...mockPlaybackState, media_item_id: "item-2", position_seconds: 600 }), error: undefined }
+        : { data: snapshot() },
     );
 
     const { resultRef } = renderPlayer("item-1");
@@ -893,7 +986,7 @@ describe("PlayerProvider", () => {
 
   it("restart from the resume dialog starts a session at the beginning", async () => {
     const api = setupApi();
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
@@ -913,8 +1006,8 @@ describe("PlayerProvider", () => {
 
   it("does not offer resume for completed or zero positions, and starts playback", async () => {
     const api = setupApi();
-    api("playback.items.playback_state.get").mockResolvedValue({
-      data: { ...mockPlaybackState, completed: true },
+    api("playback.items.playback_sync.post").mockResolvedValue({
+      data: snapshot({ ...mockPlaybackState, completed: true }),
       error: undefined,
     });
 
@@ -974,7 +1067,11 @@ describe("PlayerProvider", () => {
       expect.objectContaining({ start_seconds: 0 }),
     );
 
+    const firstHls = hlsMockRef.current;
+    fireEvent.play(videoEl());
     setMediaState(120, 100); // window edge = 120s
+    fireEvent.pause(videoEl());
+    playSpy.mockClear();
     act(() => {
       resultRef.current?.actions.seek(2_000);
     });
@@ -992,6 +1089,10 @@ describe("PlayerProvider", () => {
         { keepalive: true },
       ),
     );
+    await waitFor(() => expect(hlsMockRef.current).not.toBe(firstHls));
+    await waitForHls(resultRef);
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).not.toHaveBeenCalled();
   });
 
   it("exposes quality tiers from the session's ladder before the manifest parses", async () => {
@@ -1067,10 +1168,12 @@ describe("PlayerProvider", () => {
     // Direct mode: no HLS session minted and the element points at the range
     // stream — asserting the src proves the direct branch engaged.
     await waitFor(() => {
-      expect(videoEl().getAttribute("src")).toBe("/api/v1/items/item-1/stream");
+      expect(videoEl().getAttribute("src")).toBe("/api/v1/items/item-1/stream?playback_sync=true");
     });
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledOnce();
     fireEvent(videoEl(), new Event("error"));
     await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
 
@@ -1084,11 +1187,12 @@ describe("PlayerProvider", () => {
     await waitForHls(resultRef);
     expect(resultRef.current?.state.videoError).toBeNull();
     expect(hlsMockRef.current?.loadSource).toHaveBeenCalled();
+    expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
   it("saves the position on the playing → paused transition in content time", async () => {
     const api = setupApi();
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
 
@@ -1103,12 +1207,193 @@ describe("PlayerProvider", () => {
     fireEvent(videoEl(), new Event("pause"));
 
     await waitFor(() => {
-      expect(api("playback.items.playback_state.put")).toHaveBeenCalledWith("item-1", {
+      expect(api("playback.items.playback_sync.put")).toHaveBeenCalledWith("item-1", {
+        base_revision: 1, expected_viewer: "viewer", intent: "progress", mutation_id: expect.any(String),
         position_seconds: 854,
         duration_seconds: 2_590,
-      });
+      }, { keepalive: true });
     });
     expect(resultRef.current?.state.playing).toBe(false);
+  });
+
+  it("blocks transport and saves when another account answers discovery", async () => {
+    const api = setupApi();
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: { ...snapshot(), viewer_id: "other" } });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(api("playback.items.playback_sync.post")).toHaveBeenCalled());
+    await waitFor(() => expect(resultRef.current?.state.loading).toBe(false));
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    setMediaState(120, 42);
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalled();
+    expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+  });
+
+  it("recovers transient discovery before mint and binds late pagehide to the original viewer", async () => {
+    const api = setupApi();
+    api("playback.items.playback_sync.post").mockRejectedValueOnce(new TypeError("offline"));
+    api("playback.items.playback_sync.put").mockResolvedValue({ response: new Response(null, { status: 409 }) });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(api("playback.items.playback_sync.post")).toHaveBeenCalledTimes(1));
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    await waitForHls(resultRef);
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledTimes(2);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith("item-1", expect.objectContaining({ playback_sync: true }));
+    setMediaState(120, 42);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(api("playback.items.playback_sync.put")).toHaveBeenCalledTimes(1);
+    expect(api("playback.items.playback_sync.put")).toHaveBeenCalledWith("item-1",
+      expect.objectContaining({ expected_viewer: "viewer", base_revision: 0 }), { keepalive: true });
+    expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+  });
+
+  it.each([[0, 0], [0, 100], [100, 100]])("never resumes an anchor at %s/%s", async (position, duration) => {
+    const api = setupApi();
+    api("playback.items.playback_sync.post").mockResolvedValue({
+      data: snapshot({ ...mockPlaybackState, position_seconds: position, duration_seconds: duration }),
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith("item-1", expect.objectContaining({ start_seconds: 0 }));
+  });
+
+  it.each(["seek", "seekExact"] as const)("ignores trailing end/pause saves but accepts a deliberate same-item restart via %s", async (action) => {
+    const api = setupApi();
+    const put = api("playback.items.playback_sync.put");
+    put.mockResolvedValue({
+      data: { ...snapshot({ ...mockPlaybackState, completed: true }), outcome: "applied" },
+      response: new Response(),
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(2590, 2580);
+    fireEvent.play(videoEl());
+    await act(async () => { fireEvent.ended(videoEl()); });
+    fireEvent.pause(videoEl());
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(put).toHaveBeenCalledTimes(1);
+    act(() => { resultRef.current?.actions[action](0); });
+    fireEvent.play(videoEl());
+    setMediaState(2590, 310);
+    fireEvent.pause(videoEl());
+    await waitFor(() => expect(put).toHaveBeenCalledWith("item-1",
+      expect.objectContaining({ intent: "replay", base_revision: 1, position_seconds: 310 }), { keepalive: true }));
+  });
+
+  it.each([false, true])("does not count nonzero HLS window play as replay (held end: %s)", async (delayed) => {
+    const api = setupApi();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = api("playback.items.playback_sync.put");
+    put.mockImplementation(async () => {
+      if (delayed) await held;
+      return { data: { ...snapshot({ ...mockPlaybackState, completed: true }), outcome: "applied" }, response: new Response() };
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(2590, 2580);
+    fireEvent.play(videoEl());
+    await act(async () => { fireEvent.ended(videoEl()); });
+    fireEvent.pause(videoEl());
+    setMediaState(120, 0);
+    act(() => { resultRef.current?.actions.seek(2490); });
+    await waitFor(() => expect(resultRef.current?.sessionStart).toBe(2490));
+    setMediaState(100, 0);
+    fireEvent.keyDown(window, { key: " " });
+    fireEvent.play(videoEl());
+    setMediaState(100, 100);
+    await act(async () => { fireEvent.ended(videoEl()); release(); });
+    expect(put).toHaveBeenCalledOnce();
+  });
+
+  it("retries a closed item's immutable save on reconnect", async () => {
+    const api = setupApi();
+    const put = api("playback.items.playback_sync.put");
+    put.mockRejectedValueOnce(new TypeError()).mockRejectedValueOnce(new TypeError())
+      .mockResolvedValue({ data: { ...snapshot(mockPlaybackState), outcome: "duplicate" }, response: new Response() });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(120, 90);
+    await act(async () => { resultRef.current?.actions.leave(); });
+    expect(put).toHaveBeenCalledTimes(2);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(put).toHaveBeenCalledTimes(3);
+    expect(put.mock.calls[2]).toEqual(put.mock.calls[0]);
+  });
+
+  it.each(["lost", "success", "retired", "still offline"])("latches online during a closed item's held retry: %s", async (outcome) => {
+    const api = setupApi();
+    const put = api("playback.items.playback_sync.put");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const ack = { data: { ...snapshot(mockPlaybackState), outcome: "duplicate" }, response: new Response() };
+    put.mockRejectedValueOnce(new TypeError("offline")).mockImplementationOnce(async () => {
+      await held;
+      if (outcome !== "success") throw new TypeError("lost ack");
+      return ack;
+    });
+    if (outcome === "still offline") put.mockRejectedValue(new TypeError("offline"));
+    else put.mockResolvedValue(ack);
+    const { resultRef, unmount } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(120, 90);
+    await act(async () => { resultRef.current?.actions.leave(); });
+    expect(put).toHaveBeenCalledTimes(2);
+    const original = structuredClone(put.mock.calls[0]);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(put).toHaveBeenCalledTimes(2);
+    if (outcome === "retired") unmount();
+    await act(async () => { release(); });
+    expect(put).toHaveBeenCalledTimes(outcome === "lost" || outcome === "still offline" ? 3 : 2);
+    for (const call of put.mock.calls) expect(call).toEqual(original);
+  });
+
+  it("offers localized recovery instead of rediscovering over an ambiguous save", async () => {
+    const api = setupApi();
+    const put = api("playback.items.playback_sync.put");
+    put.mockRejectedValue(new TypeError("offline"));
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(120, 90);
+    await act(async () => { resultRef.current?.actions.leave(); });
+    act(() => { resultRef.current?.actions.open("item-1"); });
+    await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.syncPending));
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+    put.mockResolvedValue({ data: { ...snapshot(null, 2), outcome: "conflict" }, response: new Response() });
+    act(() => { resultRef.current?.actions.dismissError(); });
+    await waitForHls(resultRef);
+    expect(put.mock.calls.at(-1)).toEqual(put.mock.calls[0]);
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["applied", "conflict"])("orders reopen discovery after close %s", async (outcome) => {
+    const api = setupApi();
+    const get = api("playback.items.playback_sync.post");
+    const put = api("playback.items.playback_sync.put");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    put.mockImplementationOnce(async () => {
+      await held;
+      const current = outcome === "conflict" ? snapshot(null, 2) : snapshot(mockPlaybackState);
+      get.mockResolvedValue({ data: current });
+      return { data: { ...current, outcome }, response: new Response() };
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(2590, 754);
+    act(() => { resultRef.current?.actions.leave(); });
+    await act(async () => { resultRef.current?.actions.open("item-1"); });
+    expect(get).toHaveBeenCalledOnce();
+    release();
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    if (outcome === "conflict") await waitForHls(resultRef);
+    else await waitFor(() => expect(resultRef.current?.resumePosition).toBe(754));
+    expect(put).toHaveBeenCalledOnce();
   });
 
   it("saves the position on unmount", async () => {
@@ -1120,9 +1405,10 @@ describe("PlayerProvider", () => {
     unmount();
 
     await waitFor(() => {
-      expect(api("playback.items.playback_state.put")).toHaveBeenCalledWith(
+      expect(api("playback.items.playback_sync.put")).toHaveBeenCalledWith(
         "item-1",
         {
+          base_revision: 0, expected_viewer: "viewer", intent: "progress", mutation_id: expect.any(String),
           position_seconds: 42,
           duration_seconds: 2_590,
         },
@@ -1274,7 +1560,7 @@ describe("PlayerProvider", () => {
     seedPreferences(api, [
       { key: "playback.resume_behaviour", value: "resume", source: "profile", kind: "oneof", section: "playback" },
     ]);
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() =>
@@ -1291,7 +1577,7 @@ describe("PlayerProvider", () => {
     seedPreferences(api, [
       { key: "playback.resume_behaviour", value: "restart", source: "profile", kind: "oneof", section: "playback" },
     ]);
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() =>

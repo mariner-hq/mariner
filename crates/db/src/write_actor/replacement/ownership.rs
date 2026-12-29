@@ -189,6 +189,8 @@ const POLICY: &[(&str, Rule)] = &[
     ("collection_items", UserState),
     ("downloads", UserState),
     ("playback_state", UserState),
+    ("playback_sync", UserState),
+    ("playback_watch_months", UserState),
     ("share_tokens", UserState),
     ("user_favorites", UserState),
     // Reconciled by execute_enrich_show_finish and search index triggers.

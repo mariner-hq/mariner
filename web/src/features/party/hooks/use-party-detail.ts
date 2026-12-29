@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { partyKeys } from "@/lib/query-keys";
-import type { PartyDetail } from "@/features/party/lib/party-types";
+import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
+import type { PartyChatMessage, PartyDetail, PartyRoomEvent } from "@/features/party/lib/party-types";
 
 /**
  * Party detail fetch + cache helper: the initial snapshot and reconnect
@@ -11,8 +13,144 @@ import type { PartyDetail } from "@/features/party/lib/party-types";
  * that passes `refetchInterval` because it does not open the SSE.
  */
 
-export async function fetchPartyDetail(partyId: string): Promise<PartyDetail> {
-  return assertOk(await client.party.parties.getById.get(partyId));
+type RoomFields = Partial<Pick<PartyDetail, "state" | "seats" | "transport">>;
+type DetailEvent = Extract<PartyRoomEvent, { event: "party.updated" | "party.live" | "party.transport" }>;
+
+type Intent = "join" | "start" | { ready: boolean };
+interface PendingAction {
+  intent: Intent;
+  fields: RoomFields;
+  observed: boolean;
+  recovery: "none" | "ambiguous" | "after-echo";
+}
+
+// One timeline per cache entry across lobby/player navigation. SSE overlays
+// only delivered fields. Join supersedes pre-join discovery. A GET started
+// after the action's echo takes precedence over its POST. Other overlaps
+// have no server ordering: settle the POST, then reconcile once.
+interface Timeline {
+  read?: RoomFields;
+  action?: PendingAction;
+  reconcile?: () => void;
+}
+const timelines = new WeakMap<Query, Timeline>();
+
+function timeline(query: Query): Timeline {
+  const existing = timelines.get(query);
+  if (existing) return existing;
+  const state: Timeline = {};
+  timelines.set(query, state);
+  return state;
+}
+
+export function bindPartyRecovery(cache: QueryClient, partyId: string, reconcile: () => void) {
+  const query = cache.getQueryCache().find({ queryKey: partyKeys.detail(partyId) });
+  if (!query) return;
+  const state = timeline(query);
+  state.reconcile = reconcile;
+  return () => {
+    if (state.reconcile === reconcile) delete state.reconcile;
+  };
+}
+
+export function retirePartySnapshots(cache: QueryClient, partyId: string) {
+  const query = cache.getQueryCache().find({ queryKey: partyKeys.detail(partyId) });
+  if (!query) return;
+  timelines.delete(query);
+}
+
+export async function applyLobbyAction(
+  cache: QueryClient,
+  partyId: string,
+  intent: Intent,
+  request: () => Promise<PartyDetail>,
+) {
+  const queryKey = partyKeys.detail(partyId);
+  const query = cache.getQueryCache().find({ queryKey });
+  const state = query && timeline(query);
+  const action: PendingAction = {
+    intent, fields: {}, observed: false,
+    recovery: state?.read && intent !== "join" ? "ambiguous" : "none",
+  };
+  if (state) state.action = action;
+  try {
+    const snapshot = await request();
+    void cache.invalidateQueries({ queryKey: partyKeys.lists });
+    if (!query || !state || timelines.get(query) !== state || state.action !== action ||
+        cache.getQueryCache().find({ queryKey }) !== query) {
+      return snapshot;
+    }
+    delete state.action;
+    if (action.recovery !== "none") {
+      if (action.recovery === "ambiguous") {
+        if (state.reconcile) state.reconcile();
+        else void cache.refetchQueries({ queryKey, exact: true });
+      }
+      return cache.getQueryData<PartyDetail>(queryKey) ?? snapshot;
+    }
+    delete state.read;
+    const detail = { ...snapshot, ...action.fields };
+    cache.setQueryData(queryKey, detail);
+    return detail;
+  } finally {
+    if (state?.action === action) delete state.action;
+  }
+}
+
+export function applyPartyEvent(cache: QueryClient, partyId: string, event: DetailEvent, viewerId: string) {
+  const queryKey = partyKeys.detail(partyId);
+  const query = cache.getQueryCache().find({ queryKey });
+  const fields: RoomFields = { transport: event.transport };
+  if (event.event === "party.updated") {
+    fields.state = event.state;
+    fields.seats = event.seats;
+  } else if (event.event === "party.live") {
+    fields.state = "live";
+  }
+  // Record delivery even when structural sharing makes the event a cache
+  // no-op. The older server snapshot may still disagree with that field.
+  const state = query && timelines.get(query);
+  if (state?.read) Object.assign(state.read, fields);
+  const action = state?.action;
+  if (action) {
+    Object.assign(action.fields, fields);
+    const seat = fields.seats?.find((s) => s.user_id === viewerId);
+    const intent = action.intent;
+    action.observed ||= intent === "start" ? fields.state === "live"
+      : intent === "join" ? !!seat : seat?.ready === intent.ready;
+  }
+  cache.setQueryData<PartyDetail>(queryKey, (prev) => prev && { ...prev, ...fields });
+}
+
+/** A newer GET supersedes the whole read. SSE only supersedes the fields
+ * it carries, leaving unrelated seat and chat backfill available. */
+export async function fetchPartyDetail(cache: QueryClient, partyId: string, isCurrent: () => boolean) {
+  const queryKey = partyKeys.detail(partyId);
+  const query = cache.getQueryCache().find({ queryKey });
+  if (!query) return;
+  const patch: RoomFields = {};
+  const state = timeline(query);
+  state.read = patch;
+  if (state.action) state.action.recovery = state.action.observed ? "after-echo" : "ambiguous";
+  const current = () => isCurrent() && timelines.get(query) === state && state.read === patch &&
+    cache.getQueryCache().find({ queryKey }) === query;
+  try {
+    const snapshot = assertOk(await client.party.parties.getById.get(partyId));
+    if (!current()) return;
+    const ring = snapshot.recent_chat;
+    if (ring.length) {
+      const last = ring[ring.length - 1].id;
+      cache.setQueryData(partyKeys.chat(partyId), (prev?: PartyChatMessage[]) => {
+        const newer = (prev ?? []).filter((message) => message.id > last);
+        return [...ring, ...newer].slice(-PARTY_CHAT_CACHE_MAX);
+      });
+    }
+    return { ...snapshot, ...patch };
+  } catch (error) {
+    if (current()) throw error;
+  } finally {
+    if (state.read === patch) delete state.read;
+  }
 }
 
 /** `refetchInterval` is observer-scoped, so a parked live lobby can poll
@@ -28,7 +166,14 @@ export function usePartyDetail(
 ) {
   return useQuery({
     queryKey: partyKeys.detail(partyId),
-    queryFn: () => fetchPartyDetail(partyId),
+    queryFn: async ({ client: cache, signal }) => {
+      const snapshot = await fetchPartyDetail(cache, partyId, () => !signal.aborted);
+      // Only a cached seat can arm a stream during discovery. If that stream
+      // retired this GET, retain the authoritative row instead of reverting it.
+      const detail = snapshot ?? cache.getQueryData<PartyDetail>(partyKeys.detail(partyId));
+      if (!detail) throw new Error("Party discovery retired");
+      return detail;
+    },
     enabled: partyId.length > 0,
     retry: false,
     refetchInterval: options?.refetchInterval ?? false,

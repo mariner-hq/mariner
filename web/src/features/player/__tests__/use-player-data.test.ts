@@ -4,12 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 
 import { apiOk } from "@/test/api";
+import { snapshot } from "./playback-snapshot";
 import { makeItem } from "@/test/factories";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import {
   useHlsSession,
   useNextUp,
-  usePlaybackState,
+  usePlaybackLaunch,
   useSubtitleTracks,
   useTrickplayManifest,
 } from "@/features/player/hooks/use-player-data";
@@ -29,7 +30,7 @@ const hlsGetMock = mocks("streaming.items.hls.get");
 const subtitlesGetMock = mocks("subtitles.items.subtitles.get");
 const trickplayGetMock = mocks("items.trickplay.get");
 const nextUpGetMock = mocks("playback.items.next_up.get");
-const playbackStateGetMock = mocks("playback.items.playback_state.get");
+const playbackStateGetMock = mocks("playback.items.playback_sync.post");
 
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 
@@ -224,20 +225,102 @@ describe("useNextUp", () => {
   });
 });
 
-describe("usePlaybackState", () => {
+describe("usePlaybackLaunch", () => {
+  const state = { media_item_id: "item-1", completed: false, position_seconds: 31, duration_seconds: 100, updated_at: 1 };
+  it.each(["lost", "applied"])("retires a draining chain on account change (%s acknowledgement)", async (outcome) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const put = mocks("playback.items.playback_sync.put").mockReset();
+    put.mockImplementationOnce(async () => {
+      await held;
+      if (outcome === "lost") throw new TypeError("offline");
+      return apiOk({ ...snapshot(state), outcome });
+    });
+    playbackStateGetMock.mockResolvedValueOnce(apiOk(snapshot()))
+      .mockResolvedValue(apiOk({ ...snapshot(), viewer_id: "other" }));
+    const { result, rerender } = renderHook((viewer) => usePlaybackLaunch("item-1", viewer), {
+      initialProps: "viewer", wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    const old = result.current.writer;
+    old.mutate({ positionSeconds: 31, durationSeconds: 100 });
+    old.mutate({ positionSeconds: 53, durationSeconds: 100 });
+    rerender("other");
+    await waitFor(() => expect(result.current.query.data?.viewer_id).toBe("other"));
+    await act(async () => { release(); });
+    window.dispatchEvent(new Event("online"));
+    old.mutate({ positionSeconds: 70, durationSeconds: 100 });
+    expect(put).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledWith("item-1", expect.objectContaining({ expected_viewer: "viewer" }), { keepalive: true });
+  });
+
+  it("backpressures a full outbox but lets an existing item settle and frees its slot", async () => {
+    const put = mocks("playback.items.playback_sync.put").mockReset();
+    put.mockRejectedValue(new TypeError("offline"));
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result, rerender } = renderHook((item) => usePlaybackLaunch(item, "viewer"), {
+      initialProps: "", wrapper: wrapper(),
+    });
+    for (let i = 1; i <= 16; i++) {
+      rerender(`item-${i}`);
+      await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+      await act(async () => { result.current.writer.mutate({ positionSeconds: 31, durationSeconds: 100 }); });
+    }
+    rerender("new");
+    await waitFor(() => expect(result.current.query.isError).toBe(true));
+    expect(playbackStateGetMock).toHaveBeenCalledTimes(16);
+    put.mockResolvedValueOnce(apiOk({ ...snapshot(state), outcome: "duplicate" }));
+    rerender("item-1");
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    expect(put.mock.calls.at(-1)).toEqual(put.mock.calls[0]);
+    rerender("new");
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    expect(playbackStateGetMock).toHaveBeenCalledTimes(18);
+  });
+
+  const malformed = [
+    { ...snapshot(), state: undefined },
+    snapshot({ ...state, media_item_id: "other" }),
+    snapshot({ ...state, duration_seconds: 0 }),
+    snapshot({ ...state, position_seconds: -1 }),
+    { ...snapshot(state), state: { ...state, completed: "false" } },
+    snapshot(state, 0),
+  ];
+
+  it.each(malformed)("rejects malformed or cross-item discovery %#", async (wire) => {
+    playbackStateGetMock.mockResolvedValue(apiOk(wire));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.query.isError).toBe(true));
+    expect(result.current.query.data).toBeUndefined();
+  });
+
+  it.each([...malformed, { ...snapshot(state), viewer_id: "other" }])("fences an invalid acknowledgement %#", async (wire) => {
+    const put = mocks("playback.items.playback_sync.put");
+    put.mockReset();
+    put.mockResolvedValue(apiOk({ ...wire, outcome: "applied" }));
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    await act(async () => {
+      result.current.writer.mutate({ positionSeconds: 31, durationSeconds: 100 });
+      result.current.writer.mutate({ positionSeconds: 54, durationSeconds: 100 });
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
   it("surfaces the saved playback position", async () => {
     playbackStateGetMock.mockResolvedValue(
-      apiOk({ completed: false, position_seconds: 90, duration_seconds: 2_590, updated_at: 0 }),
+      apiOk(snapshot({ media_item_id: "item-1", completed: false, position_seconds: 90, duration_seconds: 2_590, updated_at: 0 })),
     );
-    const { result } = renderHook(() => usePlaybackState("item-1"), { wrapper: wrapper() });
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data?.position_seconds).toBe(90));
+    await waitFor(() => expect(result.current.query.data?.state?.position_seconds).toBe(90));
   });
 
   it("resolves null when no row exists yet", async () => {
-    playbackStateGetMock.mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-    const { result } = renderHook(() => usePlaybackState("item-1"), { wrapper: wrapper() });
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data).toBeNull());
+    await waitFor(() => expect(result.current.query.data?.state).toBeNull());
   });
 });

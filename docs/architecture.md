@@ -398,7 +398,8 @@ erDiagram
         REAL position_seconds "fractional"
         REAL duration_seconds "fractional"
         INTEGER completed "≥95% of duration"
-        INTEGER play_count "completed viewings; rewatches counted (2026-10-11)"
+        INTEGER play_count "lifetime completed viewings"
+        INTEGER has_progress "current progress exists"
         INTEGER created_at "first-seen, preserved on upsert"
         INTEGER updated_at
     }
@@ -828,6 +829,69 @@ erDiagram
 - **Collections are owner-private.** `collection_items` stores a pure membership marker -- an item id or a whole-show id, no ordering (the engine owns order, ADR-070). Every by-id entry point (`get`/rename/delete/list items/add/remove) resolves the row through one `owned_collection` guard: a foreign id and a missing id are the same 404, so an id alone can never enumerate or mutate another account's collections. Targets are checked with `access::assert_item_visible`/`access::assert_show_visible`, so an ungranted library is a 404 rather than an existence oracle.
 - **Favorites/watchlist:** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` -- deliberately different from `collections.owner_user_id`'s `RESTRICT`. A collection has its own identity worth preserving (a name, a curated membership) even if its owner is deleted, which is why the design chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column). Both the favorites page and the home rail read through the engine's viewer-gated flat path (ADR-070), so a favorite in an ungranted or over-ceiling library never appears.
 - **Playback resume state:** `playback_state` holds one row per (user, media_item) pair -- the "where did this user leave off" record that streaming tasks write to via periodic player updates (upsert, not an append log). Both FKs use `ON DELETE CASCADE` -- the same deliberate exception to ADR-074 as the favorites: a resume position has no identity of its own. `position_seconds`/`duration_seconds` are REAL (fractional, consistent with `media_technical_info`). Business thresholds live in `PlaybackService`: position updates below 5% of duration create no row (ignore floor -- brief opens don't clutter continue-watching); updates at/above 95% flip `completed` (credits-skipping convention) and the row drops out of continue-watching (which is `completed = 0` + SQL-pushed floor, ordered `updated_at DESC`, and excludes items whose file is marked `missing_since` while keeping the row so a reappearing file returns). `play_count` makes rewatches countable: a completion on a not-yet-completed row increments it (a duplicate end-of-item report while still completed does not), so watch stats sum `play_count` and the same title watched three times reads as three plays while distinct titles stay `COUNT(*)`. Starting a stream resets the row's position/duration to the session anchor without clearing `completed` or `play_count`; only a progress update past the 5% floor can clear completion (a rewatch abandoned below the floor stays watched), and crossing 95% increments `play_count` once. The floor/threshold math uses the item's **probed** duration (`media_technical_info`) when one exists, a lazy HLS player reports the growing transcode window as its duration, and trusting that value would mark a 30s-in position of a 2h movie as 95% complete (the pre-2026-08-18 bug). The player-sent duration is only a fallback for unprobed items, and positions are clamped to the probed duration. "Next up" resolves the next episode after a completed one -- same season, falling back to the next season -- and skips files the scanner marked missing. The home feed's **up next** rail aggregates that per show: anchored on the furthest finished episode by sequence position (a missing finished anchor still counts as history), walking forward past files the scanner marked missing, dropped when the first candidate is already on the continue-watching surface (the same 5% floor predicate) or is filtered by the session's parental restriction, which for TV means the **show's** rating, since episodes carry none, never a skip-ahead to the episode after it, ordered by the anchor's `updated_at` DESC; the repository fetches a 50-row window and the service applies the grant filter and the rail's 12-card cap to it, each payload carrying the show title and season number for the card's `Show · S2E5` label. Multi-user landed: `user_id` is the authenticated user's id, favorites, collections, smart playlists, and playback state are per-account, and the synthetic `owner` account was removed (2026-08-14). API endpoints deferred.
+- **Lifetime plays (ADR-110):** `playback_state.play_count` is the only
+  counter. `playback_progress` exposes only rows with `has_progress = 1`
+  to current-state readers, including watched filters, resume and Up Next.
+  `playback_lifetime` exposes one row per ever-completed title to statistics.
+  `playback_watch_months` credits full duration in the completion's UTC month
+  only when the counter increases. The upgrade uses each legacy row's stored
+  duration and update month, the only historical values available.
+  Admin `total_started_items` counts the union of titles with lifetime plays
+  or current progress in the same read snapshot as the numerator. An ongoing
+  rewatch is still in progress but contributes only one title to the rate.
+- **Playback reconciliation:** `playback_sync` keeps one revision and at most
+  one bounded retry receipt per viewer/item, cascading with either parent.
+  Existing rows start at one; zero means no history. SQLite triggers advance
+  the revision and invalidate the receipt on every playback insert, update
+  or delete, including stream starts and legacy writes. A reset clears the
+  position, duration, current completion and progress visibility. It keeps
+  lifetime statistics and advances the revision even if already empty.
+  Online players POST to the item playback-sync route once per launch.
+  The playback service orders starts in bounded process memory per viewer/item.
+  Registration never changes progress. The first eligible save retires older
+  launches. Newer pending starts can overtake earlier online checkpoints.
+  After a restart or eviction only exact revision checks are available.
+  An offline write, reset or legacy update breaks the chain. Party seats
+  register at their existing anchor.
+  Losing authority stops writes without moving the local playhead.
+  The writer compares the observed revision and saves the change and
+  receipt in one transaction. Reads pair the fence and state in one snapshot.
+  A retry after another write conflicts; neither wall time nor the largest
+  position orders offline changes. Reopening a completion requires an explicit
+  replay based on that completion. A bounded batch joins viewer grants, item
+  and show restrictions, state and revision in one statement. An unavailable
+  snapshot conveys no history information. The web player binds each launch
+  to the authenticated account and discovery revision, serializes immutable
+  mutations, and stops saving on conflict or lost access. On transport
+  failure it retains the ambiguous command and latest sample in memory;
+  later ticks or reconnect retry the same identity before advancing. An
+  online event during a send arms one extra attempt only if the automatic
+  retry also fails and the viewer is still active. The
+  viewer provider retains up to 16 unsettled items across navigation, drains
+  an item's chain before rediscovery and retires all work on account change.
+  At capacity a new launch must free a slot by retrying outstanding saves.
+  Each chain preserves up to 16 queued viewing boundaries plus the current
+  tail; overflow warns the viewer and drains only the accepted prefix.
+  Only discovery supplies resume positions. Response `viewer_id` is always
+  present; omitting `expected_viewer` on writes deliberately retains
+  authenticated-account semantics for clients without an account fence.
+  A v1 snapshot keeps unknown-duration anchors as non-null 0/0 states,
+  resets out-of-range positions to zero, and never derives completion
+  from the ratio. This does not rewrite legacy history.
+  After discovery, `playback_sync=true` prevents authenticated stream GETs
+  (including ranges) and HLS mints from creating legacy anchors. Party seats
+  pin their initial revisions before live publication or first live connect.
+  Each seat retains its latest party-clock capture across transient failures,
+  retries the anchor against that fixed base and advances only on its own
+  successful writes. A competing reset or solo update fences the seat.
+  No database work holds the room lock. A failed initial history read
+  returns a sanitized 500 before arming a live seat. The web client replaces
+  closed SSE handshakes with backoff while membership remains valid, leaving
+  browser-managed reconnects alone. Unmodified
+  legacy clients still write unconditionally; their intent cannot be inferred.
+  Browser teardown saves are best effort: a queued final sample may not run
+  if the page dies before the outstanding acknowledgement arrives.
+  See the playback tag in OpenAPI.
 - **One compound listing engine (ADR-070):** every media listing is
   `crates/db/src/models/browse_query/` compiled into one items ∪ shows predicate --
   `BrowseService::query_entries`/`count_entries` for pages and totals,

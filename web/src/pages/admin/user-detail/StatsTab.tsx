@@ -39,7 +39,8 @@ export function StatsTab({ userId }: StatsTabProps) {
   }
 
   const hours = (seconds: number) => strings.admin.users.hours(Math.round(seconds / 3600));
-  const started = stats.total_completed_items + stats.in_progress_items;
+  // Older servers only counted currently completed titles, disjoint from progress.
+  const started = stats.total_started_items ?? (stats.total_completed_items + stats.in_progress_items);
   const completion = started === 0 ? 0 : Math.round((stats.total_completed_items / started) * 100);
 
   const tiles = [

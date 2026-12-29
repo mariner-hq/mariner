@@ -2,7 +2,7 @@
 //! through exactly one serial writer, and nothing else opens a write transaction.
 
 use crate::models::{
-    CompletionUpdate, LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
+    CompletionUpdate, LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, PlaybackState,
     UpsertPlaybackState,
     album::{self, NewAlbum},
     artist::{self, Artist},
@@ -829,6 +829,10 @@ pub enum WriteCommand {
     UpsertPlaybackState {
         id: PlaybackStateId,
         params: UpsertPlaybackState,
+        reply: oneshot::Sender<Result<PlaybackState, WriteError>>,
+    },
+    ComparePlayback {
+        mutation: crate::models::playback_state::PlaybackMutation,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
@@ -1112,6 +1116,7 @@ pub struct EnrichItemFullResult {
 
 /// Either a row-count (the common case) or a typed result.
 enum CommandOutcome {
+    Playback(PlaybackState),
     Rows(u64),
     Inserted(Vec<InsertedMediaItem>),
     Scaffold(ScaffoldMap),
@@ -1120,6 +1125,7 @@ enum CommandOutcome {
 }
 
 enum ReplyChannel {
+    Playback(oneshot::Sender<Result<PlaybackState, WriteError>>),
     Rows(oneshot::Sender<Result<u64, WriteError>>),
     Inserted(oneshot::Sender<Result<Vec<InsertedMediaItem>, WriteError>>),
     Scaffold(oneshot::Sender<Result<ScaffoldMap, WriteError>>),
@@ -1436,6 +1442,12 @@ impl WriteActor {
                     }
                     match r {
                         Ok(CommandOutcome::Rows(rows)) => Self::reply_ok(cmd, rows),
+                        Ok(CommandOutcome::Playback(state)) => {
+                            let ReplyChannel::Playback(tx) = Self::extract_reply(cmd) else {
+                                unreachable!("playback result requires playback reply")
+                            };
+                            let _ = tx.send(Ok(state));
+                        }
                         Ok(CommandOutcome::Inserted(items)) => Self::reply_inserted_ok(cmd, items),
                         Ok(CommandOutcome::Scaffold(map)) => Self::reply_scaffold_ok(cmd, map),
                         Ok(CommandOutcome::EnrichShow(res)) => Self::reply_enrich_show_ok(cmd, res),
@@ -1906,7 +1918,11 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::UpsertPlaybackState { id, params, .. } => self
-                .execute_upsert_playback_state(id, params)
+                .execute_upsert_playback_state(id, params, false)
+                .await
+                .map(CommandOutcome::Playback),
+            WriteCommand::ComparePlayback { mutation, .. } => self
+                .execute_compare_playback(mutation)
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::MergeDevices {
@@ -1951,6 +1967,7 @@ impl WriteActor {
 
     fn reply_ok(cmd: WriteCommand, rows: u64) {
         match Self::extract_reply(cmd) {
+            ReplyChannel::Playback(_) => unreachable!("playback requires a state result"),
             ReplyChannel::Rows(tx) => {
                 let _ = tx.send(Ok(rows));
             }
@@ -1991,6 +2008,7 @@ impl WriteActor {
     }
     fn reply_scaffold_ok(cmd: WriteCommand, map: ScaffoldMap) {
         match Self::extract_reply(cmd) {
+            ReplyChannel::Playback(_) => unreachable!("playback requires a state result"),
             ReplyChannel::Scaffold(tx) => {
                 let _ = tx.send(Ok(map));
             }
@@ -2003,6 +2021,9 @@ impl WriteActor {
     }
     fn reply_err(cmd: WriteCommand, err: WriteError) {
         match Self::extract_reply(cmd) {
+            ReplyChannel::Playback(tx) => {
+                let _ = tx.send(Err(err));
+            }
             ReplyChannel::Rows(tx) => {
                 let _ = tx.send(Err(err));
             }
@@ -2021,23 +2042,7 @@ impl WriteActor {
         }
     }
     fn reply_panicked(cmd: WriteCommand) {
-        match Self::extract_reply(cmd) {
-            ReplyChannel::Rows(tx) => {
-                let _ = tx.send(Err(WriteError::ActorPanicked));
-            }
-            ReplyChannel::Inserted(tx) => {
-                let _ = tx.send(Err(WriteError::ActorPanicked));
-            }
-            ReplyChannel::Scaffold(tx) => {
-                let _ = tx.send(Err(WriteError::ActorPanicked));
-            }
-            ReplyChannel::EnrichShow(tx) => {
-                let _ = tx.send(Err(WriteError::ActorPanicked));
-            }
-            ReplyChannel::EnrichItem(tx) => {
-                let _ = tx.send(Err(WriteError::ActorPanicked));
-            }
-        }
+        Self::reply_err(cmd, WriteError::ActorPanicked);
     }
     fn extract_reply(cmd: WriteCommand) -> ReplyChannel {
         match cmd {
@@ -2046,6 +2051,7 @@ impl WriteActor {
             | WriteCommand::EnrichShowStart { reply, .. } => ReplyChannel::EnrichShow(reply),
             WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
             WriteCommand::InsertBatch { reply, .. } => ReplyChannel::Inserted(reply),
+            WriteCommand::UpsertPlaybackState { reply, .. } => ReplyChannel::Playback(reply),
             WriteCommand::MaterializeArtwork { reply, .. }
             | WriteCommand::ReplaceItemMatch { reply, .. }
             | WriteCommand::EnrichItem { reply, .. }
@@ -2079,7 +2085,7 @@ impl WriteActor {
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
             | WriteCommand::GenericUpsert { reply, .. }
-            | WriteCommand::UpsertPlaybackState { reply, .. }
+            | WriteCommand::ComparePlayback { reply, .. }
             | WriteCommand::MergeDevices { reply, .. }
             | WriteCommand::RevokeDevice { reply, .. }
             | WriteCommand::OptimizeDatabase { reply, .. }

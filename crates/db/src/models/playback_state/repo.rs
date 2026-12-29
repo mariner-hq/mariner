@@ -13,6 +13,62 @@ use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
+/// One statement gives every returned row the same SQLite snapshot, including
+/// the grant, episode/show rating, tombstone and progress checks.
+pub async fn visible_snapshots(
+    pool: &SqlitePool,
+    user: &UserId,
+    items: &[ItemId],
+    is_admin: bool,
+    restriction: Option<&ContentRestriction>,
+) -> Result<std::collections::HashMap<ItemId, super::PlaybackSnapshot>, ModelError> {
+    use sqlx::{FromRow, Row};
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id AS requested, ps.id, ps.user_id, ps.media_item_id, ps.position_seconds, \
+         ps.duration_seconds, ps.completed, ps.play_count, ps.created_at, ps.updated_at, \
+         COALESCE(f.revision, 0) AS revision, f.receipt \
+         FROM media_items mi LEFT JOIN playback_sync f ON f.media_item_id = mi.id AND f.user_id = ",
+    );
+    query.push_bind(user);
+    query.push(
+        " LEFT JOIN playback_progress ps ON ps.media_item_id = mi.id AND ps.user_id = f.user_id",
+    );
+    if !is_admin {
+        query.push(" JOIN user_libraries ul ON ul.library_id = mi.library_id AND ul.user_id = ");
+        query.push_bind(user);
+    }
+    push_content_rating_join(&mut query, restriction, "mi.id");
+    push_episode_show_rating_join(&mut query, restriction, "mi.id", "sync");
+    query.push(" WHERE mi.missing_since IS NULL AND mi.id IN (");
+    let mut ids = query.separated(", ");
+    for item in items {
+        ids.push_bind(item);
+    }
+    query.push(")");
+    push_content_rating_filter(&mut query, restriction);
+    push_content_rating_filter_on(&mut query, restriction, "sync_show.content_rating");
+    query
+        .build()
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let state = row
+                .try_get::<Option<&str>, _>("id")?
+                .map(|_| PlaybackState::from_row(&row))
+                .transpose()?;
+            Ok((
+                row.try_get("requested")?,
+                super::PlaybackSnapshot {
+                    revision: row.try_get("revision")?,
+                    receipt: row.try_get("receipt")?,
+                    state,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Cap for the continue-watching strip, so a heavy watcher never pays full
 /// enrichment for hundreds of in-progress items on every load.
 pub const CONTINUE_WATCHING_LIMIT: i64 = 50;
@@ -45,7 +101,7 @@ pub struct UpNextEpisode {
 /// preserved. The single atomic statement also maintains `play_count` with no
 /// read-modify-write, so a concurrent update cannot clobber a completion.
 pub async fn upsert(
-    pool: &SqlitePool,
+    _pool: &SqlitePool,
     write_actor: &WriteActorHandle,
     params: &UpsertPlaybackState,
 ) -> Result<PlaybackState, ModelError> {
@@ -60,16 +116,7 @@ pub async fn upsert(
         .map_err(ModelError::from)?;
     rx.await
         .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
-        .map_err(ModelError::from)?;
-
-    find_by_user_and_item(pool, params.user_id.clone(), params.media_item_id.clone())
-        .await?
-        .ok_or_else(|| {
-            ModelError::PlaybackStateNotFound(format!(
-                "user {}, item {}",
-                params.user_id, params.media_item_id
-            ))
-        })
+        .map_err(ModelError::from)
 }
 
 /// Find the resume state for a (user, item) pair, if any. Streaming tasks use
@@ -77,6 +124,15 @@ pub async fn upsert(
 /// row matches.
 pub async fn find_by_user_and_item(
     pool: &SqlitePool,
+    user_id: UserId,
+    media_item_id: ItemId,
+) -> Result<Option<PlaybackState>, ModelError> {
+    let mut conn = pool.acquire().await?;
+    read_state(&mut conn, user_id, media_item_id).await
+}
+
+async fn read_state(
+    conn: &mut sqlx::SqliteConnection,
     user_id: UserId,
     media_item_id: ItemId,
 ) -> Result<Option<PlaybackState>, ModelError> {
@@ -91,13 +147,50 @@ pub async fn find_by_user_and_item(
                 play_count AS \"play_count!: i64\", \
                 created_at AS \"created_at!: i64\", \
                 updated_at AS \"updated_at!: i64\" \
-         FROM playback_state WHERE user_id = ?1 AND media_item_id = ?2",
+         FROM playback_progress WHERE user_id = ?1 AND media_item_id = ?2",
         user_id,
         media_item_id
     )
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await
     .map_err(ModelError::from)
+}
+
+/// Read both halves under the same SQLite snapshot, including after a reset.
+pub async fn snapshot(
+    pool: &SqlitePool,
+    user: &UserId,
+    item: &ItemId,
+) -> Result<super::PlaybackSnapshot, ModelError> {
+    let mut tx = pool.begin().await?;
+    let fence = sqlx::query!(
+        "SELECT revision, receipt FROM playback_sync WHERE user_id = ? AND media_item_id = ?",
+        user,
+        item
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let state = read_state(&mut tx, user.clone(), item.clone()).await?;
+    tx.commit().await?;
+    Ok(super::PlaybackSnapshot {
+        revision: fence.as_ref().map_or(0, |row| row.revision),
+        receipt: fence.and_then(|row| row.receipt),
+        state,
+    })
+}
+
+pub async fn compare_and_set(
+    actor: &WriteActorHandle,
+    mutation: super::PlaybackMutation,
+) -> Result<bool, ModelError> {
+    let (reply, result) = oneshot::channel();
+    actor
+        .send_high(WriteCommand::ComparePlayback { mutation, reply })
+        .await?;
+    let changed = result
+        .await
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))??;
+    Ok(changed == 1)
 }
 
 /// Continue-watching: in-progress rows at or above the ignore floor, most
@@ -113,7 +206,7 @@ pub async fn find_continue_watching(
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT ps.id, ps.user_id, ps.media_item_id, ps.position_seconds, \
                     ps.duration_seconds, ps.completed, ps.play_count, ps.created_at, ps.updated_at \
-         FROM playback_state ps \
+         FROM playback_progress ps \
          JOIN media_items mi ON mi.id = ps.media_item_id",
     );
     push_content_rating_join(&mut builder, restriction, "ps.media_item_id");
@@ -161,7 +254,7 @@ pub async fn find_up_next(
                         PARTITION BY ts.show_id \
                         ORDER BY ts.season_number DESC, mi.episode_number DESC, ps.updated_at DESC \
                     ) AS rn \
-             FROM playback_state ps \
+             FROM playback_progress ps \
              JOIN media_items mi ON mi.id = ps.media_item_id \
              JOIN tv_seasons ts ON ts.id = mi.season_id \
              WHERE ps.user_id = ",
@@ -188,7 +281,7 @@ pub async fn find_up_next(
                ORDER BY nts.season_number, nxt.episode_number LIMIT 1 \
          ) \
          JOIN tv_seasons cts ON cts.id = cand.season_id \
-         LEFT JOIN playback_state nps ON nps.user_id = ",
+         LEFT JOIN playback_progress nps ON nps.user_id = ",
     );
     builder.push_bind(user_id);
     builder.push(" AND nps.media_item_id = cand.id");
@@ -219,6 +312,16 @@ pub async fn stats_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<UserWatchStats, ModelError> {
+    let mut tx = pool.begin().await?;
+    let stats = read_watch_stats(&mut tx, &user_id).await?;
+    tx.commit().await?;
+    Ok(stats)
+}
+
+async fn read_watch_stats(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &UserId,
+) -> Result<UserWatchStats, ModelError> {
     struct StatsTotals {
         total_watched_seconds: i64,
         total_completed_items: i64,
@@ -227,41 +330,34 @@ pub async fn stats_for_user(
 
     let totals = sqlx::query_as!(
         StatsTotals,
-        "SELECT CAST(COALESCE(SUM(duration_seconds * play_count), 0) AS INTEGER) \
+        "SELECT CAST(COALESCE(SUM(watched_seconds), 0) AS INTEGER) \
                     AS \"total_watched_seconds!: i64\", \
                 COUNT(*) AS \"total_completed_items!: i64\", \
                 CAST(COALESCE(SUM(play_count), 0) AS INTEGER) AS \"total_plays!: i64\" \
-         FROM playback_state \
-         WHERE user_id = ?1 AND completed = 1",
-        user_id.clone()
+         FROM playback_lifetime WHERE user_id = ?1",
+        user_id
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await
     .map_err(ModelError::from)?;
 
     let now = crate::util::now_secs().unwrap_or(0);
     let month_keys = recent_month_keys(now);
-    // The SQL cutoff must be the start of the oldest bucket month: a sliding
-    // 183-day cutoff would drop up to ~24h of the earliest month near month
-    // boundaries, so the filter and the zero-padded buckets could disagree.
-    let cutoff = month_start_secs(month_keys[0].as_str());
+    let cutoff = month_keys[0].as_str();
     struct MonthlyWatchRow {
         month: String,
         watched_seconds: i64,
     }
-    // The typed aliases below become literal output column names, so GROUP BY
-    // and ORDER BY use the column position instead of the `month` alias.
     let rows = sqlx::query_as!(
         MonthlyWatchRow,
-        "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS \"month!: String\", \
-                CAST(SUM(duration_seconds * play_count) AS INTEGER) AS \"watched_seconds!: i64\" \
-         FROM playback_state \
-         WHERE user_id = ?1 AND completed = 1 AND updated_at >= ?2 \
-         GROUP BY 1 ORDER BY 1",
-        user_id.clone(),
+        "SELECT m.month AS \"month!: String\", \
+                CAST(SUM(m.watched_seconds) AS INTEGER) AS \"watched_seconds!: i64\" \
+         FROM playback_state ps JOIN playback_watch_months m ON m.playback_id = ps.id \
+         WHERE ps.user_id = ?1 AND m.month >= ?2 GROUP BY m.month",
+        user_id,
         cutoff
     )
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
     .map_err(ModelError::from)?;
 
@@ -288,20 +384,23 @@ pub async fn stats_for_user(
 }
 
 /// Admin user-detail stats: the light totals plus in-progress count, a
-/// per-library breakdown and the top watched titles. Every aggregate counts
-/// completed rows only, matching [`stats_for_user`].
+/// per-library breakdown and the top watched titles. Started titles include
+/// both lifetime completions and current progress without double-counting.
 pub async fn admin_stats_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<AdminUserWatchStats, ModelError> {
-    let totals = stats_for_user(pool, user_id.clone()).await?;
-
-    let in_progress_items = sqlx::query_scalar!(
-        "SELECT COUNT(*) AS \"count!: i64\" \
-         FROM playback_state WHERE user_id = ?1 AND completed = 0",
-        user_id.clone()
+    // Both sides of the completion rate must describe the same snapshot.
+    // The unique viewer/item key makes this union distinct even mid-rewatch.
+    let mut tx = pool.begin().await?;
+    let totals = read_watch_stats(&mut tx, &user_id).await?;
+    let titles = sqlx::query!(
+        "SELECT COUNT(*) AS \"started!: i64\", \
+                COUNT(CASE WHEN has_progress = 1 AND completed = 0 THEN 1 END) AS \"in_progress!: i64\" \
+         FROM playback_state WHERE user_id = ?1 AND (play_count > 0 OR has_progress = 1)",
+        user_id
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(ModelError::from)?;
 
@@ -311,46 +410,46 @@ pub async fn admin_stats_for_user(
         LibraryWatchStat,
         "SELECT mi.library_id AS \"library_id!: LibraryId\", \
                 l.name AS \"library_name!: String\", \
-                CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) \
+                CAST(SUM(ps.watched_seconds) AS INTEGER) \
                     AS \"watched_seconds!: i64\", \
                 COUNT(*) AS \"completed_items!: i64\", \
                 CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS \"plays!: i64\" \
-         FROM playback_state ps \
+         FROM playback_lifetime ps \
          JOIN media_items mi ON mi.id = ps.media_item_id \
          JOIN libraries l ON l.id = mi.library_id \
-         WHERE ps.user_id = ?1 AND ps.completed = 1 \
+         WHERE ps.user_id = ?1 \
          GROUP BY mi.library_id, l.name \
-         ORDER BY CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) DESC",
-        user_id.clone()
+         ORDER BY 3 DESC",
+        user_id
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(ModelError::from)?;
 
-    // Same reason as `library_breakdown`: sort by the returned expression.
     let top_titles = sqlx::query_as!(
         TopWatchedTitle,
         "SELECT ps.media_item_id AS \"media_item_id!: ItemId\", \
                 mm.title AS \"title!: String\", \
                 mm.poster_url AS \"poster_url?: String\", \
-                CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) \
+                CAST(ps.watched_seconds AS INTEGER) \
                     AS \"watched_seconds!: i64\", \
-                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS \"plays!: i64\" \
-         FROM playback_state ps \
+                ps.play_count AS \"plays!: i64\" \
+         FROM playback_lifetime ps \
          JOIN media_metadata mm ON mm.media_item_id = ps.media_item_id \
-         WHERE ps.user_id = ?1 AND ps.completed = 1 \
-         GROUP BY ps.media_item_id, mm.title, mm.poster_url \
-         ORDER BY CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) DESC \
+         WHERE ps.user_id = ?1 \
+         ORDER BY 4 DESC \
          LIMIT 6",
-        user_id.clone()
+        user_id
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(ModelError::from)?;
+    tx.commit().await?;
 
     Ok(AdminUserWatchStats {
         totals,
-        in_progress_items,
+        total_started_items: titles.started,
+        in_progress_items: titles.in_progress,
         library_breakdown,
         top_titles,
     })
@@ -386,40 +485,4 @@ fn ymd_from_secs(now: i64) -> (i64, i64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     (y, m)
-}
-
-/// Unix seconds at the start of the month named by a `YYYY-MM` key — the lower
-/// bound for the monthly-bucket query.
-fn month_start_secs(month_key: &str) -> i64 {
-    let (y, m) = month_key
-        .split_once('-')
-        .map(|(y, m)| (y.parse::<i64>().unwrap_or(0), m.parse::<i64>().unwrap_or(0)))
-        .unwrap_or((0, 0));
-    let mut days = 0i64;
-    for year in 1970..y {
-        days += 365 + is_leap(year) as i64;
-    }
-    for month in 1..m {
-        days += days_in_month(y, month);
-    }
-    days * 86400
-}
-
-fn is_leap(y: i64) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
-}
-
-fn days_in_month(y: i64, m: i64) -> i64 {
-    match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if is_leap(y) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
 }

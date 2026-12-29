@@ -388,6 +388,7 @@ pub async fn leave_party(
         (status = 200, description = "Server-sent event stream", content_type = "text/event-stream"),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 404, description = "Party not found or not a participant", body = ErrorBody),
+        (status = 500, description = "Failed to initialize the connection; retry the handshake", body = ErrorBody),
     ),
     tag = "party"
 )]
@@ -400,14 +401,15 @@ pub async fn party_events(
 ) -> Result<Sse<PartyEventStream>, ApiError> {
     let party_id = PartyId::parse_str(&id)?;
     let user_id = auth.id();
-    // Membership gate and reconnect signal in one call: `false` means no seat
-    // or no room → 404, the same no-existence-leak stance as the HLS gate.
-    if !party.note_connect(&party_id, &user_id, &playback).await {
+    // Denials hide membership; preparation errors use the standard sanitized mapping.
+    let Some(connection) = party.connect_seat(&party_id, &user_id, &playback).await? else {
         return Err(ApiError::NotFound("party not found".into()));
-    }
+    };
     let Some(rx) = party.room_receiver(&party_id).await else {
         // The room was torn down between the connect and the subscribe.
-        party.note_disconnect(&party_id, &user_id, &playback).await;
+        party
+            .disconnect_seat(&party_id, &user_id, &playback, Some(connection))
+            .await;
         return Err(ApiError::NotFound("party not found".into()));
     };
     Ok(Sse::new(PartyEventStream::new(
@@ -416,6 +418,7 @@ pub async fn party_events(
         playback,
         party_id,
         user_id,
+        connection,
         app.shutdown.clone(),
     ))
     .keep_alive(KeepAlive::default()))
@@ -436,6 +439,7 @@ pub struct PartyEventStream {
 }
 
 struct PartyCleanup {
+    connection: mariner_core::services::party::PartyConnection,
     party: PartyService,
     playback: PlaybackService,
     party_id: PartyId,
@@ -449,6 +453,7 @@ impl PartyEventStream {
         playback: PlaybackService,
         party_id: PartyId,
         user_id: UserId,
+        connection: mariner_core::services::party::PartyConnection,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> Self {
         // The broadcast sender outlives a seat, so every eviction is checked
@@ -458,6 +463,7 @@ impl PartyEventStream {
         let stream_party_id = party_id.clone();
         let stream_user_id = user_id.clone();
         let cleanup = Arc::new(std::sync::Mutex::new(Some(PartyCleanup {
+            connection,
             party,
             playback,
             party_id,
@@ -487,7 +493,7 @@ impl PartyEventStream {
                                 .take();
                             if let Some(c) = pending {
                                 c.party
-                                    .note_disconnect(&c.party_id, &c.user_id, &c.playback)
+                                    .disconnect_seat(&c.party_id, &c.user_id, &c.playback,Some(c.connection))
                                     .await;
                             }
                             return None;
@@ -544,7 +550,12 @@ impl Drop for PartyEventStream {
             tokio::spawn(async move {
                 cleanup
                     .party
-                    .note_disconnect(&cleanup.party_id, &cleanup.user_id, &cleanup.playback)
+                    .disconnect_seat(
+                        &cleanup.party_id,
+                        &cleanup.user_id,
+                        &cleanup.playback,
+                        Some(cleanup.connection),
+                    )
                     .await;
             });
         }
@@ -1188,6 +1199,75 @@ mod tests {
         .await;
         let body = body_json(detail).await;
         assert!(body["transport"]["session"]["subtitle_track_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn sse_history_pool_failure_is_sanitized_and_reconnect_arms_the_seat_once() {
+        let ctx = ctx().await;
+        let item = seed_party_item(&ctx).await;
+        let (alice, token) = seed_user_token(&ctx, "alice", true).await;
+        let created = post(
+            &ctx.state,
+            "/api/v1/parties",
+            &token,
+            serde_json::json!({ "item_id": item }),
+        )
+        .await;
+        let party = body_json(created).await;
+        let uri = format!("/api/v1/parties/{}", party["id"].as_str().unwrap());
+        let events = format!("{uri}/events");
+        let started = post(
+            &ctx.state,
+            &format!("{uri}/start"),
+            &token,
+            serde_json::json!({}),
+        )
+        .await;
+        assert!(started.status().is_success());
+
+        // Only playback discovery fails. Auth, entitlement checks and the
+        // shared registry still see the valid, seated participant.
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        pool.close().await;
+        let mut failed = ctx.state.clone();
+        failed.playback_service = PlaybackService::new(pool).with_write_actor(ctx.handle.clone());
+        let response = get(&failed, &events, &token).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body_json(response).await,
+            serde_json::json!({
+                "code": "internal_server_error", "message": "internal server error"
+            })
+        );
+        let detail = body_json(get(&ctx.state, &uri, &token).await).await;
+        assert_eq!(detail["seats"][0]["user_id"], alice.to_string());
+        assert_eq!(detail["seats"][0]["connected"], false);
+        let history = async || {
+            ctx.state
+                .playback_service
+                .reconcile(alice.clone(), item.clone(), true, None, None)
+                .await
+                .unwrap()
+        };
+        let before = history().await;
+        assert_eq!(before.revision, 0);
+        assert!(before.state.is_none());
+
+        // A solo write during the gap must be observed by the healthy read.
+        ctx.state
+            .playback_service
+            .update_position(alice.clone(), item.clone(), 1500.0, 7200.0, true, None)
+            .await
+            .unwrap();
+        let recovered = get(&ctx.state, &events, &token).await;
+        assert_eq!(recovered.status(), StatusCode::OK);
+        assert_eq!(recovered.headers()["content-type"], "text/event-stream");
+        let detail = body_json(get(&ctx.state, &uri, &token).await).await;
+        assert_eq!(detail["seats"][0]["connected"], true);
+        let after = history().await;
+        assert_eq!(after.revision, 2);
+        assert!(after.state.unwrap().position_seconds < 1500.0);
+        drop(recovered);
     }
 
     #[tokio::test]

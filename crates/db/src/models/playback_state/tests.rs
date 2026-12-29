@@ -414,6 +414,359 @@ async fn continue_watching_orders_most_recently_updated_first() {
 }
 
 #[tokio::test]
+async fn invalid_counter_updates_leave_credits_fence_and_receipt_unchanged() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    let ctx = setup().await;
+    let item = insert_test_media_item(&ctx.handle, ctx.t, "count_guard").await;
+    let save = PlaybackMutation {
+        expected_revision: 0,
+        receipt: Some("retry-completion".into()),
+        change: PlaybackChange::Save {
+            params: UpsertPlaybackState {
+                user_id: ctx.user_id.clone(),
+                media_item_id: item.clone(),
+                position_seconds: 99.0,
+                duration_seconds: 100.0,
+                completion: CompletionUpdate::Set(true),
+                updated_at: ctx.t,
+            },
+            replay: false,
+        },
+    };
+    assert!(compare_and_set(&ctx.handle, save).await.unwrap());
+    let before = snapshot(&ctx.pool, &ctx.user_id, &item).await.unwrap();
+    let credits = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(before.receipt.as_deref(), Some("retry-completion"));
+    assert_eq!(before.revision, 1);
+    assert_eq!(
+        (credits.total_plays, credits.total_watched_seconds),
+        (1, 100)
+    );
+
+    // Bypass the normal completion calculation. A fractional increase
+    // exercises the storage-class check independently of the decrease check.
+    for invalid in [SqlValue::integer(0), SqlValue::real(1.5)] {
+        let err = ctx
+            .handle
+            .update(
+                WritePriority::High,
+                TableName::PlaybackState,
+                vec!["play_count"],
+                vec![invalid],
+                vec!["user_id", "media_item_id"],
+                vec![
+                    SqlValue::text(ctx.user_id.to_string()),
+                    SqlValue::text(item.to_string()),
+                ],
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("invalid lifetime play count"),
+            "{err}"
+        );
+        let after = snapshot(&ctx.pool, &ctx.user_id, &item).await.unwrap();
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.receipt, before.receipt);
+        assert_eq!(
+            stats_for_user(&ctx.pool, ctx.user_id.clone())
+                .await
+                .unwrap(),
+            credits
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_started_titles_count_rewatches_once_and_exclude_empty_resets() {
+    let ctx = setup().await;
+    let first = insert_test_media_item(&ctx.handle, ctx.t, "rewatch").await;
+    let second = insert_test_media_item(&ctx.handle, ctx.t, "new").await;
+    let save = async |item: &ItemId, completed| {
+        upsert_at(
+            &ctx.pool,
+            &ctx.handle,
+            ctx.user_id.clone(),
+            item.clone(),
+            if completed { 99.0 } else { 50.0 },
+            100.0,
+            completed,
+            ctx.t,
+        )
+        .await
+    };
+    let check = async |started, in_progress| {
+        let stats = admin_stats_for_user(&ctx.pool, ctx.user_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(stats.totals.total_completed_items, 1);
+        assert_eq!(stats.totals.total_plays, 1);
+        assert_eq!(stats.in_progress_items, in_progress);
+        assert_eq!(stats.total_started_items, started);
+    };
+    save(&first, true).await;
+    save(&first, false).await;
+    check(1, 1).await;
+    let reset = async |item, expected_revision| {
+        assert!(
+            compare_and_set(
+                &ctx.handle,
+                PlaybackMutation {
+                    expected_revision,
+                    receipt: None,
+                    change: PlaybackChange::Reset(ctx.user_id.clone(), item),
+                }
+            )
+            .await
+            .unwrap()
+        );
+    };
+    reset(first, 2).await;
+    save(&second, false).await;
+    check(2, 1).await;
+    reset(second, 1).await;
+    check(1, 0).await;
+}
+
+#[tokio::test]
+async fn reset_clears_only_progress_and_keeps_lifetime_statistics_and_fence() {
+    let ctx = setup().await;
+    let item = insert_test_media_item(&ctx.handle, ctx.t, "stats_reset").await;
+    test_support::seed_media_metadata(&ctx.handle, &item, "History").await;
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item.clone(),
+        98.0,
+        100.0,
+        true,
+        ctx.t,
+    )
+    .await;
+    let before = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!((before.total_plays, before.total_watched_seconds), (1, 100));
+    assert!(
+        compare_and_set(
+            &ctx.handle,
+            PlaybackMutation {
+                expected_revision: 1,
+                receipt: Some("reset".into()),
+                change: PlaybackChange::Reset(ctx.user_id.clone(), item.clone()),
+            }
+        )
+        .await
+        .unwrap()
+    );
+    let after = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            after.total_plays,
+            after.total_watched_seconds,
+            after.total_completed_items
+        ),
+        (1, 100, 1)
+    );
+    assert_eq!(before, after);
+    let admin = admin_stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(admin.in_progress_items, 0);
+    assert_eq!(admin.library_breakdown[0].plays, 1);
+    assert_eq!(admin.library_breakdown[0].watched_seconds, 100);
+    assert_eq!(admin.top_titles[0].plays, 1);
+    assert_eq!(admin.top_titles[0].watched_seconds, 100);
+    assert!(
+        find_continue_watching(&ctx.pool, ctx.user_id.clone(), 0.0, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        find_by_user_and_item(&ctx.pool, ctx.user_id.clone(), item.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let batch = visible_snapshots(
+        &ctx.pool,
+        &ctx.user_id,
+        std::slice::from_ref(&item),
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(batch[&item].state.is_none());
+    assert_eq!(batch[&item].revision, 2);
+    let fence = snapshot(&ctx.pool, &ctx.user_id, &item).await.unwrap();
+    assert_eq!(fence.revision, 2);
+    assert!(fence.state.is_none());
+    assert_eq!(fence.receipt.as_deref(), Some("reset"));
+    let restarted = upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item.clone(),
+        120.0,
+        240.0,
+        false,
+        ctx.t + 10,
+    )
+    .await;
+    assert_eq!(restarted.play_count, 1);
+    assert_eq!(
+        stats_for_user(&ctx.pool, ctx.user_id.clone())
+            .await
+            .unwrap(),
+        before
+    );
+    crate::models::media_metadata::delete(&ctx.handle, item.clone())
+        .await
+        .unwrap();
+    crate::models::media_item::delete(&ctx.handle, item.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot(&ctx.pool, &ctx.user_id, &item)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    assert_eq!(
+        stats_for_user(&ctx.pool, ctx.user_id)
+            .await
+            .unwrap()
+            .total_plays,
+        0
+    );
+}
+
+#[tokio::test]
+async fn watched_browse_filters_use_current_completion_for_movies_and_shows() {
+    use crate::models::browse_query::{
+        BrowseParams, BrowseQuery, BrowseScope, FilterField, FilterNode, FilterOperator,
+        FilterValue, browse_matches, count_browse_matches,
+    };
+    let ctx = setup().await;
+    let movie = insert_test_media_item(&ctx.handle, ctx.t, "watched_filter").await;
+    let tv = test_support::seed_library(&ctx.handle, "TV", crate::LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&ctx.handle, &tv.id, "Show", None).await;
+    let season = test_support::seed_tv_season(&ctx.handle, &show.id, 1).await;
+    let episode = test_support::seed_media_item_with(
+        &ctx.handle,
+        &tv.id,
+        "/tv/show/s01e01.mkv",
+        test_support::SeedMediaItemOptions {
+            season_id: Some(season.id),
+            episode_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut query = BrowseQuery::new(BrowseScope::All, 0, 20);
+    query.filter = Some(FilterNode::clause(
+        FilterField::Watched,
+        FilterOperator::Eq,
+        FilterValue::Bool(true),
+    ));
+    let params = BrowseParams::new(&query, None, None, Some(&ctx.user_id), ctx.t);
+    for item in [movie, episode.id] {
+        test_support::seed_media_metadata(&ctx.handle, &item, "Title").await;
+        upsert_at(
+            &ctx.pool,
+            &ctx.handle,
+            ctx.user_id.clone(),
+            item.clone(),
+            99.0,
+            100.0,
+            true,
+            ctx.t,
+        )
+        .await;
+        assert_eq!(count_browse_matches(&ctx.pool, &params).await.unwrap(), 1);
+        assert!(
+            compare_and_set(
+                &ctx.handle,
+                PlaybackMutation {
+                    expected_revision: 1,
+                    receipt: None,
+                    change: PlaybackChange::Reset(ctx.user_id.clone(), item),
+                }
+            )
+            .await
+            .unwrap()
+        );
+        assert!(browse_matches(&ctx.pool, &params).await.unwrap().is_empty());
+    }
+    assert_eq!(
+        stats_for_user(&ctx.pool, ctx.user_id)
+            .await
+            .unwrap()
+            .total_plays,
+        2
+    );
+}
+
+#[tokio::test]
+async fn only_new_completions_credit_their_own_duration_and_month() {
+    let ctx = setup().await;
+    let item = insert_test_media_item(&ctx.handle, ctx.t, "monthly_plays").await;
+    test_support::seed_media_metadata(&ctx.handle, &item, "Rewatch").await;
+    let save = async |duration, completed, at| {
+        upsert_at(
+            &ctx.pool,
+            &ctx.handle,
+            ctx.user_id.clone(),
+            item.clone(),
+            if completed { duration } else { 10.0 },
+            duration,
+            completed,
+            at,
+        )
+        .await
+    };
+    save(100.0, true, 1000).await;
+    save(300.0, true, ctx.t).await;
+    save(300.0, false, ctx.t).await;
+    let before = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!((before.total_plays, before.total_watched_seconds), (1, 100));
+    assert!(before.monthly.iter().all(|m| m.watched_seconds == 0));
+    save(250.0, true, ctx.t).await;
+    save(450.0, true, ctx.t).await;
+    let after = admin_stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (after.totals.total_plays, after.totals.total_watched_seconds),
+        (2, 350)
+    );
+    assert_eq!(after.totals.total_completed_items, 1);
+    assert_eq!(
+        after
+            .totals
+            .monthly
+            .iter()
+            .map(|m| m.watched_seconds)
+            .sum::<i64>(),
+        250
+    );
+    assert_eq!(after.top_titles[0].watched_seconds, 350);
+    assert_eq!(after.library_breakdown[0].plays, 2);
+    assert_eq!(after.library_breakdown[0].completed_items, 1);
+}
+
+#[tokio::test]
 async fn deleting_media_item_cascades_playback_state_rows() {
     let ctx = setup().await;
     let item_id = insert_test_media_item(&ctx.handle, ctx.t, "item_cascade").await;
@@ -473,6 +826,13 @@ async fn deleting_user_cascades_playback_state_rows() {
         .await
         .expect("delete user");
 
+    assert_eq!(
+        snapshot(&ctx.pool, &ctx.user_id, &item_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
     let found = find_by_user_and_item(&ctx.pool, ctx.user_id, item_id.clone())
         .await
         .expect("find_by_user_and_item after cascade");

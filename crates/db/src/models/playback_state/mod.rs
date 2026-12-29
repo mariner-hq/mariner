@@ -1,6 +1,6 @@
 //! Playback resume state data model and repository.
 //!
-//! One row per (user, media_item) pair: where a user left off.
+//! Each (user, item) retains lifetime plays independently of optional progress.
 
 mod model;
 mod repo;

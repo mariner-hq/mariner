@@ -45,6 +45,8 @@ pub fn router() -> Router<crate::AppState> {
 /// and guest start routes.
 #[derive(Debug, Deserialize)]
 pub(crate) struct HlsStartQuery {
+    #[serde(default)]
+    pub(crate) playback_sync: bool,
     /// Where in the source the transcode should begin, in seconds. Omitted /
     /// 0 = from the start. The player sends the resume position (or a far-seek
     /// target) so the playlist window starts there.
@@ -85,6 +87,7 @@ pub(crate) struct HlsEndQuery {
     path = "/api/v1/items/{id}/hls",
     params(
         ("id" = String, Path, description = "Media item ID"),
+        ("playback_sync" = Option<bool>, Query, description = "After playback-sync transport_read_only discovery, send true on every mint including retries and seeks. Suppresses history writes, not authorization or stream events."),
         ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
         ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running."),
         ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead."),
@@ -147,9 +150,9 @@ async fn start_hls_session(
     );
 
     let started = hls
-        .start_playback_session(
+        .start_session_with_history(
             &stream,
-            &playback,
+            (!query.playback_sync).then_some(&playback),
             &events,
             PlaybackRequest {
                 item_id,
@@ -1358,6 +1361,30 @@ mod tests {
     /// session (the last reader detaching) kills the ffmpeg process, removes
     /// the session dir, and frees the single transcode slot so the next
     /// playback attempt starts immediately instead of 503ing with `Busy`.
+    #[tokio::test]
+    async fn sync_hls_mints_leave_the_playback_revision_untouched() {
+        let Some(env) = hls_test_env(false, 2).await else {
+            return;
+        };
+        let base = format!("/api/v1/items/{}", env.item_id);
+        for start in [0, 1] {
+            let minted = env
+                .get(
+                    &env.token,
+                    &format!(
+                        "{base}/hls?playback_sync=true&start_seconds={start}&client_session_id=sync"
+                    ),
+                )
+                .await;
+            assert_eq!(minted.status(), StatusCode::OK);
+            let response = env.get(&env.token, &format!("{base}/playback-sync")).await;
+            assert_eq!(
+                crate::test_helpers::body_json(response).await["revision"],
+                0
+            );
+        }
+    }
+
     #[tokio::test]
     async fn ending_a_session_frees_the_transcode_slot() {
         use axum::body::Body;

@@ -1,10 +1,14 @@
+import { snapshot } from "./playback-snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { partyKeys } from "@/lib/query-keys";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import type { components } from "@/types/api";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
+import { usePartyReady, usePartyStart } from "@/features/party/hooks/use-party-actions";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { makeUser } from "@/test/factories";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
@@ -160,8 +164,8 @@ function setupApi() {
   api("subtitles.items.subtitles.get").mockResolvedValue(apiOk([]));
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_state.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no row" } });
-  api("playback.items.playback_state.put").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   api("party.parties.getById.get").mockResolvedValue(apiOk(partyDetail()));
   api("party.parties.leave.post").mockResolvedValue({ data: undefined, error: undefined });
   api("party.parties.control.post").mockResolvedValue({ data: undefined, error: undefined });
@@ -178,7 +182,12 @@ type PlayerResult = Omit<ReturnType<typeof usePlayer>, "state"> & {
 
 function renderPartyPlayer(partyId: string) {
   const resultRef: { current: PlayerResult | null } = { current: null };
+  function useLobby() {
+    return { cache: useQueryClient(), ready: usePartyReady(), start: usePartyStart() };
+  }
+  let lobby: ReturnType<typeof useLobby>;
   function Harness() {
+    lobby = useLobby();
     const player = usePlayer();
     const position = usePlayerPosition();
     resultRef.current = { ...player, ...position, state: { ...player.state, ...position } };
@@ -195,7 +204,7 @@ function renderPartyPlayer(partyId: string) {
   }
   const rootRoute = createRootRoute({
     component: () => (
-      <PlayerProvider>
+      <PlayerProvider viewerId="viewer">
         <Outlet />
       </PlayerProvider>
     ),
@@ -217,7 +226,7 @@ function renderPartyPlayer(partyId: string) {
     defaultNotFoundComponent: () => null,
   });
   const utils = renderWithProvider(<RouterProvider router={router} />);
-  return { resultRef, unmount: utils.unmount, router };
+  return { resultRef, unmount: utils.unmount, router, lobby: () => lobby };
 }
 
 function videoEl(): HTMLVideoElement {
@@ -245,6 +254,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -283,7 +293,7 @@ describe("player party mode", () => {
     });
     unmount();
 
-    expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+    expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalled();
   });
 
   it("attaches to the party's shared session and never mints a solo session", async () => {
@@ -352,6 +362,96 @@ describe("player party mode", () => {
     await vi.waitFor(() => expect(playSpy).toHaveBeenCalled());
     expect(api("party.parties.control.post")).not.toHaveBeenCalled();
     expect(HTMLMediaElement.prototype.pause).not.toHaveBeenCalled();
+  });
+
+  for (const action of ["ready", "start"] as const) {
+    it.each(["GET", "POST"])("keeps a recovered pause across lost " + action + " events, %s first", async (first) => {
+      const api = setupApi();
+      const { resultRef, lobby } = renderPartyPlayer("party-1");
+      await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+      await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+      const video = videoEl();
+      setReady(video, 4);
+      const { ready, start, cache } = lobby();
+      const post = api(`party.parties.${action}.post`);
+      post.mockClear();
+      let releasePost = () => {};
+      let releaseGet = () => {};
+      const heldPost = new Promise<void>((resolve) => { releasePost = resolve; });
+      const heldGet = new Promise<void>((resolve) => { releaseGet = resolve; });
+      post.mockImplementationOnce(async () => {
+        await heldPost;
+        return apiOk(action === "ready" ? partyDetail({ state: "lobby", transport: null }) : partyDetail());
+      });
+      const request = action === "ready" ? ready.mutateAsync({ partyId: "party-1", ready: true })
+        : start.mutateAsync("party-1");
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      vi.useFakeTimers();
+      await act(async () => { FakeEventSource.instances[0].fail(); await vi.advanceTimersByTimeAsync(1000); });
+      const recovered = partyDetail({
+        transport: transport({ playing: false, position_seconds: 321, paused_by: { user_id: "u-2", display_name: "Bob" } }),
+        seats: [seat("u-1", "Alice"), seat("u-3", "Carol")],
+        recent_chat: [{ id: 5, kind: "text", body: "missed", user_id: "u-3", display_name: "Carol" }],
+      });
+      const get = api("party.parties.getById.get");
+      get.mockClear().mockImplementationOnce(async () => { await heldGet; return apiOk(recovered); })
+        .mockResolvedValue(apiOk(recovered));
+      act(() => { FakeEventSource.instances[1].open(); });
+      expect(get).toHaveBeenCalledOnce();
+      vi.mocked(video.play).mockClear();
+      for (const step of first === "GET" ? ["GET", "POST"] : ["POST", "GET"]) {
+        await act(async () => {
+          if (step === "POST") { releasePost(); await request; }
+          else releaseGet();
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        if (step === "GET") fireEvent.timeUpdate(video);
+      }
+      expect(cache.getQueryData(partyKeys.detail("party-1"))).toEqual(recovered);
+      expect(cache.getQueryData(partyKeys.chat("party-1"))).toEqual(recovered.recent_chat);
+      expect(video.play).not.toHaveBeenCalled();
+      expect(video.currentTime).toBe(321);
+      expect(resultRef.current?.position).toBe(321);
+      expect(resultRef.current?.party?.pausedBy?.display_name).toBe("Bob");
+      expect(resultRef.current?.party?.seats.map((s) => s.user_id)).toEqual(["u-1", "u-3"]);
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+  }
+
+  it("keeps the player paused at a newer seek when the replacement open GET resolves", async () => {
+    const api = setupApi();
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const video = videoEl();
+    setReady(video, 4);
+    vi.useFakeTimers();
+    await act(async () => { FakeEventSource.instances[0].fail(); await vi.advanceTimersByTimeAsync(1000); });
+    const replacement = FakeEventSource.instances[1];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    api("party.parties.getById.get").mockImplementationOnce(async () => {
+      await held;
+      return apiOk(partyDetail({ seats: [seat("u-1", "Alice"), seat("u-3", "Carol")] }));
+    });
+    act(() => { replacement.open(); });
+    const paused = { playing: false, paused_by: { user_id: "u-2", display_name: "Bob" } };
+    for (const position_seconds of [42, 321]) {
+      await act(async () => {
+        replacement.emit("party.transport", { transport: transport({ ...paused, position_seconds }) });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(video.currentTime).toBe(position_seconds);
+      fireEvent.timeUpdate(video);
+    }
+    expect(resultRef.current?.position).toBe(321);
+    vi.mocked(video.play).mockClear();
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(0); });
+    expect(resultRef.current?.party?.seats.map((s) => s.user_id)).toEqual(["u-1", "u-3"]);
+    expect(video.play).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(321);
+    expect(resultRef.current?.position).toBe(321);
+    expect(resultRef.current?.party?.pausedBy?.display_name).toBe("Bob");
   });
 
   it("applies server play/pause to the element and exposes the paused-by pill", async () => {

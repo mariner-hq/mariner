@@ -11,11 +11,20 @@ allow = {
     for line in Path("scripts/adr/cascade-allowlist.txt").read_text().splitlines()
     if line.strip() and not line.startswith("#")
 }
+decision = Path(".agents/decisions/074-data-lifecycle-restrict-by-default.md").read_text()
+registry = decision.partition("\n## Cascade registry\n")[2].partition("\n## ")[0]
+documented = set(re.findall(r"`(\w+\.\w+)`", registry))
+if documented != allow:
+    for entry in sorted(allow - documented):
+        print(f"ERROR: missing ADR-074 cascade documentation: {entry}", file=sys.stderr)
+    for entry in sorted(documented - allow):
+        print(f"ERROR: stale ADR-074 cascade documentation: {entry}", file=sys.stderr)
+    sys.exit(1)
 found = set()
 for path in sorted(Path("migrations").glob("*.sql")):
     sql = path.read_text()
     for match in re.finditer(
-        r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(\w+)\s*\((.*?)\)\s*;",
+        r"CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(\w+)\s*\((.*?)\)\s*(?:WITHOUT\s+ROWID\s*)?;",
         sql,
         re.S | re.I,
     ):

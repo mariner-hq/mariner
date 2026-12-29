@@ -448,6 +448,54 @@ mod tests {
         let seeded =
             crate::test_support::seed_library(&handle, "Upgrade", crate::LibraryType::Movie, "")
                 .await;
+        let viewer = crate::test_support::seed_user(&handle, "viewer", false).await;
+        let movie = crate::test_support::seed_media_item(&handle, &seeded.id, "/upgrade.mp4").await;
+        // Use the previous release's columns: today's writer also sets
+        // has_progress, which only exists after the lifetime migration.
+        let finished =
+            crate::test_support::seed_media_item(&handle, &seeded.id, "/finished.mp4").await;
+        let legacy = async |item: &crate::ItemId, position: f64, completed: bool, plays: i64| {
+            use crate::write_actor::{SqlValue, TableName, WritePriority};
+            let id = crate::PlaybackStateId::new();
+            handle
+                .insert(
+                    WritePriority::Low,
+                    TableName::PlaybackState,
+                    vec![
+                        "id",
+                        "user_id",
+                        "media_item_id",
+                        "position_seconds",
+                        "duration_seconds",
+                        "completed",
+                        "play_count",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    vec![
+                        SqlValue::text(id.to_string()),
+                        SqlValue::text(viewer.id.to_string()),
+                        SqlValue::text(item.to_string()),
+                        SqlValue::real(position),
+                        SqlValue::real(100.0),
+                        SqlValue::integer(i64::from(completed)),
+                        SqlValue::integer(plays),
+                        SqlValue::integer(1000),
+                        SqlValue::integer(2000),
+                    ],
+                )
+                .await
+                .unwrap();
+            sqlx::query_as::<_, models::playback_state::PlaybackState>(
+                "SELECT * FROM playback_state WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let saved = legacy(&movie.id, 12.5, false, 3).await;
+        let watched = legacy(&finished.id, 98.0, true, 2).await;
         handle.shutdown();
         let _ = actor_task.await;
 
@@ -503,6 +551,27 @@ mod tests {
         run_migrations(&pool)
             .await
             .expect("upgrade to current migrations and sync the catalog");
+
+        let snapshot = models::playback_state::snapshot(&pool, &viewer.id, &movie.id)
+            .await
+            .expect("read migrated playback");
+        assert_eq!(snapshot.state, Some(saved));
+        assert_eq!(snapshot.revision, 1);
+        assert!(snapshot.receipt.is_none());
+        let other = models::playback_state::snapshot(&pool, &viewer.id, &finished.id)
+            .await
+            .unwrap();
+        assert_eq!(other.state, Some(watched));
+        assert_eq!(other.revision, 1);
+        let stats = models::playback_state::admin_stats_for_user(&pool, viewer.id.clone())
+            .await
+            .unwrap();
+        assert_eq!(stats.in_progress_items, 1);
+        assert_eq!(stats.total_started_items, 2);
+        assert_eq!(stats.totals.total_plays, 5);
+        assert_eq!(stats.totals.total_completed_items, 2);
+        assert_eq!(stats.totals.total_watched_seconds, 500);
+        assert!(stats.totals.monthly.iter().all(|m| m.watched_seconds == 0));
 
         let legacy_genres: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM genres WHERE id = 'legacy-genre'")

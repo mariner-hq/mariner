@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT CAST(COALESCE(SUM(duration_seconds * play_count), 0) AS INTEGER) AS \"total_watched_seconds!: i64\", COUNT(*) AS \"total_completed_items!: i64\", CAST(COALESCE(SUM(play_count), 0) AS INTEGER) AS \"total_plays!: i64\" FROM playback_state WHERE user_id = ?1 AND completed = 1",
+  "query": "SELECT CAST(COALESCE(SUM(watched_seconds), 0) AS INTEGER) AS \"total_watched_seconds!: i64\", COUNT(*) AS \"total_completed_items!: i64\", CAST(COALESCE(SUM(play_count), 0) AS INTEGER) AS \"total_plays!: i64\" FROM playback_lifetime WHERE user_id = ?1",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       false
     ]
   },
-  "hash": "d0d60c39280dddf19fc1a7804faec34e72ade9ed3271538f18a5682c6e3f2f68"
+  "hash": "87a6318584e9d03df08dcd068faa8535873e82fc571fc99f58937513fb63d78c"
 }

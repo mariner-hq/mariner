@@ -14,7 +14,6 @@ import { surfaces } from "@/lib/surfaces";
 import { useHomeDirectionalFocus } from "@/features/home/hooks/use-home-directional-focus";
 import { WelcomeTour } from "@/features/onboarding/WelcomeTour";
 import { useActiveParties } from "@/features/party/hooks/use-active-parties";
-import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { useMusicPlayback } from "@/features/player/hooks/use-music-playback";
 import { useTheme } from "@/features/theming/hooks/use-theme";
 import { useCurrentUser } from "@/hooks/use-auth";
@@ -64,10 +63,6 @@ export function HomePage() {
   }
 
   function goToPlayer(id: string) {
-    const item = data?.continue_watching.find((row) => row.id === id);
-    if (item?.position_seconds != null && item.position_seconds > 0) {
-      setPlaybackLaunch(id, item.position_seconds, item.duration_seconds ?? 0);
-    }
     void navigate({ to: "/player/$id", params: { id } });
   }
 

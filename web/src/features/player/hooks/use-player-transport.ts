@@ -22,6 +22,8 @@ interface TransportParams {
   pendingSeekRef: RefObject<number | null>;
   /** True once the growing remux finalized — the whole file is seekable. */
   finalizedRef: RefObject<boolean>;
+  setRemuxFinalized: (finalized: boolean) => void;
+  restart: (playing: boolean) => void;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
   dispatch: MediaDispatch;
 }
@@ -40,6 +42,8 @@ export function usePlayerTransport({
   playingRef,
   pendingSeekRef,
   finalizedRef,
+  setRemuxFinalized,
+  restart,
   setStartSeconds,
   dispatch,
 }: TransportParams) {
@@ -49,13 +53,16 @@ export function usePlayerTransport({
     if (video.paused) {
       void attemptPlay(video)?.catch(() => {});
     } else {
+      // A user pause supersedes a pending start, even before first readiness.
+      // A pause event from unloading a replaced source must not do that.
+      autoPlayRef.current = false;
       try {
         video.pause();
       } catch {
         // jsdom's media element has no pause() implementation.
       }
     }
-  }, [videoRef]);
+  }, [videoRef, autoPlayRef]);
 
   /**
    * Shared seek core. `exact = false` (scrub/arrow keys) tolerates a small band
@@ -70,116 +77,37 @@ export function usePlayerTransport({
       const target = Math.max(0, Math.min(contentSeconds, total || contentSeconds));
       const mediaTarget = target - start;
 
-      if (modeRef.current === "direct") {
+      const mode = modeRef.current;
+      if (!mode || (!video && mode !== "hls")) return;
+      // Range serving extends a finalized remux to the end of the item,
+      // never backwards before its anchor. Growing remux and HLS share
+      // the same buffered-edge rule; exact chapter skips get no slack.
+      const range = mode === "direct" || (mode === "remux" && finalizedRef.current);
+      const bufferedEnd = video?.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
+      const inWindow = mediaTarget >= 0 && (range || mediaTarget <= bufferedEnd + (exact ? 0 : SEEK_EDGE_SLACK_S));
+      if (inWindow || mode === "direct") {
         if (!video) return;
         try {
           video.currentTime = Math.max(0, mediaTarget);
         } catch {
-          // Pre-metadata seek — nothing to do.
+          return; // A rejected pre-metadata seek is not a replay.
         }
-        return;
-      }
-
-      if (modeRef.current === "remux") {
-        if (!video) return;
-        if (finalizedRef.current) {
-          // Finalized: the whole anchored file is seekable over Range.
-          try {
-            video.currentTime = Math.max(0, mediaTarget);
-          } catch {
-            // Pre-metadata seek — nothing to do.
-          }
-          return;
-        }
-        // Growing: within the downloaded bytes seeks natively (the remux
-        // outpaces playback, so the buffer is almost always ahead); beyond them
-        // — or before the window start — the session re-anchors at the target.
-        const bufferedEnd =
-          video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-        const reAnchor = (anchor: number) => {
-          autoPlayRef.current = playingRef.current;
-          pendingSeekRef.current = 0; // the new anchored file starts at media 0 ≈ target
-          dispatch({ type: "position", position: target });
-          setStartSeconds(anchor);
-        };
-        if (exact) {
-          // Skip semantics: only a target inside downloaded bytes seeks natively;
-          // everything else re-anchors — a skip never waits on remux growth.
-          if (mediaTarget >= 0 && mediaTarget <= bufferedEnd) {
-            try {
-              video.currentTime = mediaTarget;
-            } catch {
-              // Pre-metadata seek — nothing to do.
-            }
-            return;
-          }
-          reAnchor(target);
-          return;
-        }
-        if (mediaTarget < 0 || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
-          reAnchor(target);
-          return;
-        }
-        try {
-          video.currentTime = Math.max(0, mediaTarget);
-        } catch {
-          // Pre-metadata seek — nothing to do.
-        }
-        return;
-      }
-
-      // HLS: a segment exists only once the transcoder produced it AND the
-      // client buffered it. A native seek is exact inside buffered data only;
-      // beyond it hls.js (live-window mode, no ENDLIST until the transcode
-      // finishes) snaps to whatever fragment exists.
-      const bufferedEnd =
-        video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-      // Re-anchors leave at least `HLS_END_RUNWAY_S` of content after the anchor
-      // so the new session still has something to encode; mid-file targets are
-      // untouched, so this only bites for skips aimed at the final second.
-      const reAnchor = (anchor: number) => {
+      } else {
         autoPlayRef.current = playingRef.current;
-        endSessionRef.current();
         dispatch({ type: "position", position: target });
-        const capped = total > 0 ? Math.min(anchor, Math.max(0, total - HLS_END_RUNWAY_S)) : anchor;
-        setStartSeconds(capped);
-      };
-
-      if (exact) {
-        // Deterministic skip: inside the appended bytes → native (exact); past
-        // the edge → restart the session AT the target (media 0 == target).
-        if (target < start) {
-          reAnchor(target);
-          return;
+        if (mode === "remux") {
+          pendingSeekRef.current = 0;
+          setRemuxFinalized(false);
+          setStartSeconds(target);
+        } else {
+          endSessionRef.current();
+          // Leave enough content for the encoder to produce a segment.
+          setStartSeconds(total > 0 ? Math.min(target, Math.max(0, total - HLS_END_RUNWAY_S)) : target);
         }
-        if (mediaTarget <= bufferedEnd) {
-          if (!video) return;
-          try {
-            video.currentTime = Math.max(0, mediaTarget);
-          } catch {
-            // Setting currentTime before metadata loads is a no-op in some engines.
-          }
-          return;
-        }
-        reAnchor(target);
-        return;
       }
-
-      // Scrub/arrow-key path: native seeks are exact inside buffered data; only
-      // targets past the slack band (or before the window) re-anchor.
-      if (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
-        reAnchor(target);
-        return;
-      }
-
-      if (!video) return;
-      try {
-        video.currentTime = Math.max(0, mediaTarget);
-      } catch {
-        // Setting currentTime before metadata loads is a no-op in some engines.
-      }
+      if (contentSeconds === 0) restart(playingRef.current);
     },
-    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds],
+    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds, setRemuxFinalized, restart],
   );
 
   const seek = useCallback((contentSeconds: number) => seekTo(contentSeconds, false), [seekTo]);
