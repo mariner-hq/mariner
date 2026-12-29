@@ -237,8 +237,12 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
     queryKey: key,
     enabled: Boolean(itemId),
     staleTime: "static",
-    retry: (count, error) => count < 1 && !isApiError(error) && !(error instanceof RangeError || error instanceof OutstandingSaves),
-    retryDelay: 250,
+    // Registration orders starts across devices. A lost response must not
+    // turn a reconnect or focus event into a later start.
+    retry: false,
+    retryOnMount: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       await outbox.reconcile(itemId);
       signal.throwIfAborted();

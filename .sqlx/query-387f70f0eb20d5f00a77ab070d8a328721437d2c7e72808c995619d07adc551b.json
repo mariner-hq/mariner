@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO playback_sync (user_id, media_item_id, revision) VALUES (?, ?, 1) ON CONFLICT(user_id, media_item_id) DO UPDATE SET revision = revision + 1, receipt = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "387f70f0eb20d5f00a77ab070d8a328721437d2c7e72808c995619d07adc551b"
+}

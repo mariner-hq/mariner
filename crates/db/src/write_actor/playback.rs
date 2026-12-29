@@ -14,11 +14,11 @@ impl WriteActor {
             PlaybackChange::Save { params, .. } => (&params.user_id, &params.media_item_id),
             PlaybackChange::Reset(user, item) => (user, item),
         };
-        let revision = sqlx::query_scalar::<_, i64>(
+        let revision = sqlx::query_scalar!(
             "SELECT revision FROM playback_sync WHERE user_id = ? AND media_item_id = ?",
+            user,
+            item
         )
-        .bind(user)
-        .bind(item)
         .fetch_optional(&mut self.conn)
         .await?
         .unwrap_or(0);
@@ -33,24 +33,24 @@ impl WriteActor {
             PlaybackChange::Reset(..) => {
                 // Reset only current progress. Even a repeated reset advances
                 // the fence once, without recording a new viewing or activity.
-                let cleared = sqlx::query(
+                let cleared = sqlx::query!(
                     "UPDATE playback_state SET has_progress = 0, completed = 0, \
                      position_seconds = 0, duration_seconds = 0 \
                      WHERE user_id = ? AND media_item_id = ?",
+                    user,
+                    item
                 )
-                .bind(user)
-                .bind(item)
                 .execute(&mut self.conn)
                 .await?;
                 if cleared.rows_affected() == 0 {
                     // A virgin item or an older tombstone has no row to update.
-                    sqlx::query(
+                    sqlx::query!(
                         "INSERT INTO playback_sync (user_id, media_item_id, revision) \
                          VALUES (?, ?, 1) ON CONFLICT(user_id, media_item_id) \
                          DO UPDATE SET revision = revision + 1, receipt = NULL",
+                        user,
+                        item
                     )
-                    .bind(user)
-                    .bind(item)
                     .execute(&mut self.conn)
                     .await?;
                 }
@@ -61,12 +61,12 @@ impl WriteActor {
         let Some(receipt) = &mutation.receipt else {
             return Ok(1);
         };
-        let saved = sqlx::query(
+        let saved = sqlx::query!(
             "UPDATE playback_sync SET receipt = ? WHERE user_id = ? AND media_item_id = ?",
+            receipt,
+            user,
+            item
         )
-        .bind(receipt)
-        .bind(user)
-        .bind(item)
         .execute(&mut self.conn)
         .await?;
         if saved.rows_affected() != 1 {
@@ -93,7 +93,7 @@ impl WriteActor {
         };
         let preserve_completed = matches!(params.completion, CompletionUpdate::Preserve);
         // A later reset (even in this actor batch) cannot change our response.
-        let state = sqlx::query_as::<_, PlaybackState>(
+        let state = sqlx::query_as!(PlaybackState,
             "INSERT INTO playback_state \
                  (id, user_id, media_item_id, position_seconds, duration_seconds, \
                   completed, play_count, created_at, updated_at) \
@@ -110,18 +110,12 @@ impl WriteActor {
                  completed = CASE WHEN ?8 THEN playback_state.completed \
                                   ELSE excluded.completed END, \
                  updated_at = excluded.updated_at \
-             RETURNING id, user_id, media_item_id, position_seconds, duration_seconds, \
-                       completed, play_count, created_at, updated_at",
+             RETURNING id AS \"id!: PlaybackStateId\", user_id AS \"user_id!: UserId\", \
+                       media_item_id AS \"media_item_id!: ItemId\", position_seconds, duration_seconds, \
+                       completed AS \"completed!: bool\", play_count, created_at, updated_at",
+            id, params.user_id, params.media_item_id, params.position_seconds,
+            params.duration_seconds, completed, params.updated_at, preserve_completed, replay
         )
-        .bind(id)
-        .bind(&params.user_id)
-        .bind(&params.media_item_id)
-        .bind(params.position_seconds)
-        .bind(params.duration_seconds)
-        .bind(completed)
-        .bind(params.updated_at)
-        .bind(preserve_completed)
-        .bind(replay)
         .fetch_one(&mut self.conn)
         .await?;
         Ok(state)

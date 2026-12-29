@@ -77,6 +77,7 @@ async fn attempt_retries_share_capacity_and_only_targeted_readers_are_retired() 
     let (item, _dir) = seed_item(&db, "attempt").await;
     let base = format!("/api/v1/items/{item}/download/original");
     let path = format!("{base}/ticket");
+    let service = state.download_service.clone();
     let app = crate::create_router(state, vec![]);
     let send = async |method: &str, id: &str| {
         request(
@@ -99,6 +100,17 @@ async fn attempt_retries_share_capacity_and_only_targeted_readers_are_retired() 
     assert_eq!(original["expires_at"], retry["expires_at"]);
     assert_eq!(original["etag"], retry["etag"]);
     let replacement = redeem(&app, &base, send("POST", second.as_str()).await).await;
+    // Both reservations are occupied. Lose consecutive responses, then
+    // recover the final reservation without exhausting credential capacity.
+    for _ in 0..4 {
+        assert_eq!(send("POST", second.as_str()).await.status(), 200);
+    }
+    let recovered = redeem(&app, &base, send("POST", second.as_str()).await).await;
+    assert_eq!(service.idle_transfer_counts().await, (4, 1));
+    assert_eq!(
+        transfer(&app, &base, &recovered, "bytes=0-").await.status(),
+        206
+    );
     assert_eq!(send("DELETE", "bad").await.status(), 422);
     for grant in [&original, &retry, &replacement] {
         assert_eq!(transfer(&app, &base, grant, "bytes=0-").await.status(), 206);

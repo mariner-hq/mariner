@@ -1,6 +1,7 @@
 use super::{
     ApiError, AuthUser, IntoResponse, ItemId, Json, Path, PlaybackService, State, restriction,
 };
+use crate::error::ErrorBody;
 use crate::routes::dto::{PlaybackSnapshotsResponse, PlaybackSyncResponse};
 use axum::http::header;
 use mariner_core::PlaybackMutationId;
@@ -131,9 +132,9 @@ pub struct PlaybackSnapshotsRequest {
     post, path = "/api/v1/playback-sync/snapshots", request_body = PlaybackSnapshotsRequest,
     responses(
         (status = 200, description = "Ordered viewer snapshots", body = PlaybackSnapshotsResponse),
-        (status = 401, description = "Authentication required"),
-        (status = 413, description = "Body exceeds 4096 bytes"),
-        (status = 422, description = "Expected 1..50 distinct media UUIDs"),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 413, description = "Body exceeds 4096 bytes", body = String, content_type = "text/plain"),
+        (status = 422, description = "Expected 1..50 distinct media UUIDs", body = ErrorBody),
     ), tag = "playback"
 )]
 pub async fn playback_snapshots(
@@ -168,9 +169,9 @@ pub async fn playback_snapshots(
     params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Viewer snapshot", body = PlaybackSyncResponse),
-        (status = 401, description = "Authentication required"),
-        (status = 404, description = "Missing or inaccessible item"),
-        (status = 422, description = "Invalid item id"),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Missing or inaccessible item", body = ErrorBody),
+        (status = 422, description = "Invalid item id", body = ErrorBody),
     ), tag = "playback"
 )]
 pub async fn get_playback_sync(
@@ -191,9 +192,9 @@ pub async fn get_playback_sync(
     params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Ordered launch and viewer snapshot", body = PlaybackSyncResponse),
-        (status = 401, description = "Authentication required"),
-        (status = 404, description = "Missing or inaccessible item"),
-        (status = 422, description = "Invalid item id"),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Missing or inaccessible item", body = ErrorBody),
+        (status = 422, description = "Invalid item id", body = ErrorBody),
     ), tag = "playback"
 )]
 pub async fn launch_playback_sync(
@@ -234,11 +235,11 @@ pub async fn launch_playback_sync(
     request_body = PlaybackSyncRequest,
     responses(
         (status = 200, description = "Applied, duplicate, conflict or below_floor", body = PlaybackSyncResponse),
-        (status = 409, description = "expected_viewer differs from authenticated account. Discard this session; do not retry."),
-        (status = 401, description = "Authentication required"),
-        (status = 404, description = "Missing or inaccessible item"),
-        (status = 413, description = "Body exceeds 4096 bytes"),
-        (status = 422, description = "Invalid id, mutation or seconds"),
+        (status = 409, description = "expected_viewer differs from authenticated account. Discard this session; do not retry.", body = ErrorBody),
+        (status = 401, description = "Authentication required", body = ErrorBody),
+        (status = 404, description = "Missing or inaccessible item", body = ErrorBody),
+        (status = 413, description = "Body exceeds 4096 bytes", body = String, content_type = "text/plain"),
+        (status = 422, description = "Invalid id, mutation or seconds", body = ErrorBody),
     ), tag = "playback"
 )]
 pub async fn put_playback_sync(

@@ -226,6 +226,13 @@ describe("useNextUp", () => {
 });
 
 describe("usePlaybackLaunch", () => {
+  it("does not register another launch after losing the first response", async () => {
+    playbackStateGetMock.mockRejectedValueOnce(new TypeError("response lost"))
+      .mockResolvedValueOnce(apiOk({ ...snapshot(), launch_id: "unwanted" }));
+    const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.query.isError).toBe(true));
+    expect(playbackStateGetMock).toHaveBeenCalledOnce();
+  });
   const state = { media_item_id: "item-1", completed: false, position_seconds: 31, duration_seconds: 100, updated_at: 1 };
   it.each(["lost", "applied"])("retires a draining chain on account change (%s acknowledgement)", async (outcome) => {
     let release = () => {};

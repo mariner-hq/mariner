@@ -12,6 +12,23 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("does not credit the credits twice when resume races a completed pause", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(96, 1)).mockResolvedValueOnce(accepted(99, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(96));
+    writer.resume(async () => ({ ...accepted(96, 1), launch_id: "fresh" }));
+    writer.mutate(sample(98));
+    await writer.retry();
+    writer.mutate(sample(100));
+    await writer.retry();
+    expect(send).toHaveBeenCalledOnce();
+    writer.restart(true);
+    writer.mutate(sample(99));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", launch_id: "fresh" }));
+  });
   it("uses only the confirmed revision for a checkpoint recorded offline", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     try {

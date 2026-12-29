@@ -60,6 +60,7 @@ pub struct Ticket {
 
 #[derive(Clone)]
 struct Grant {
+    original_key: OnceLock<TokenHash>,
     attempt: Option<DownloadAttemptId>,
     session: TokenHash,
     session_id: SessionId,
@@ -273,6 +274,7 @@ impl DownloadService {
         self.transfers
             .insert(
                 Grant {
+                    original_key: OnceLock::new(),
                     attempt,
                     session,
                     session_id: viewer.session_id,
@@ -485,16 +487,14 @@ impl Transfers {
     ) -> Result<tokio::sync::MutexGuard<'_, HashMap<TokenHash, Arc<Grant>>>, TransferError> {
         let mut grants = self.grants.lock().await;
         Self::retire_locked(&mut grants, |g| g.check().is_err());
+        // A retry alias shares the original reservation, including at quota.
         let mut distinct = HashSet::new();
-        let credentials = grants
+        let owned = grants
             .values()
+            .filter(|g| distinct.insert(Arc::as_ptr(g)))
             .filter(|g| &g.owner == owner)
-            .inspect(|g| {
-                distinct.insert(Arc::as_ptr(g));
-            })
             .count();
-        if grants.len() >= MAX_GRANTS || credentials >= PER_USER || distinct.len() >= self.per_user
-        {
+        if distinct.len() >= MAX_GRANTS || owned >= self.per_user {
             return Err(TransferError::Busy);
         }
         {
@@ -560,6 +560,14 @@ impl Transfers {
         } else {
             TokenHash::from_raw(&self.child(&ticket.token))
         };
+        // Keep the original and the latest retry usable in parallel. Rotating
+        // a retry hash never cancels a reader that already opened its body.
+        if let Some(original) = grant.original_key.get() {
+            grants.retain(|k, g| !Arc::ptr_eq(g, &grant) || k == original);
+        } else {
+            // The grant and lookup table each own the initial hash.
+            let _ = grant.original_key.set(key.clone());
+        }
         grants.insert(key, grant);
         ticket
     }

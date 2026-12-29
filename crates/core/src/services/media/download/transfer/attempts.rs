@@ -113,12 +113,7 @@ impl Transfers {
         };
         // A lost POST reply cannot be reconstructed from a hash. Issue a new
         // credential for the same grant, expiry, scan and cancellation token.
-        // Previous readers stay valid. Bound credential hashes independently.
-        if grants.len() >= MAX_GRANTS
-            || grants.values().filter(|g| g.owner == grant.owner).count() >= PER_USER
-        {
-            return Err(TransferError::Busy);
-        }
+        // This replaces the retry alias without spending another grant.
         Ok(Some(self.delegate(&mut grants, grant, file_size)))
     }
 }

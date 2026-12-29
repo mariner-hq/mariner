@@ -3684,7 +3684,7 @@
           {
             "name": "X-Mariner-Download-Attempt",
             "in": "header",
-            "description": "Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ.",
+            "description": "Fresh client UUID for one attempt. Reuse on sequential POST retries and targeted DELETE. Original and latest retry credentials share one grant and expiry. Earlier retry credentials expire; open readers continue.",
             "required": false,
             "schema": {
               "type": [
@@ -5228,7 +5228,7 @@
           {
             "name": "X-Mariner-Download-Attempt",
             "in": "header",
-            "description": "Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ.",
+            "description": "Fresh client UUID for one attempt. Reuse on sequential POST retries and targeted DELETE. Original and latest retry credentials share one grant and expiry. Earlier retry credentials expire; open readers continue.",
             "required": false,
             "schema": {
               "type": [
@@ -6620,13 +6620,34 @@
             }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Missing or inaccessible item"
+            "description": "Missing or inaccessible item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid item id"
+            "description": "Invalid item id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -6669,19 +6690,54 @@
             }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Missing or inaccessible item"
+            "description": "Missing or inaccessible item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "expected_viewer differs from authenticated account. Discard this session; do not retry."
+            "description": "expected_viewer differs from authenticated account. Discard this session; do not retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "413": {
-            "description": "Body exceeds 4096 bytes"
+            "description": "Body exceeds 4096 bytes",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid id, mutation or seconds"
+            "description": "Invalid id, mutation or seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -6714,13 +6770,34 @@
             }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Missing or inaccessible item"
+            "description": "Missing or inaccessible item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid item id"
+            "description": "Invalid item id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -10141,13 +10218,34 @@
             }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "413": {
-            "description": "Body exceeds 4096 bytes"
+            "description": "Body exceeds 4096 bytes",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Expected 1..50 distinct media UUIDs"
+            "description": "Expected 1..50 distinct media UUIDs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }

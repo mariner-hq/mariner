@@ -113,7 +113,7 @@ macro_rules! attachment_routes {
         /// X-Mariner-Download-Tickets: 1 distinguishes handled responses from unknown routes.
         #[utoipa::path(post, path = $ticket_path, tag = "downloads",
             params(("id" = String, Path), ("X-Mariner-Download-Attempt" = Option<String>, Header,
-                description = "Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ.")),
+                description = "Fresh client UUID for one attempt. Reuse on sequential POST retries and targeted DELETE. Original and latest retry credentials share one grant and expiry. Earlier retry credentials expire; open readers continue.")),
             responses(
                 (status = 200, description = "Transfer ticket", body = DownloadTicketResponse),
                 (status = 202, description = "Indexing; Retry-After: 2", body = DownloadReadinessResponse, headers(("Retry-After" = String))),

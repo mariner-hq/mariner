@@ -149,8 +149,10 @@ export function playbackWriter(
           launch = fresh.launch_id;
           exactOnly = !navigator.onLine;
           revision = fresh.revision;
-          replay = fresh.state?.completed === true;
-          completed = fenced = false;
+          // A manual resume renews ownership, but only restart() can reopen
+          // a viewing we already credited, including a just-settled pause.
+          replay = !completed && fresh.state?.completed === true;
+          fenced = false;
           boundaries.length = 0;
           pending = uncertain = undefined;
         }
