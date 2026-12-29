@@ -552,6 +552,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_orders_online_starts_but_claims_only_on_an_eligible_save() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let item = seed_item(&db.handle, "ordered").await;
+        let app = router().with_state(state);
+        let launch = async || {
+            let mut req = sync_request(&token, &item, None);
+            *req.method_mut() = axum::http::Method::POST;
+            let result = body_json(app.clone().oneshot(req).await.unwrap()).await;
+            assert!(result["launch_id"].is_string());
+            result["launch_id"].clone()
+        };
+        let save = async |id: &serde_json::Value, base: i64, pos: f64| {
+            let body = json!({"base_revision":base,"launch_id":id,"mutation_id":ItemId::new(),
+                "intent":"progress","position_seconds":pos,"duration_seconds":603.0});
+            body_json(
+                app.clone()
+                    .oneshot(sync_request(&token, &item, Some(body)))
+                    .await
+                    .unwrap(),
+            )
+            .await
+        };
+        let a = launch().await;
+        let b = launch().await;
+        assert_eq!(save(&b, 0, 20.0).await["outcome"], "below_floor");
+        assert_eq!(save(&a, 0, 60.0).await["revision"], 1);
+        assert_eq!(save(&a, 1, 80.0).await["revision"], 2);
+        assert_eq!(save(&b, 0, 30.15).await["revision"], 3);
+        assert_eq!(save(&a, 3, 200.0).await["outcome"], "conflict");
+        let c = launch().await;
+        let d = launch().await;
+        assert_eq!(save(&d, 3, 90.0).await["revision"], 4);
+        assert_eq!(save(&c, 3, 120.0).await["outcome"], "conflict");
+        for _ in 0..10 {
+            launch().await;
+        }
+        assert_eq!(save(&d, 4, 50.0).await["revision"], 5);
+        let pending = launch().await;
+        let reset = json!({"intent":"reset","mutation_id":ItemId::new(),"base_revision":5});
+        let response = app
+            .clone()
+            .oneshot(sync_request(&token, &item, Some(reset)))
+            .await
+            .unwrap();
+        assert_eq!(body_json(response).await["revision"], 6);
+        assert_eq!(save(&pending, 5, 120.0).await["outcome"], "conflict");
+    }
+
+    #[tokio::test]
     async fn sync_concurrent_retries_and_devices_have_one_winner() {
         use serde_json::json;
         let (state, token, db) = authenticated_test_state().await;

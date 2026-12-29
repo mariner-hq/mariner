@@ -51,6 +51,7 @@ export function playbackWriter(
     const body: Command = {
       intent: replay ? "replay" : "progress",
       mutation_id: mutationId(),
+      ...(initial.launch_id ? { launch_id: initial.launch_id } : {}),
       base_revision: revision,
       position_seconds: sample.positionSeconds,
       duration_seconds: sample.durationSeconds,
@@ -98,7 +99,7 @@ export function playbackWriter(
           continue;
         } else if (
           (ack.outcome === "applied" || ack.outcome === "duplicate") &&
-          ack.revision === revision + 1 && ack.state
+          (ack.revision === revision + 1 || (initial.launch_id && ack.revision > revision)) && ack.state
         ) {
           revision = ack.revision;
           if (ack.state.completed && boundaries[0]?.generation === commandGeneration) boundaries.shift();

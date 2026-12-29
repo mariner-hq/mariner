@@ -5522,6 +5522,45 @@
             "description": "Invalid id, mutation or seconds"
           }
         }
+      },
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Register one intentional online playback start and return the current snapshot.\nThis does not claim progress. Echo launch_id with each eligible save. A newer\nstart may overtake older online progress on its first save. Never register\nagain for reconnects, transport retries or offline uploads. A superseded\nplayer continues locally and stops writing on conflict.",
+        "operationId": "launch_playback_sync",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Media item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ordered launch and viewer snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackSyncResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Missing or inaccessible item"
+          },
+          "422": {
+            "description": "Invalid item id"
+          }
+        }
       }
     },
     "/api/v1/items/{id}/stream": {
@@ -17490,6 +17529,13 @@
                   "progress"
                 ]
               },
+              "launch_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
               "mutation_id": {
                 "type": "string",
                 "format": "uuid"
@@ -17535,6 +17581,13 @@
                 "enum": [
                   "replay"
                 ]
+              },
+              "launch_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
               },
               "mutation_id": {
                 "type": "string",
@@ -17599,6 +17652,14 @@
             "type": "integer",
             "description": "Maximum distinct items per playback snapshots request.",
             "minimum": 0
+          },
+          "launch_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Only returned by POST at playback launch. Echo on online saves for this launch."
           },
           "outcome": {
             "$ref": "#/components/schemas/PlaybackSyncOutcome"

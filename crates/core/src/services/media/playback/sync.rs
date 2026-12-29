@@ -1,4 +1,5 @@
-//! Viewer-scoped reconciliation. The revision is the only ordering signal.
+//! Offline writes require an exact revision. Online starts additionally
+//! order the first eligible checkpoint independently of network arrival.
 use super::{
     ContentRestriction, ItemId, ModelError, PlaybackService, PlaybackState, ServiceError, UserId,
 };
@@ -37,10 +38,11 @@ impl PlaybackRevision {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ProgressSample {
     position: f64,
     duration: f64,
+    launch: Option<crate::PlaybackLaunchId>,
 }
 
 impl ProgressSample {
@@ -51,7 +53,16 @@ impl ProgressSample {
         {
             return Err(ModelError::InvalidModel("invalid playback sync seconds"));
         }
-        Ok(Self { position, duration })
+        Ok(Self {
+            position,
+            duration,
+            launch: None,
+        })
+    }
+
+    pub fn with_launch(mut self, launch: Option<crate::PlaybackLaunchId>) -> Self {
+        self.launch = launch;
+        self
     }
 }
 
@@ -73,9 +84,14 @@ impl SyncRequest {
         (
             id,
             format!(
-                "{id}:{base}:{kind}:{}:{}",
+                "{id}:{base}:{kind}:{}:{}{}",
                 sample.position.to_bits(),
-                sample.duration.to_bits()
+                sample.duration.to_bits(),
+                sample
+                    .launch
+                    .as_ref()
+                    .map(|id| format!(":{id}"))
+                    .unwrap_or_default()
             ),
         )
     }
@@ -83,8 +99,11 @@ impl SyncRequest {
     fn matches(&self, snapshot: &PlaybackSnapshot) -> bool {
         let completed = snapshot.state.as_ref().is_some_and(|s| s.completed);
         match self {
-            Self::Progress(_, base, _) => {
-                !completed && base.map_or(0, |v| v.0) == snapshot.revision
+            Self::Progress(_, base, sample) => {
+                let expected = base.map_or(0, |v| v.0);
+                !completed
+                    && (expected == snapshot.revision
+                        || (sample.launch.is_some() && expected < snapshot.revision))
             }
             Self::Replay(_, base, _) => completed && base.0 == snapshot.revision,
             Self::Reset(_, base) => base.0 == snapshot.revision,
@@ -118,6 +137,40 @@ impl PlaybackSync {
 }
 
 impl PlaybackService {
+    pub async fn launch(
+        &self,
+        user: &UserId,
+        item: &ItemId,
+        is_admin: bool,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<(crate::PlaybackLaunchId, PlaybackSync), ServiceError> {
+        if self
+            .item_for_user(user, is_admin, item, restriction)
+            .await?
+            .missing_since
+            .is_some()
+        {
+            return Err(ModelError::MediaItemNotFound(item.to_string()).into());
+        }
+        self.register_launch(user, item).await
+    }
+
+    pub(super) async fn register_launch(
+        &self,
+        user: &UserId,
+        item: &ItemId,
+    ) -> Result<(crate::PlaybackLaunchId, PlaybackSync), ServiceError> {
+        let pair = self.launches.pair(user, item).await;
+        let mut order = pair.lock().await;
+        let before = playback_state::snapshot(&self.pool, user, item).await?;
+        let launch = crate::PlaybackLaunchId::new();
+        order.start(launch.clone(), before.revision);
+        Ok((
+            launch,
+            PlaybackSync::from_snapshot(before, SyncOutcome::Current),
+        ))
+    }
+
     pub async fn snapshots(
         &self,
         user: UserId,
@@ -154,6 +207,8 @@ impl PlaybackService {
         if media.missing_since.is_some() {
             return Err(ModelError::MediaItemNotFound(item.to_string()).into());
         }
+        let pair = self.launches.pair(&user, &item).await;
+        let mut order = pair.lock().await;
         let before = playback_state::snapshot(&self.pool, &user, &item).await?;
         let Some(request) = request else {
             return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::Current));
@@ -172,6 +227,12 @@ impl PlaybackService {
         if !request.matches(&before) {
             return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::Conflict));
         }
+        let replay = matches!(request, SyncRequest::Replay(..));
+        let expected_revision = match &request {
+            SyncRequest::Progress(_, base, _) => base.map_or(0, |v| v.0),
+            _ => before.revision,
+        };
+        let mut launch = None;
         let change = match request {
             SyncRequest::Progress(_, _, sample) | SyncRequest::Replay(_, _, sample) => {
                 let Some(params) = self
@@ -180,10 +241,14 @@ impl PlaybackService {
                 else {
                     return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::BelowFloor));
                 };
-                PlaybackChange::Save {
-                    params,
-                    replay: matches!(request, SyncRequest::Replay(..)),
+                launch = sample.launch;
+                if launch
+                    .as_ref()
+                    .is_some_and(|id| !order.accepts(id, expected_revision, before.revision))
+                {
+                    return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::Conflict));
                 }
+                PlaybackChange::Save { params, replay }
             }
             SyncRequest::Reset(..) => PlaybackChange::Reset(user.clone(), item.clone()),
         };
@@ -194,6 +259,10 @@ impl PlaybackService {
             change,
         };
         let applied = playback_state::compare_and_set(self.wa()?, mutation).await?;
+        if applied && let Some(id) = launch {
+            order.commit(&id, before.revision + 1);
+        }
+        drop(order);
         let after = playback_state::snapshot(&self.pool, &user, &item).await?;
         // A later legacy write may already have superseded our accepted update.
         let outcome = if after.receipt.as_ref() != Some(&receipt) {

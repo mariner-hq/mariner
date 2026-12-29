@@ -20,6 +20,7 @@ pub(super) struct SeatHistory {
 }
 
 struct Initial {
+    launch: crate::PlaybackLaunchId,
     base: i64,
     anchor: PlaybackSessionOptions,
 }
@@ -127,7 +128,11 @@ impl PlaybackSnapshot {
         anchor: bool,
         sample: PlaybackSessionOptions,
     ) -> bool {
+        let Some(initial) = self.history.initial.get() else {
+            return false;
+        };
         let checkpoint = PartyCheckpoint {
+            launch: &initial.launch,
             user: &self.user_id,
             item: &self.item_id,
             is_admin: self.is_admin,
@@ -162,7 +167,7 @@ impl PartyService {
         playback: &PlaybackService,
         duration_seconds: f64,
     ) -> Result<MutexGuard<'a, Party>, PartyError> {
-        let mut bases: Vec<(Arc<SeatHistory>, i64)> = Vec::new();
+        let mut bases: Vec<(Arc<SeatHistory>, (crate::PlaybackLaunchId, i64))> = Vec::new();
         loop {
             let party = room.lock().await;
             if party.state != PartyState::Lobby {
@@ -181,8 +186,9 @@ impl PartyService {
                         .any(|(history, _)| Arc::ptr_eq(history, &s.history))
             });
             let Some(seat) = missing else {
-                for (history, base) in bases {
+                for (history, (launch, base)) in bases {
                     history.initial.get_or_init(|| Initial {
+                        launch,
                         base,
                         anchor: PlaybackSessionOptions {
                             position_seconds: 0.0,
@@ -214,12 +220,13 @@ impl PartyService {
         }
         let item = party.item_id.clone();
         drop(party);
-        let base = playback.party_base(user, &item).await?;
+        let (launch, base) = playback.party_base(user, &item).await?;
         let party = room.lock().await;
         let session = party.session.as_ref().ok_or_else(|| {
             PartyError::Internal("live party missing playback session".to_owned())
         })?;
         history.initial.get_or_init(|| Initial {
+            launch,
             base,
             anchor: PlaybackSessionOptions {
                 position_seconds: session.position_at(Instant::now()),

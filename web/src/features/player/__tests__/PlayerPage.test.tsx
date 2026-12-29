@@ -160,7 +160,7 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
     error: undefined,
   });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_sync.get").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
 }
@@ -275,7 +275,7 @@ describe("PlayerPage", () => {
 
   it("retries failed discovery from the full-size player without a legacy mint", async () => {
     const api = setupMocks();
-    const discovery = api("playback.items.playback_sync.get");
+    const discovery = api("playback.items.playback_sync.post");
     discovery.mockRejectedValue(new TypeError("offline"));
     renderPlayerPage();
     const retry = await screen.findByRole("button", { name: strings.player.retry });
@@ -319,7 +319,7 @@ describe("PlayerPage", () => {
 
   it("offers to resume from a saved position and resumes on choice", async () => {
     const api = setupMocks();
-    api("playback.items.playback_sync.get").mockResolvedValue({
+    api("playback.items.playback_sync.post").mockResolvedValue({
       data: snapshot({ media_item_id: "item-1", position_seconds: 754, duration_seconds: 2_590, completed: false, updated_at: 0 }),
       error: undefined,
     });
@@ -342,7 +342,7 @@ describe("PlayerPage", () => {
 
   it("dismissing the resume dialog starts from the beginning", async () => {
     const api = setupMocks();
-    api("playback.items.playback_sync.get").mockResolvedValue({
+    api("playback.items.playback_sync.post").mockResolvedValue({
       data: snapshot({ media_item_id: "item-1", position_seconds: 754, duration_seconds: 2_590, completed: false, updated_at: 0 }),
       error: undefined,
     });
@@ -361,7 +361,7 @@ describe("PlayerPage", () => {
 
   it("maps media time against the session's effective start when the server backs a near-end request off", async () => {
     const api = setupMocks();
-    api("playback.items.playback_sync.get").mockResolvedValue({
+    api("playback.items.playback_sync.post").mockResolvedValue({
       data: snapshot({ media_item_id: "item-1", position_seconds: 2_570, duration_seconds: 2_590, completed: false, updated_at: 0 }),
       error: undefined,
     });

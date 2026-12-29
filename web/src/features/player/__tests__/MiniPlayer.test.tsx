@@ -135,7 +135,7 @@ function setupApi() {
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
-  api("playback.items.playback_sync.get").mockResolvedValue({ data: snapshot() });
+  api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
 }

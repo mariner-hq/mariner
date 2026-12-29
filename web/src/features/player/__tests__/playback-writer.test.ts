@@ -12,6 +12,15 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("uses the server's committed revision after overtaking an older writer", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(40, 4)).mockResolvedValueOnce(accepted(32, 5));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "newer" }, send, vi.fn());
+    writer.mutate(sample(40));
+    await writer.retry();
+    writer.mutate(sample(32));
+    await writer.retry();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ base_revision: 4, launch_id: "newer" }));
+  });
   it("signals overflow once and drains the accepted prefix without mixing later viewings", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });

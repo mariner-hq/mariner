@@ -232,7 +232,7 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
     queryFn: async ({ signal }) => {
       await outbox.reconcile(itemId);
       signal.throwIfAborted();
-      const result = await client.playback.items.playback_sync.get(itemId);
+      const result = await client.playback.items.playback_sync.post(itemId);
       if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
       const current = assertOk(result);
       if (!validSnapshot(current, viewerId, itemId) || current.outcome !== "current") {

@@ -198,6 +198,7 @@ id_type!(
 );
 id_type!(UserFavoriteId, "A user favorite row's unique identifier.");
 id_type!(PlaybackStateId, "A playback state row's unique identifier.");
+id_type!(PlaybackLaunchId, "Server-issued online playback launch.");
 id_type!(
     PlaybackMutationId,
     "An immutable playback mutation's retry identity."

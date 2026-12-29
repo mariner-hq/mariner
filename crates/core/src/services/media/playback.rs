@@ -15,6 +15,7 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
+mod launches;
 mod sync;
 pub use sync::{
     BATCH_LIMIT, PlaybackRevision, PlaybackSync, ProgressSample, SnapshotBatch, SyncOutcome,
@@ -60,6 +61,7 @@ pub struct PlaybackSessionOptions {
 
 #[derive(Clone)]
 pub struct PlaybackService {
+    launches: launches::Launches,
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
     /// Recent `start_session` mints keyed (user, item). Deduping repeated
@@ -81,6 +83,7 @@ const MINT_POSITION_EPSILON: f64 = 10.0;
 const MAX_MINT_ENTRIES: usize = 512;
 
 pub(crate) struct PartyCheckpoint<'a> {
+    pub launch: &'a crate::PlaybackLaunchId,
     pub user: &'a UserId,
     pub item: &'a ItemId,
     pub is_admin: bool,
@@ -98,10 +101,9 @@ impl PlaybackService {
         &self,
         user: &UserId,
         item: &ItemId,
-    ) -> Result<i64, ServiceError> {
-        Ok(playback_state::snapshot(&self.pool, user, item)
-            .await?
-            .revision)
+    ) -> Result<(crate::PlaybackLaunchId, i64), ServiceError> {
+        let (launch, sync) = self.register_launch(user, item).await?;
+        Ok((launch, sync.revision))
     }
 
     /// The room clock owns a seat only until a different writer wins. A new
@@ -111,6 +113,7 @@ impl PlaybackService {
         checkpoint: PartyCheckpoint<'_>,
     ) -> Result<Option<i64>, ServiceError> {
         let PartyCheckpoint {
+            launch,
             user,
             item,
             is_admin,
@@ -147,10 +150,16 @@ impl PlaybackService {
             };
             params
         };
+        let pair = self.launches.pair(user, item).await;
+        let mut order = pair.lock().await;
+        let current = playback_state::snapshot(&self.pool, user, item).await?;
+        if !order.accepts(launch, base, current.revision) {
+            return Ok(None);
+        }
         let applied = playback_state::compare_and_set(
             self.wa()?,
             playback_state::PlaybackMutation {
-                expected_revision: base,
+                expected_revision: current.revision,
                 receipt: None,
                 change: playback_state::PlaybackChange::Save {
                     params,
@@ -159,11 +168,15 @@ impl PlaybackService {
             },
         )
         .await?;
-        Ok(applied.then(|| base + 1))
+        if applied {
+            order.commit(launch, current.revision + 1);
+        }
+        Ok(applied.then(|| current.revision + 1))
     }
 
     pub fn new(pool: SqlitePool) -> Self {
         Self {
+            launches: Default::default(),
             pool,
             write_actor: None,
             recent_mints: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -270,7 +283,7 @@ impl PlaybackService {
 
         let position = position_seconds.min(effective_duration);
 
-        if position < IGNORE_FLOOR * effective_duration {
+        if position * 100.0 < (IGNORE_FLOOR * 100.0) * effective_duration {
             return Ok(None);
         }
 

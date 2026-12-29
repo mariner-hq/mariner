@@ -30,7 +30,7 @@ const hlsGetMock = mocks("streaming.items.hls.get");
 const subtitlesGetMock = mocks("subtitles.items.subtitles.get");
 const trickplayGetMock = mocks("items.trickplay.get");
 const nextUpGetMock = mocks("playback.items.next_up.get");
-const playbackStateGetMock = mocks("playback.items.playback_sync.get");
+const playbackStateGetMock = mocks("playback.items.playback_sync.post");
 
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 

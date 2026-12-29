@@ -363,6 +363,10 @@ pub enum PlaybackSyncOutcome {
 /// The current authenticated viewer's authoritative playback snapshot.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PlaybackSyncResponse {
+    /// Only returned by POST at playback launch. Echo on online saves for this launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = "uuid")]
+    pub launch_id: Option<String>,
     /// Authenticated account, not profile. Bind writes with expected_viewer.
     #[schema(format = "uuid")]
     pub viewer_id: String,
@@ -390,6 +394,7 @@ impl PlaybackSyncResponse {
     ) -> Self {
         use mariner_core::services::playback::SyncOutcome;
         Self {
+            launch_id: None,
             version: 1,
             transport_read_only: true,
             viewer_id: viewer.to_string(),

@@ -321,6 +321,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::music::get_album_items,
         routes::playback::update_playback_state,
         routes::playback::sync::get_playback_sync,
+        routes::playback::sync::launch_playback_sync,
         routes::playback::sync::put_playback_sync,
         routes::playback::sync::playback_snapshots,
         routes::playback::get_playback_state,

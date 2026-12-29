@@ -607,6 +607,8 @@ export const client = {
           api.GET("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, ...init }),
         put: (id: string, body: components["schemas"]["PlaybackSyncRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.PUT("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, body, ...init }),
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, ...init }),
       },
     },
     playback_sync: {

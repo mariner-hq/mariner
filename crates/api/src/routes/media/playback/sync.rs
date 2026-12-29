@@ -18,7 +18,9 @@ pub fn router() -> axum::Router<crate::AppState> {
         )
         .route(
             "/api/v1/items/:id/playback-sync",
-            axum::routing::get(get_playback_sync).put(put_playback_sync),
+            axum::routing::get(get_playback_sync)
+                .post(launch_playback_sync)
+                .put(put_playback_sync),
         )
         .layer(axum::extract::DefaultBodyLimit::max(4096))
 }
@@ -27,6 +29,8 @@ pub fn router() -> axum::Router<crate::AppState> {
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlaybackSyncRequest {
     Progress {
+        #[schema(format = "uuid")]
+        launch_id: Option<String>,
         #[schema(format = "uuid")]
         expected_viewer: Option<String>,
         #[schema(format = "uuid")]
@@ -40,6 +44,8 @@ pub enum PlaybackSyncRequest {
         duration_seconds: f64,
     },
     Replay {
+        #[schema(format = "uuid")]
+        launch_id: Option<String>,
         #[schema(format = "uuid")]
         expected_viewer: Option<String>,
         #[schema(format = "uuid")]
@@ -66,6 +72,7 @@ impl TryFrom<PlaybackSyncRequest> for SyncRequest {
     fn try_from(body: PlaybackSyncRequest) -> Result<Self, Self::Error> {
         Ok(match body {
             PlaybackSyncRequest::Progress {
+                launch_id,
                 mutation_id,
                 base_revision,
                 position_seconds,
@@ -74,9 +81,15 @@ impl TryFrom<PlaybackSyncRequest> for SyncRequest {
             } => SyncRequest::Progress(
                 PlaybackMutationId::parse_str(&mutation_id)?,
                 base_revision.map(PlaybackRevision::new).transpose()?,
-                ProgressSample::new(position_seconds, duration_seconds)?,
+                ProgressSample::new(position_seconds, duration_seconds)?.with_launch(
+                    launch_id
+                        .as_deref()
+                        .map(mariner_core::PlaybackLaunchId::parse_str)
+                        .transpose()?,
+                ),
             ),
             PlaybackSyncRequest::Replay {
+                launch_id,
                 mutation_id,
                 base_revision,
                 position_seconds,
@@ -85,7 +98,12 @@ impl TryFrom<PlaybackSyncRequest> for SyncRequest {
             } => SyncRequest::Replay(
                 PlaybackMutationId::parse_str(&mutation_id)?,
                 PlaybackRevision::new(base_revision)?,
-                ProgressSample::new(position_seconds, duration_seconds)?,
+                ProgressSample::new(position_seconds, duration_seconds)?.with_launch(
+                    launch_id
+                        .as_deref()
+                        .map(mariner_core::PlaybackLaunchId::parse_str)
+                        .transpose()?,
+                ),
             ),
             PlaybackSyncRequest::Reset {
                 mutation_id,
@@ -161,6 +179,42 @@ pub async fn get_playback_sync(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     reconcile(playback, auth, id, None).await
+}
+
+/// Register one intentional online playback start and return the current snapshot.
+/// This does not claim progress. Echo launch_id with each eligible save. A newer
+/// start may overtake older online progress on its first save. Never register
+/// again for reconnects, transport retries or offline uploads. A superseded
+/// player continues locally and stops writing on conflict.
+#[utoipa::path(
+    post, path = "/api/v1/items/{id}/playback-sync",
+    params(("id" = String, Path, description = "Media item id")),
+    responses(
+        (status = 200, description = "Ordered launch and viewer snapshot", body = PlaybackSyncResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 404, description = "Missing or inaccessible item"),
+        (status = 422, description = "Invalid item id"),
+    ), tag = "playback"
+)]
+pub async fn launch_playback_sync(
+    State(playback): State<PlaybackService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (launch, sync) = playback
+        .launch(
+            &auth.id(),
+            &ItemId::parse_str(&id)?,
+            auth.is_admin(),
+            restriction(&auth).as_ref(),
+        )
+        .await?;
+    let mut response = PlaybackSyncResponse::from_sync(&sync, &auth.id());
+    response.launch_id = Some(launch.to_string());
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(response),
+    ))
 }
 
 /// Save against the observed revision. Progress cannot undo completion: use replay

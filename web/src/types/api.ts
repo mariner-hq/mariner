@@ -1831,7 +1831,14 @@ export interface paths {
          *     to the currently authenticated account, with no account-change protection.
          */
         put: operations["put_playback_sync"];
-        post?: never;
+        /**
+         * Register one intentional online playback start and return the current snapshot.
+         *     This does not claim progress. Echo launch_id with each eligible save. A newer
+         *     start may overtake older online progress on its first save. Never register
+         *     again for reconnects, transport retries or offline uploads. A superseded
+         *     player continues locally and stops writing on conflict.
+         */
+        post: operations["launch_playback_sync"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5971,6 +5978,8 @@ export interface components {
             /** @enum {string} */
             intent: "progress";
             /** Format: uuid */
+            launch_id?: string | null;
+            /** Format: uuid */
             mutation_id: string;
             /** Format: double */
             position_seconds: number;
@@ -5983,6 +5992,8 @@ export interface components {
             expected_viewer?: string | null;
             /** @enum {string} */
             intent: "replay";
+            /** Format: uuid */
+            launch_id?: string | null;
             /** Format: uuid */
             mutation_id: string;
             /** Format: double */
@@ -6001,6 +6012,11 @@ export interface components {
         PlaybackSyncResponse: {
             /** @description Maximum distinct items per playback snapshots request. */
             batch_limit: number;
+            /**
+             * Format: uuid
+             * @description Only returned by POST at playback launch. Echo on online saves for this launch.
+             */
+            launch_id?: string | null;
             outcome: components["schemas"]["PlaybackSyncOutcome"];
             /**
              * Format: int64
@@ -12200,6 +12216,50 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid id, mutation or seconds */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    launch_playback_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ordered launch and viewer snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSyncResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or inaccessible item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid item id */
             422: {
                 headers: {
                     [name: string]: unknown;

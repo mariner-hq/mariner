@@ -844,6 +844,14 @@ erDiagram
   or delete, including stream starts and legacy writes. A reset clears the
   position, duration, current completion and progress visibility. It keeps
   lifetime statistics and advances the revision even if already empty.
+  Online players POST to the item playback-sync route once per launch.
+  The playback service orders starts in bounded process memory per viewer/item.
+  Registration never changes progress. The first eligible save retires older
+  launches. Newer pending starts can overtake earlier online checkpoints.
+  After a restart or eviction only exact revision checks are available.
+  An offline write, reset or legacy update breaks the chain. Party seats
+  register at their existing anchor.
+  Losing authority stops writes without moving the local playhead.
   The writer compares the observed revision and saves the change and
   receipt in one transaction. Reads pair the fence and state in one snapshot.
   A retry after another write conflicts; neither wall time nor the largest
