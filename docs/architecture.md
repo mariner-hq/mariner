@@ -1866,6 +1866,9 @@ graph TD
 | `ScheduleError::InvalidInterval` (admin panel -- interval < 15 min) | 422 | `unprocessable_entity` |
 | `ModelError::ScanScheduleNotFound` (admin panel) | 404 | `not_found` |
 | `DownloadServiceError::DownloadNotFound` / `FileMissing` (admin panel -- admin downloads list/delete) | 404 | `not_found` |
+| `ApiError::InvalidTicket` (invalid, expired or revoked download grant or parent session) | 401 | `invalid_ticket` |
+| `ApiError::MissingValidator` (transfer without If-Match) | 428 | `precondition_required` |
+| `ApiError::RepresentationChanged` (changed download or mismatched If-Match) | 412 | `representation_changed` |
 | `BackupError::RestoreFailed` (admin panel -- restore on next boot) | 500 | `internal_server_error` |
 | webhook test delivery failure (admin panel -- route-level `ApiError::BadGateway`, `POST /webhooks/{id}/test`) | 502 | `bad_gateway` |
 | `ModelError::InvalidId` | 422 | `unprocessable_entity` |

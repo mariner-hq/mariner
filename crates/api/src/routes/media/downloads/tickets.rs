@@ -2,10 +2,10 @@
 //! credential namespace and never fall back to cookies.
 
 use super::{AuthUser, DownloadId, DownloadService, ItemId};
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorBody};
+use crate::middleware::attachment::{VerifiedAttachment, conditional_attachment};
 use crate::middleware::auth::extract_bearer_token;
-use crate::routes::dto::{DownloadReadinessResponse, DownloadTicketResponse};
-use crate::routes::serve::serve_verified;
+use crate::routes::dto::{AttachmentBytes, DownloadReadinessResponse, DownloadTicketResponse};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -35,11 +35,11 @@ pub fn router() -> Router<crate::AppState> {
         )
         .route(
             "/api/v1/items/:id/download/original/transfer",
-            get(transfer_original),
+            get(transfer_original).layer(axum::middleware::map_response(conditional_attachment)),
         )
         .route(
             "/api/v1/downloads/:id/file/transfer",
-            get(transfer_prepared),
+            get(transfer_prepared).layer(axum::middleware::map_response(conditional_attachment)),
         )
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -97,13 +97,14 @@ macro_rules! attachment_routes {
             params(("id" = String, Path)),
             responses(
                 (status = 200, description = "Transfer ticket", body = DownloadTicketResponse),
-                (status = 202, description = "Indexing; Retry-After: 2", body = DownloadReadinessResponse),
-                (status = 401, description = "Session required"),
-                (status = 404, description = "Missing, expired, deleted or inaccessible; do not automatically recreate"),
-                (status = 409, description = "Preparation incomplete"),
-                (status = 412, description = "Representation changed"),
-                (status = 422, description = "Invalid id"),
-                (status = 429, description = "Capacity reached; retry with backoff")
+                (status = 202, description = "Indexing; Retry-After: 2", body = DownloadReadinessResponse, headers(("Retry-After" = String))),
+                (status = 401, description = "Session required", body = ErrorBody),
+                (status = 404, description = "Missing, expired, deleted or inaccessible; do not automatically recreate", body = ErrorBody),
+                (status = 409, description = "Preparation incomplete", body = ErrorBody),
+                (status = 412, description = "Representation changed", body = ErrorBody),
+                (status = 422, description = "Invalid id", body = ErrorBody),
+                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
+                (status = 500, description = "Verification failed", body = ErrorBody)
             )
         )]
         async fn $issue(State(service): State<DownloadService>, auth: AuthUser, Path(id): Path<String>) -> Result<Response, ApiError> {
@@ -116,8 +117,9 @@ macro_rules! attachment_routes {
             params(("id" = String, Path)),
             responses(
                 (status = 204, description = "Revoked or already absent"),
-                (status = 401, description = "Session required"),
-                (status = 422, description = "Invalid id")
+                (status = 401, description = "Session required", body = ErrorBody),
+                (status = 422, description = "Invalid id", body = ErrorBody),
+                (status = 500, description = "Session lookup failed", body = ErrorBody)
             )
         )]
         async fn $revoke(State(service): State<DownloadService>, auth: AuthUser, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
@@ -132,14 +134,15 @@ macro_rules! attachment_routes {
             params(("id" = String, Path)),
             responses(
                 (status = 200, description = "Transfer ticket", body = DownloadTicketResponse),
-                (status = 202, description = "Still indexing; Retry-After: 2", body = DownloadReadinessResponse),
-                (status = 401, description = "Invalid, expired or revoked readiness ticket"),
-                (status = 404, description = "Missing or inaccessible attachment"),
-                (status = 409, description = "Preparation incomplete"),
-                (status = 412, description = "Representation changed; mint again"),
-                (status = 422, description = "Invalid id"),
-                (status = 429, description = "Capacity reached; retry with backoff"),
-                (status = 503, description = "Server shutting down; mint again after restart")
+                (status = 202, description = "Still indexing; Retry-After: 2", body = DownloadReadinessResponse, headers(("Retry-After" = String))),
+                (status = 401, description = "Invalid, expired or revoked readiness ticket", body = ErrorBody),
+                (status = 404, description = "Missing or inaccessible attachment", body = ErrorBody),
+                (status = 409, description = "Preparation incomplete", body = ErrorBody),
+                (status = 412, description = "Representation changed; mint again", body = ErrorBody),
+                (status = 422, description = "Invalid id", body = ErrorBody),
+                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
+                (status = 500, description = "Verification failed", body = ErrorBody),
+                (status = 503, description = "Server shutting down; mint again after restart", body = ErrorBody)
             )
         )]
         async fn $wait(State(state): State<crate::AppState>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -160,22 +163,25 @@ macro_rules! attachment_routes {
                 ("Range" = Option<String>, Header, description = "One byte range"),
                 ("If-Range" = Option<String>, Header, description = "Only a matching strong ETag permits a partial response")),
             responses(
-                (status = 200, description = "Full attachment"),
-                (status = 206, description = "Verified single byte range"),
-                (status = 401, description = "Invalid, expired or revoked transfer ticket"),
-                (status = 404, description = "Missing or inaccessible attachment"),
-                (status = 409, description = "Preparation incomplete"),
-                (status = 412, description = "Representation changed or validator mismatch"),
-                (status = 416, description = "Unsatisfiable range"),
-                (status = 422, description = "Invalid id"),
-                (status = 428, description = "If-Match required"),
-                (status = 429, description = "Capacity reached; retry with backoff")
+                (status = 200, description = "Full attachment", body = inline(AttachmentBytes), content_type = "*/*",
+                    headers(("ETag" = String), ("Content-Length" = i64), ("Accept-Ranges" = String), ("Content-Disposition" = String))),
+                (status = 206, description = "Verified single byte range", body = inline(AttachmentBytes), content_type = "*/*",
+                    headers(("ETag" = String), ("Content-Length" = i64), ("Accept-Ranges" = String), ("Content-Disposition" = String), ("Content-Range" = String))),
+                (status = 401, description = "Invalid, expired or revoked transfer ticket", body = ErrorBody),
+                (status = 404, description = "Missing or inaccessible attachment", body = ErrorBody),
+                (status = 409, description = "Preparation incomplete", body = ErrorBody),
+                (status = 412, description = "Representation changed or validator mismatch", body = ErrorBody),
+                (status = 416, description = "Unsatisfiable range", headers(("ETag" = String), ("Accept-Ranges" = String), ("Content-Range" = String))),
+                (status = 422, description = "Invalid id", body = ErrorBody),
+                (status = 428, description = "If-Match required", body = ErrorBody),
+                (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
+                (status = 500, description = "Verification failed", body = ErrorBody)
             )
         )]
-        async fn $transfer(State(service): State<DownloadService>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
+        async fn $transfer(State(service): State<DownloadService>, Path(id): Path<String>, headers: HeaderMap) -> Result<VerifiedAttachment, ApiError> {
             let resource = Resource::$variant($id::parse_str(&id)?);
             let transfer = service.open_transfer(&bearer(&headers)?, &resource).await?;
-            serve_verified(transfer, &headers)
+            Ok(VerifiedAttachment(transfer))
         }
     };
 }

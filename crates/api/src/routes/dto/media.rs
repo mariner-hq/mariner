@@ -27,6 +27,11 @@ pub struct DownloadTicketResponse {
     pub file_size: i64,
 }
 
+/// Schema-only marker: the response is a binary stream, never a JSON array.
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct AttachmentBytes(pub Vec<u8>);
+
 impl DownloadTicketResponse {
     pub fn from_ticket(
         ticket: mariner_core::services::download::transfer::Ticket,
