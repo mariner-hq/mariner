@@ -408,6 +408,169 @@ async fn prepared_is_owner_gated_refreshable_and_invalid_after_eviction() {
 
 const BLOCK: usize = 1024 * 1024;
 
+#[derive(Clone, Copy)]
+enum DuringOpen {
+    Logout,
+    RevokeAccess,
+    Healthy,
+}
+
+async fn stalled_open(periodic: bool, action: DuringOpen) {
+    let db = mariner_core::test_support::test_db().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("slow-open.mkv");
+    std::fs::write(&path, vec![7; BLOCK + 1]).unwrap();
+    let lib = seed_library(&db.handle, "private", LibraryType::Movie, "").await;
+    let item = seed_media_item(&db.handle, &lib.id, &path.to_string_lossy()).await;
+    let (state, session) = standard_user_state(&db, std::slice::from_ref(&lib.id), None).await;
+    let user = state
+        .auth_service
+        .validate_session(&session)
+        .await
+        .unwrap()
+        .user
+        .id;
+    let base = format!("/api/v1/items/{}/download/original", item.id);
+    let app = crate::create_router(state.clone(), vec![]);
+    let ticket = issue(&app, &base, &session).await;
+    let delay = Duration::from_millis(5100);
+    let mut body = if periodic {
+        let response = transfer(&app, &base, &ticket, "bytes=0-").await;
+        assert_eq!(response.status(), 206);
+        let mut stream = response.into_body().into_data_stream();
+        assert_eq!(stream.next().await.unwrap().unwrap().len(), BLOCK);
+        tokio::time::sleep(delay).await;
+        Some(stream)
+    } else {
+        None
+    };
+    let entered = state.download_service.pause_next_transfer_open().await;
+    let stall = async {
+        let release = entered.await.unwrap();
+        match action {
+            DuringOpen::Logout => state.auth_service.destroy_session(&session).await.unwrap(),
+            DuringOpen::RevokeAccess => state
+                .user_service
+                .revoke_library(user, lib.id)
+                .await
+                .unwrap(),
+            DuringOpen::Healthy => {}
+        }
+        tokio::time::sleep(delay).await;
+        release.send(()).unwrap();
+    };
+    let fetch = async {
+        if let Some(stream) = body.as_mut() {
+            let result = stream.next().await.unwrap();
+            if matches!(action, DuringOpen::Healthy) {
+                assert_eq!(result.unwrap().as_ref(), &[7]);
+            } else {
+                assert!(result.is_err(), "released a block after access loss");
+            }
+        } else {
+            let response = transfer(&app, &base, &ticket, "bytes=0-0").await;
+            match action {
+                DuringOpen::Logout => assert_eq!(response.status(), 401),
+                DuringOpen::RevokeAccess => assert_eq!(response.status(), 404),
+                DuringOpen::Healthy => {
+                    assert_eq!(response.status(), 206);
+                    assert_eq!(
+                        to_bytes(response.into_body(), 1).await.unwrap().as_ref(),
+                        &[7]
+                    );
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(stall, fetch);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn stalled_initial_open_rechecks_logout_before_delivery() {
+    stalled_open(false, DuringOpen::Logout).await;
+}
+
+#[tokio::test]
+async fn stalled_periodic_open_rechecks_logout_before_delivery() {
+    stalled_open(true, DuringOpen::Logout).await;
+}
+
+#[tokio::test]
+async fn stalled_opens_recheck_permissions_and_recover_healthy_readers() {
+    tokio::join!(
+        stalled_open(false, DuringOpen::RevokeAccess),
+        stalled_open(true, DuringOpen::RevokeAccess),
+        stalled_open(false, DuringOpen::Healthy),
+        stalled_open(true, DuringOpen::Healthy),
+    );
+}
+
+#[tokio::test]
+async fn two_stale_snapshots_fail_closed_and_a_fresh_request_can_recover() {
+    let (state, session, db) = authenticated_test_state().await;
+    let (item, _dir) = seed_item(&db, "two-stalls").await;
+    let base = format!("/api/v1/items/{item}/download/original");
+    let app = crate::create_router(state.clone(), vec![]);
+    let ticket = issue(&app, &base, &session).await;
+    let first = state.download_service.pause_next_transfer_open().await;
+    let stalls = async {
+        let release = first.await.unwrap();
+        let second = state.download_service.pause_next_transfer_open().await;
+        tokio::time::sleep(Duration::from_millis(5100)).await;
+        release.send(()).unwrap();
+        let release = second.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5100)).await;
+        release.send(()).unwrap();
+    };
+    let (_, response) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(stalls, transfer(&app, &base, &ticket, "bytes=0-"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 500);
+    let recovered = transfer(&app, &base, &ticket, "bytes=0-").await;
+    assert_eq!(
+        to_bytes(recovered.into_body(), 12).await.unwrap(),
+        "source bytes"
+    );
+}
+
+#[tokio::test]
+async fn obsolete_generation_releases_owner_budget_without_revoking_other_resources() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    state.download_service =
+        state
+            .download_service
+            .with_transfer_test_limits(|| {}, Duration::from_secs(10), 8, 1);
+    let other = seed_user(&db.handle, "other-admin", true).await;
+    let other_session = state.auth_service.create_session(other.id).await.unwrap();
+    let (item, dir) = seed_item(&db, "replace").await;
+    let (separate, _other_dir) = seed_item(&db, "unchanged").await;
+    let base = format!("/api/v1/items/{item}/download/original");
+    let other_base = format!("/api/v1/items/{separate}/download/original");
+    let app = crate::create_router(state, vec![]);
+    let old = issue(&app, &base, &session).await;
+    let unrelated = issue(&app, &other_base, &other_session).await;
+    let replacement = dir.path().join("new");
+    std::fs::write(&replacement, "replacement!").unwrap();
+    std::fs::rename(replacement, dir.path().join("replace.mkv")).unwrap();
+    assert_eq!(transfer(&app, &base, &old, "bytes=0-").await.status(), 412);
+    let new = issue(&app, &base, &session).await;
+    assert_ne!(old["etag"], new["etag"]);
+    for (resource, ticket, expected) in [
+        (&base, &new, "replacement!"),
+        (&other_base, &unrelated, "source bytes"),
+    ] {
+        let response = transfer(&app, resource, ticket, "bytes=0-").await;
+        assert_eq!(response.status(), 206);
+        assert_eq!(to_bytes(response.into_body(), 12).await.unwrap(), expected);
+    }
+}
+
 #[tokio::test]
 async fn impossible_owner_size_never_starts_or_caches_a_scan() {
     use std::sync::{

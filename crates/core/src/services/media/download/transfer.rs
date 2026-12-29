@@ -11,7 +11,7 @@ use mariner_db::{TokenHash, models::session};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
@@ -19,6 +19,9 @@ const LIFETIME: i64 = 86_400;
 const MAX_GRANTS: usize = 4096;
 const PER_USER: usize = 512;
 const LIVE_RECHECK: Duration = Duration::from_secs(5);
+
+#[cfg(feature = "test-utils")]
+type OpenRelease = tokio::sync::oneshot::Sender<()>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Resource {
@@ -86,6 +89,8 @@ pub(super) struct Transfers {
     owner_blocks: usize,
     poll_timeout: Duration,
     recheck: Duration,
+    #[cfg(feature = "test-utils")]
+    open_gate: Mutex<Option<tokio::sync::oneshot::Sender<OpenRelease>>>,
 }
 
 impl Default for Transfers {
@@ -100,11 +105,31 @@ impl Default for Transfers {
             owner_blocks: manifest::MAX_BLOCKS / 4,
             poll_timeout: Duration::from_secs(240),
             recheck: LIVE_RECHECK,
+            #[cfg(feature = "test-utils")]
+            open_gate: Mutex::default(),
         }
     }
 }
 
 impl DownloadService {
+    #[cfg(feature = "test-utils")]
+    pub async fn pause_next_transfer_open(&self) -> tokio::sync::oneshot::Receiver<OpenRelease> {
+        let (entered, wait) = tokio::sync::oneshot::channel();
+        *self.transfers.open_gate.lock().await = Some(entered);
+        wait
+    }
+
+    #[cfg(feature = "test-utils")]
+    async fn wait_at_open_gate(&self) {
+        let gate = self.transfers.open_gate.lock().await.take();
+        if let Some(entered) = gate {
+            let (release, wait) = tokio::sync::oneshot::channel();
+            if entered.send(release).is_ok() {
+                let _ = wait.await;
+            }
+        }
+    }
+
     /// Exercise slow disks, short polling and small owner quotas through the
     /// real router without changing global state or the production limits.
     #[cfg(feature = "test-utils")]
@@ -251,12 +276,7 @@ impl DownloadService {
             result = grant.manifest.wait(remaining.min(self.transfers.poll_timeout)) => result?,
         };
         // Never delegate from the pre-wait authorization snapshot.
-        let (viewer, attachment) = self.resolve_transfer(&grant.session, resource).await?;
-        if viewer.session_id != grant.session_id || viewer.user.id != grant.owner {
-            return Err(TransferError::Unauthorized);
-        }
-        grant.manifest.open(&attachment).await?;
-        grant.check()?;
+        let opened = self.authorized_open(&grant).await?;
         let token = if let Some(tag) = &etag {
             grant.etag.get_or_init(|| tag.to_owned());
             self.transfers.child(token)
@@ -266,7 +286,7 @@ impl DownloadService {
         Ok(Ticket {
             token,
             etag,
-            file_size: attachment.file_size,
+            file_size: opened.attachment.file_size,
             expires_at: grant.expires_at,
         })
     }
@@ -275,6 +295,46 @@ impl DownloadService {
         self.transfers
             .retire(|grant| &grant.session_id == session_id && &grant.resource == resource)
             .await;
+    }
+
+    /// Resolution includes storage I/O. Charge it and the open against the
+    /// snapshot's lifetime; allow one fresh attempt after a transient stall.
+    async fn authorized_open(&self, grant: &Grant) -> Result<AuthorizedOpen, TransferError> {
+        for _ in 0..2 {
+            grant.check()?;
+            let checked_at = Instant::now();
+            let (viewer, attachment) = self
+                .resolve_transfer(&grant.session, &grant.resource)
+                .await?;
+            if viewer.session_id != grant.session_id || viewer.user.id != grant.owner {
+                return Err(TransferError::Unauthorized);
+            }
+            #[cfg(feature = "test-utils")]
+            self.wait_at_open_gate().await;
+            let file = match grant.manifest.open(&attachment).await {
+                Err(TransferError::Changed) => {
+                    // A resource may have moved while another still refers
+                    // to the original file. Only retire this exact binding.
+                    self.transfers
+                        .retire(|g| {
+                            g.resource == grant.resource
+                                && Arc::ptr_eq(&g.manifest, &grant.manifest)
+                        })
+                        .await;
+                    return Err(TransferError::Changed);
+                }
+                result => result?,
+            };
+            grant.check()?;
+            if checked_at.elapsed() < LIVE_RECHECK {
+                return Ok(AuthorizedOpen {
+                    checked_at,
+                    attachment,
+                    file,
+                });
+            }
+        }
+        Err(TransferError::Failed)
     }
 
     pub async fn open_transfer(
@@ -286,19 +346,14 @@ impl DownloadService {
         let permit = Arc::clone(&self.transfers.readers)
             .try_acquire_owned()
             .map_err(|_| TransferError::Busy)?;
-        let (viewer, attachment) = self.resolve_transfer(&grant.session, resource).await?;
-        if viewer.session_id != grant.session_id || viewer.user.id != grant.owner {
-            return Err(TransferError::Unauthorized);
-        }
-        let file = grant.manifest.open(&attachment).await?;
-        grant.check()?;
+        let opened = self.authorized_open(&grant).await?;
         Ok(VerifiedTransfer {
             // The body outlives the request; retain the service for live authorization.
             service: self.clone(),
-            last_checked: std::time::Instant::now(),
+            last_checked: opened.checked_at,
             grant,
-            attachment,
-            file,
+            attachment: opened.attachment,
+            file: opened.file,
             _permit: permit,
         })
     }
@@ -450,9 +505,15 @@ impl Transfers {
     }
 }
 
+struct AuthorizedOpen {
+    checked_at: Instant,
+    attachment: ServedDownload,
+    file: std::fs::File,
+}
+
 pub struct VerifiedTransfer {
     service: DownloadService,
-    last_checked: std::time::Instant,
+    last_checked: Instant,
     grant: Arc<Grant>,
     attachment: ServedDownload,
     file: std::fs::File,
@@ -485,16 +546,13 @@ impl VerifiedTransfer {
         let grant = &reader.grant;
         grant.check()?;
         if reader.last_checked.elapsed() >= reader.service.transfers.recheck {
-            let (viewer, attachment) = reader
-                .service
-                .resolve_transfer(&grant.session, &grant.resource)
-                .await?;
-            if viewer.session_id != grant.session_id || viewer.user.id != grant.owner {
-                return Err(TransferError::Unauthorized);
-            }
-            grant.manifest.open(&attachment).await?;
-            reader.last_checked = std::time::Instant::now();
-            grant.check()?;
+            let opened = reader.service.authorized_open(grant).await?;
+            reader.last_checked = opened.checked_at;
+            reader.file = opened.file;
+        }
+        grant.check()?;
+        if reader.last_checked.elapsed() >= LIVE_RECHECK {
+            return Err(TransferError::Failed);
         }
         Ok((reader, bytes))
     }
