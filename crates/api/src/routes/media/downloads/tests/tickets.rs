@@ -409,6 +409,161 @@ async fn prepared_is_owner_gated_refreshable_and_invalid_after_eviction() {
 const BLOCK: usize = 1024 * 1024;
 
 #[tokio::test]
+async fn impossible_owner_size_never_starts_or_caches_a_scan() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let (mut state, session, db) = authenticated_test_state().await;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&starts);
+    state.download_service = state.download_service.with_transfer_test_limits(
+        move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        Duration::from_secs(10),
+        1,
+        1,
+    );
+    let (item, dir) = seed_item(&db, "oversize").await;
+    let path = dir.path().join("oversize.mkv");
+    std::fs::write(&path, vec![1; BLOCK + 1]).unwrap();
+    let base = format!("/api/v1/items/{item}/download/original");
+    let app = crate::create_router(state.clone(), vec![]);
+    let response = request(&app, "POST", &format!("{base}/ticket"), &session, &[]).await;
+    assert_eq!(response.status(), 413);
+    assert_eq!(body_json(response).await["code"], "payload_too_large");
+    assert_eq!(state.download_service.idle_transfer_counts().await, (0, 0));
+    assert_eq!(starts.load(Ordering::Relaxed), 0);
+    std::fs::write(path, vec![1; BLOCK]).unwrap();
+    issue(&app, &base, &session).await;
+    assert_eq!(starts.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn cold_slots_are_first_come_under_sustained_single_owner_load() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    let other = seed_user(&db.handle, "other-admin", true).await;
+    let other_session = state.auth_service.create_session(other.id).await.unwrap();
+    let (release, rx) = std::sync::mpsc::channel::<()>();
+    let rx = std::sync::Mutex::new(rx);
+    state.download_service = state.download_service.with_transfer_test_limits(
+        move || {
+            let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        },
+        Duration::from_secs(10),
+        8,
+        8,
+    );
+    let app = crate::create_router(state.clone(), vec![]);
+    let mut dirs = Vec::new();
+    for name in ["load-a", "load-b"] {
+        let (item, dir) = seed_item(&db, name).await;
+        dirs.push(dir);
+        let path = format!("/api/v1/items/{item}/download/original/ticket");
+        assert_eq!(
+            request(&app, "POST", &path, &session, &[]).await.status(),
+            202
+        );
+    }
+    let (item, _dir) = seed_item(&db, "contender").await;
+    let path = format!("/api/v1/items/{item}/download/original/ticket");
+    let start = Instant::now();
+    for _ in 0..20 {
+        assert_eq!(
+            request(&app, "POST", &path, &other_session, &[])
+                .await
+                .status(),
+            429
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let held = start.elapsed();
+    drop(release);
+    state.download_service.idle_transfer_counts().await;
+    assert_eq!(
+        request(&app, "POST", &path, &other_session, &[])
+            .await
+            .status(),
+        202
+    );
+    eprintln!(
+        "second owner: 0/20 admitted over {held:?}; admitted {:?} after release",
+        start.elapsed() - held
+    );
+}
+
+#[tokio::test]
+async fn cold_scan_reclaims_logged_out_parent_without_another_request() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    let (release, rx) = std::sync::mpsc::channel::<()>();
+    let rx = std::sync::Mutex::new(rx);
+    let (started, mut wait) = tokio::sync::mpsc::channel(1);
+    state.download_service = state.download_service.with_transfer_test_limits(
+        move || {
+            started.blocking_send(()).unwrap();
+            rx.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap();
+        },
+        Duration::from_secs(10),
+        8,
+        8,
+    );
+    let (item, _dir) = seed_item(&db, "orphan").await;
+    let path = format!("/api/v1/items/{item}/download/original/ticket");
+    let app = crate::create_router(state.clone(), vec![]);
+    assert_eq!(
+        request(&app, "POST", &path, &session, &[]).await.status(),
+        202
+    );
+    wait.recv().await.unwrap();
+    state.auth_service.destroy_session(&session).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    release.send(()).unwrap();
+    assert_eq!(state.download_service.idle_transfer_counts().await, (0, 0));
+}
+
+#[tokio::test]
+async fn invalidation_then_admission_and_delete_stop_a_sibling_reader_before_live_recheck() {
+    let (state, session, db) = authenticated_test_state().await;
+    let (item, dir) = seed_item(&db, "shared").await;
+    let path = dir.path().join("shared.mkv");
+    let mut bytes = vec![3; BLOCK * 3];
+    std::fs::write(&path, &bytes).unwrap();
+    let base = format!("/api/v1/items/{item}/download/original");
+    let app = crate::create_router(state, vec![]);
+    let ticket = issue(&app, &base, &session).await;
+    let start = Instant::now();
+    let mut sibling = transfer(&app, &base, &ticket, "bytes=0-")
+        .await
+        .into_body()
+        .into_data_stream();
+    let mut detector = transfer(&app, &base, &ticket, "bytes=1048576-")
+        .await
+        .into_body()
+        .into_data_stream();
+    for body in [&mut sibling, &mut detector] {
+        assert_eq!(body.next().await.unwrap().unwrap().len(), BLOCK);
+    }
+    bytes[2 * BLOCK] ^= 1;
+    std::fs::write(path, bytes).unwrap();
+    assert!(detector.next().await.unwrap().is_err());
+    let mint = format!("{base}/ticket");
+    assert_eq!(
+        request(&app, "POST", &mint, &session, &[]).await.status(),
+        202
+    );
+    assert_eq!(
+        request(&app, "DELETE", &mint, &session, &[]).await.status(),
+        204
+    );
+    assert!(sibling.next().await.unwrap().is_err());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
 async fn revocation_stops_both_open_bodies_and_rewrite_stops_at_the_first_bad_block() {
     let (mut state, session, db) = authenticated_test_state().await;
     state.download_service =
@@ -515,7 +670,6 @@ async fn last_reservation_redeems_repeatedly_and_logout_releases_owner_quota() {
     );
     issue(&app, &second_base, &other_session).await;
     state.auth_service.destroy_session(&session).await.unwrap();
-    state.download_service.sweep_transfer_test_sessions().await;
     let replacement = state.auth_service.create_session(owner).await.unwrap();
     issue(&app, &second_base, &replacement).await;
     assert_eq!(

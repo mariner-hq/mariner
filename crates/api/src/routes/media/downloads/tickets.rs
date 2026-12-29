@@ -61,6 +61,7 @@ impl From<TransferError> for ApiError {
                 Self::NotFound("download unavailable".into())
             }
             TransferError::Busy => Self::TooManyRequests("download capacity reached".into()),
+            TransferError::TooLarge => Self::PayloadTooLarge(error.to_string()),
             TransferError::Failed => Self::Internal("download verification failed".into()),
             TransferError::Download(error) => error.into(),
         }
@@ -102,6 +103,7 @@ macro_rules! attachment_routes {
                 (status = 404, description = "Missing, expired, deleted or inaccessible; do not automatically recreate", body = ErrorBody),
                 (status = 409, description = "Preparation incomplete", body = ErrorBody),
                 (status = 412, description = "Representation changed", body = ErrorBody),
+                (status = 413, description = "Attachment exceeds the 512 GiB verification limit; do not retry this representation", body = ErrorBody),
                 (status = 422, description = "Invalid id", body = ErrorBody),
                 (status = 429, description = "Capacity reached; retry with backoff", body = ErrorBody),
                 (status = 500, description = "Verification failed", body = ErrorBody)

@@ -16,6 +16,15 @@ const BLOCK: usize = 1024 * 1024;
 pub(super) const MAX_INDEXES: usize = 256;
 pub(super) const MAX_BLOCKS: usize = 2 * 1024 * 1024; // 64 MiB total, including live readers.
 type Hash = [u8; 32];
+type ScanParents = (std::sync::Weak<super::Transfers>, sqlx::SqlitePool);
+
+pub(super) fn check_size(size: i64, owner_blocks: usize) -> Result<(), TransferError> {
+    let bytes = u64::try_from(size).map_err(|_| TransferError::Changed)?;
+    if bytes.div_ceil(BLOCK as u64) > owner_blocks.min(MAX_BLOCKS) as u64 {
+        return Err(TransferError::TooLarge);
+    }
+    Ok(())
+}
 
 #[derive(PartialEq, Eq)]
 struct Generation {
@@ -83,9 +92,28 @@ impl Default for Index {
 }
 
 impl Index {
-    pub(super) async fn lookup(
+    #[cfg(feature = "test-utils")]
+    pub(super) async fn idle(&self) {
+        drop(self.scans.acquire_many(2).await);
+    }
+
+    #[cfg(feature = "test-utils")]
+    pub(super) async fn len(&self) -> usize {
+        self.entries.lock().await.len()
+    }
+
+    #[cfg(test)]
+    async fn lookup(
         &self,
         attachment: &ServedDownload,
+    ) -> Result<(Arc<Manifest>, Option<String>), TransferError> {
+        self.lookup_for(attachment, None).await
+    }
+
+    pub(super) async fn lookup_for(
+        &self,
+        attachment: &ServedDownload,
+        parents: Option<ScanParents>,
     ) -> Result<(Arc<Manifest>, Option<String>), TransferError> {
         let file = tokio::fs::File::open(&attachment.file_path)
             .await
@@ -137,11 +165,18 @@ impl Index {
         let lifetime = Arc::downgrade(&self.lifetime);
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            match scan.build(file, count, lifetime, &cache) {
+            match scan.build(file, count, lifetime, &cache, parents.as_ref()) {
                 Ok(hashes) => {
                     sender.send_replace(Some(hashes));
                 }
-                Err(_) => scan.invalid.store(true, Ordering::Release),
+                Err(_) => {
+                    scan.invalid.store(true, Ordering::Release);
+                    cache.blocking_lock().retain(|m| !Arc::ptr_eq(m, &scan));
+                    if let Some(registry) = parents.and_then(|(weak, _)| weak.upgrade()) {
+                        tokio::runtime::Handle::current()
+                            .block_on(registry.retire(|g| Arc::ptr_eq(&g.manifest, &scan)));
+                    }
+                }
             }
             drop(scan);
         });
@@ -187,7 +222,9 @@ impl Manifest {
         count: u32,
         lifetime: std::sync::Weak<()>,
         cache: &Mutex<VecDeque<Arc<Manifest>>>,
+        parents: Option<&ScanParents>,
     ) -> Result<Content, TransferError> {
+        let mut checked = std::time::Instant::now();
         #[cfg(any(test, feature = "test-utils"))]
         (self.before_io)();
         let mut hashes = Vec::with_capacity(count as usize);
@@ -197,6 +234,15 @@ impl Manifest {
             // Blocking work cannot be aborted; stop at the next block on shutdown.
             if lifetime.strong_count() == 0 {
                 return Err(TransferError::Failed);
+            }
+            // Only a live cold scan needs to revalidate its owners. No timer
+            // runs while the cache is idle or while disk I/O is stalled.
+            if let Some((weak, pool)) = parents
+                && checked.elapsed() >= super::LIVE_RECHECK
+            {
+                let registry = weak.upgrade().ok_or(TransferError::Failed)?;
+                tokio::runtime::Handle::current().block_on(registry.sweep(pool, Some(self)));
+                checked = std::time::Instant::now();
             }
             // Only index + worker remain. Serialize the final interest check
             // with lookup so a concurrent mint cannot adopt an abandoned scan.
@@ -249,9 +295,7 @@ impl Manifest {
         let mut bytes = vec![0; (self.generation.size - start).min(BLOCK as u64) as usize];
         file.seek(SeekFrom::Start(start))
             .map_err(|_| TransferError::Failed)?;
-        file.read_exact(&mut bytes)
-            .map_err(|_| TransferError::Changed)?;
-        if Hash::from(Sha256::digest(&bytes)) != expected {
+        if file.read_exact(&mut bytes).is_err() || Hash::from(Sha256::digest(&bytes)) != expected {
             self.invalid.store(true, Ordering::Release);
             return Err(TransferError::Changed);
         }
@@ -345,7 +389,7 @@ mod tests {
         registry.insert(a.clone(), 1, &db.pool).await.unwrap();
         registry.insert(a.clone(), 1, &db.pool).await.unwrap();
         assert!(matches!(
-            registry.insert(b.clone(), 1, &db.pool).await,
+            registry.check_capacity(&owner, Some(&b.manifest)).await,
             Err(TransferError::Busy)
         ));
         registry

@@ -10733,6 +10733,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Attachment exceeds the 512 GiB verification limit; do not retry this representation */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Invalid id */
             422: {
                 headers: {
@@ -11899,6 +11908,15 @@ export interface operations {
             };
             /** @description Representation changed */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Attachment exceeds the 512 GiB verification limit; do not retry this representation */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

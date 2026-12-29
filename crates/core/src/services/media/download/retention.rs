@@ -33,6 +33,7 @@ impl DownloadService {
     /// Expired artifacts, crash orphans, stale temp files, unreferenced artifacts
     /// and the global cache budget.
     pub async fn cleanup_expired(&self) -> Result<usize, DownloadServiceError> {
+        self.transfers.cleanup(&self.pool).await;
         let now = Self::now();
         let mut cleaned = 0;
         for row in download::find_expired(&self.pool, now).await? {

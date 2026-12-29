@@ -3750,6 +3750,16 @@
               }
             }
           },
+          "413": {
+            "description": "Attachment exceeds the 512 GiB verification limit; do not retry this representation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid id",
             "content": {
@@ -5242,6 +5252,16 @@
           },
           "412": {
             "description": "Representation changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Attachment exceeds the 512 GiB verification limit; do not retry this representation",
             "content": {
               "application/json": {
                 "schema": {

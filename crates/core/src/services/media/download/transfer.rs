@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 const LIFETIME: i64 = 86_400;
 const MAX_GRANTS: usize = 4096;
 const PER_USER: usize = 512;
+const LIVE_RECHECK: Duration = Duration::from_secs(5);
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Resource {
@@ -35,6 +36,8 @@ pub enum TransferError {
     Missing,
     #[error("download capacity reached")]
     Busy,
+    #[error("attachment exceeds the download verification limit")]
+    TooLarge,
     #[error("download verification failed")]
     Failed,
     #[error(transparent)]
@@ -66,6 +69,9 @@ impl Grant {
         if self.revoked.is_cancelled() || self.expires_at <= DownloadService::now() {
             return Err(TransferError::Unauthorized);
         }
+        if self.manifest.invalid() {
+            return Err(TransferError::Changed);
+        }
         Ok(())
     }
 }
@@ -80,7 +86,6 @@ pub(super) struct Transfers {
     owner_blocks: usize,
     poll_timeout: Duration,
     recheck: Duration,
-    cleanup: OnceLock<()>,
 }
 
 impl Default for Transfers {
@@ -94,8 +99,7 @@ impl Default for Transfers {
             per_user: PER_USER,
             owner_blocks: manifest::MAX_BLOCKS / 4,
             poll_timeout: Duration::from_secs(240),
-            recheck: Duration::from_secs(5),
-            cleanup: OnceLock::new(),
+            recheck: LIVE_RECHECK,
         }
     }
 }
@@ -124,8 +128,12 @@ impl DownloadService {
     }
 
     #[cfg(feature = "test-utils")]
-    pub async fn sweep_transfer_test_sessions(&self) {
-        self.transfers.sweep(&self.pool).await;
+    pub async fn idle_transfer_counts(&self) -> (usize, usize) {
+        self.transfers.index.idle().await;
+        (
+            self.transfers.grants.lock().await.len(),
+            self.transfers.index.len().await,
+        )
     }
 
     async fn resolve_transfer(
@@ -133,11 +141,14 @@ impl DownloadService {
         parent: &TokenHash,
         resource: &Resource,
     ) -> Result<(ValidatedSession, ServedDownload), TransferError> {
-        let viewer: ValidatedSession = session::find_valid_by_hash(&self.pool, parent)
+        let Some(row) = session::find_valid_by_hash(&self.pool, parent)
             .await
             .map_err(|_| TransferError::Failed)?
-            .ok_or(TransferError::Unauthorized)?
-            .into();
+        else {
+            self.transfers.retire(|g| &g.session == parent).await;
+            return Err(TransferError::Unauthorized);
+        };
+        let viewer: ValidatedSession = row.into();
         let restriction = ContentRestriction::for_session(
             viewer.user.is_admin,
             viewer.profile.max_content_rating.as_deref(),
@@ -182,8 +193,24 @@ impl DownloadService {
     ) -> Result<Ticket, TransferError> {
         let session = TokenHash::from_raw(session_token);
         let (viewer, attachment) = self.resolve_transfer(&session, &resource).await?;
-        drop(self.transfers.check_capacity(&viewer.user.id, None).await?);
-        let (manifest, etag) = self.transfers.index.lookup(&attachment).await?;
+        manifest::check_size(attachment.file_size, self.transfers.owner_blocks)?;
+        let admit = async || {
+            drop(self.transfers.check_capacity(&viewer.user.id, None).await?);
+            self.transfers
+                .index
+                .lookup_for(
+                    &attachment,
+                    Some((Arc::downgrade(&self.transfers), self.pool.clone())),
+                )
+                .await
+        };
+        let (manifest, etag) = match admit().await {
+            Err(TransferError::Busy) => {
+                self.transfers.sweep(&self.pool, None).await;
+                admit().await?
+            }
+            result => result?,
+        };
         self.transfers
             .insert(
                 Grant {
@@ -216,7 +243,11 @@ impl DownloadService {
         let remaining = Duration::from_secs((grant.expires_at - Self::now()).max(0) as u64);
         let etag = tokio::select! {
             biased;
-            _ = grant.revoked.cancelled() => return Err(TransferError::Unauthorized),
+            _ = grant.revoked.cancelled() => return Err(if grant.manifest.invalid() {
+                TransferError::Changed
+            } else {
+                TransferError::Unauthorized
+            }),
             result = grant.manifest.wait(remaining.min(self.transfers.poll_timeout)) => result?,
         };
         // Never delegate from the pre-wait authorization snapshot.
@@ -241,13 +272,9 @@ impl DownloadService {
     }
 
     pub async fn revoke_tickets(&self, session_id: &SessionId, resource: &Resource) {
-        self.transfers.grants.lock().await.retain(|_, grant| {
-            if &grant.session_id == session_id && &grant.resource == resource {
-                grant.revoked.cancel();
-                return false;
-            }
-            true
-        });
+        self.transfers
+            .retire(|grant| &grant.session_id == session_id && &grant.resource == resource)
+            .await;
     }
 
     pub async fn open_transfer(
@@ -289,31 +316,49 @@ impl Transfers {
         format!("{digest:x}")
     }
 
-    async fn sweep(&self, pool: &sqlx::SqlitePool) {
+    async fn retire(&self, predicate: impl Fn(&Grant) -> bool) {
+        let mut grants = self.grants.lock().await;
+        Self::retire_locked(&mut grants, predicate);
+    }
+
+    fn retire_locked(
+        grants: &mut HashMap<TokenHash, Arc<Grant>>,
+        predicate: impl Fn(&Grant) -> bool,
+    ) {
+        grants.retain(|_, grant| {
+            if predicate(grant) {
+                grant.revoked.cancel();
+                return false;
+            }
+            true
+        });
+    }
+
+    pub(super) async fn cleanup(&self, pool: &sqlx::SqlitePool) {
+        self.sweep(pool, None).await;
+    }
+
+    async fn sweep(&self, pool: &sqlx::SqlitePool, scan: Option<&Manifest>) {
         let snapshot: HashSet<_> = self
             .grants
             .lock()
             .await
             .values()
+            .filter(|g| scan.is_none_or(|m| std::ptr::eq(m, g.manifest.as_ref())))
             .map(|g| g.session_id.clone())
             .collect();
         if snapshot.is_empty() {
             return;
         }
         let active = session::active_subset(pool, &snapshot).await.ok();
-        self.grants.lock().await.retain(|_, grant| {
-            if grant.check().is_err()
-                || grant.manifest.invalid()
+        self.retire(|grant| {
+            grant.check().is_err()
                 || (snapshot.contains(&grant.session_id)
                     && active
                         .as_ref()
                         .is_some_and(|ids| !ids.contains(&grant.session_id)))
-            {
-                grant.revoked.cancel();
-                return false;
-            }
-            true
-        });
+        })
+        .await;
     }
 
     async fn check_capacity(
@@ -322,8 +367,7 @@ impl Transfers {
         incoming: Option<&Arc<Manifest>>,
     ) -> Result<tokio::sync::MutexGuard<'_, HashMap<TokenHash, Arc<Grant>>>, TransferError> {
         let mut grants = self.grants.lock().await;
-        let now = DownloadService::now();
-        grants.retain(|_, grant| grant.expires_at > now && !grant.manifest.invalid());
+        Self::retire_locked(&mut grants, |g| g.check().is_err());
         if grants.len() >= MAX_GRANTS
             || grants.values().filter(|g| &g.owner == owner).count() >= self.per_user
         {
@@ -352,23 +396,20 @@ impl Transfers {
         file_size: i64,
         pool: &sqlx::SqlitePool,
     ) -> Result<Ticket, TransferError> {
-        let mut grants = self
+        let mut grants = match self
             .check_capacity(&grant.owner, Some(&grant.manifest))
-            .await?;
-        self.cleanup.get_or_init(|| {
-            let registry = Arc::downgrade(self);
-            // A weak registry lets shutdown release scans and the session pool.
-            let pool = pool.clone();
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    let Some(registry) = registry.upgrade() else {
-                        break;
-                    };
-                    registry.sweep(&pool).await;
-                }
-            });
-        });
+            .await
+        {
+            Err(TransferError::Busy) => {
+                self.sweep(pool, None).await;
+                self.check_capacity(&grant.owner, Some(&grant.manifest))
+                    .await?
+            }
+            result => result?,
+        };
+        if grant.manifest.invalid() {
+            return Err(TransferError::Changed);
+        }
         let ticket = Ticket {
             token: uuid::Uuid::new_v4().to_string(),
             etag: grant.etag.get().cloned(),
@@ -395,17 +436,17 @@ impl Transfers {
         } else {
             TokenHash::from_raw(&self.child(token))
         };
-        self.grants
-            .lock()
-            .await
+        let mut grants = self.grants.lock().await;
+        let grant = grants
             .get(&key)
-            .filter(|grant| {
-                grant.check().is_ok()
-                    && &grant.resource == resource
-                    && (!ready || grant.etag.get().is_some())
-            })
+            .filter(|grant| &grant.resource == resource && (!ready || grant.etag.get().is_some()))
             .cloned()
-            .ok_or(TransferError::Unauthorized)
+            .ok_or(TransferError::Unauthorized)?;
+        if let Err(error) = grant.check() {
+            Self::retire_locked(&mut grants, |g| g.check().is_err());
+            return Err(error);
+        }
+        Ok(grant)
     }
 }
 
