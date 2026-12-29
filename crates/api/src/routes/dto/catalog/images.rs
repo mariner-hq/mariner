@@ -1,5 +1,10 @@
 use super::*;
 
+/// Encoded image bytes in the response media type.
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct ArtworkBytes(pub Vec<u8>);
+
 #[derive(serde::Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ArtworkSize {

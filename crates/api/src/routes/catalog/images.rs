@@ -15,7 +15,7 @@ use mariner_core::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::AuthUser;
-use crate::routes::dto::{ArtworkSize, ImageVariantResponse};
+use crate::routes::dto::{ArtworkBytes, ArtworkSize, ImageVariantResponse};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -193,7 +193,9 @@ async fn respond_kind(
     responses(
         (status = 400, description = "Invalid size or kind", body = ErrorBody),
         (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
-        (status = 200, description = "Image bytes (cached or freshly fetched)"),
+        (status = 200, description = "JPEG thumbnail or original image", content(
+            (ArtworkBytes = "image/jpeg"), (ArtworkBytes = "image/*")
+        )),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No artwork of this kind", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
@@ -234,7 +236,9 @@ async fn get_item_image(
     responses(
         (status = 400, description = "Invalid size or kind", body = ErrorBody),
         (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
-        (status = 200, description = "Image bytes (cached or freshly fetched)"),
+        (status = 200, description = "JPEG thumbnail or original image", content(
+            (ArtworkBytes = "image/jpeg"), (ArtworkBytes = "image/*")
+        )),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No artwork of this kind", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
@@ -275,7 +279,9 @@ async fn get_show_image(
     responses(
         (status = 400, description = "Invalid size or kind", body = ErrorBody),
         (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
-        (status = 200, description = "Image bytes (cached or freshly fetched)"),
+        (status = 200, description = "JPEG thumbnail or original image", content(
+            (ArtworkBytes = "image/jpeg"), (ArtworkBytes = "image/*")
+        )),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No artwork of this kind", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
@@ -337,7 +343,9 @@ async fn get_season_image(
     responses(
         (status = 400, description = "Invalid size or kind", body = ErrorBody),
         (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
-        (status = 200, description = "Image bytes (cached or freshly fetched)"),
+        (status = 200, description = "JPEG thumbnail or original image", content(
+            (ArtworkBytes = "image/jpeg"), (ArtworkBytes = "image/*")
+        )),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No headshot for this person", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),

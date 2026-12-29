@@ -509,6 +509,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         schemas(
             routes::dto::HealthResponse,
             routes::dto::ArtworkSize,
+            routes::dto::ArtworkBytes,
             routes::browse::BrowseRequest,
             routes::browse::BrowseScopeRequest,
             routes::dto::LibraryResponse,

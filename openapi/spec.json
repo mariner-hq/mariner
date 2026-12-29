@@ -6164,7 +6164,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Image bytes (cached or freshly fetched)"
+            "description": "JPEG thumbnail or original image",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              }
+            }
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
@@ -10224,7 +10236,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Image bytes (cached or freshly fetched)"
+            "description": "JPEG thumbnail or original image",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              }
+            }
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
@@ -10584,7 +10608,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Image bytes (cached or freshly fetched)"
+            "description": "JPEG thumbnail or original image",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              }
+            }
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
@@ -12355,7 +12391,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Image bytes (cached or freshly fetched)"
+            "description": "JPEG thumbnail or original image",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkBytes"
+                }
+              }
+            }
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
@@ -14393,6 +14441,11 @@
             "type": "string"
           }
         }
+      },
+      "ArtworkBytes": {
+        "type": "string",
+        "format": "binary",
+        "description": "Encoded image bytes in the response media type."
       },
       "ArtworkSize": {
         "type": "string",

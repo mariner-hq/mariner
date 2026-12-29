@@ -17,7 +17,7 @@ const MAX_ENTRY_BYTES: usize = 256 * 1024;
 type Bounds = (u32, u32);
 type Key = ([u8; 32], Bounds);
 type Entries = Mutex<VecDeque<(Key, Box<[u8]>)>>;
-type Flights = Mutex<HashMap<(String, String), Weak<tokio::sync::Mutex<()>>>>;
+type Flights = tokio::sync::Mutex<HashMap<(String, String), Weak<tokio::sync::Mutex<()>>>>;
 
 pub(super) struct Thumbnails {
     admission: Semaphore,
@@ -30,7 +30,7 @@ impl Default for Thumbnails {
     fn default() -> Self {
         Self {
             admission: Semaphore::new(32),
-            flights: Mutex::default(),
+            flights: Flights::default(),
             workers: Arc::new(Semaphore::new(2)),
             entries: Arc::default(),
         }
@@ -51,7 +51,7 @@ impl ImageService {
             .try_acquire()
             .map_err(|_| ThumbnailBusy)?;
         let flight = {
-            let mut flights = self.thumbnails.flights.lock().map_err(|_| ThumbnailBusy)?;
+            let mut flights = self.thumbnails.flights.lock().await;
             flights.retain(|_, slot| slot.strong_count() > 0);
             let slot = flights.entry((id.to_owned(), kind.to_owned())).or_default();
             slot.upgrade().unwrap_or_else(|| {

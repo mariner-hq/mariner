@@ -4243,6 +4243,11 @@ export interface components {
             id: string;
             name: string;
         };
+        /**
+         * Format: binary
+         * @description Encoded image bytes in the response media type.
+         */
+        ArtworkBytes: string;
         /** @enum {string} */
         ArtworkSize: "thumb";
         /** @description One probed audio stream as exposed over the API. */
@@ -12721,12 +12726,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -16067,12 +16075,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -16341,12 +16352,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -17943,12 +17957,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
