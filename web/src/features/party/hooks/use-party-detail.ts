@@ -124,7 +124,7 @@ export function applyPartyEvent(cache: QueryClient, partyId: string, event: Deta
 
 /** A newer GET supersedes the whole read. SSE only supersedes the fields
  * it carries, leaving unrelated seat and chat backfill available. */
-export async function fetchPartyDetail(cache: QueryClient, partyId: string, isCurrent: () => boolean) {
+export async function fetchPartyDetail(cache: QueryClient, partyId: string, signal: AbortSignal) {
   const queryKey = partyKeys.detail(partyId);
   const query = cache.getQueryCache().find({ queryKey });
   if (!query) return;
@@ -132,10 +132,10 @@ export async function fetchPartyDetail(cache: QueryClient, partyId: string, isCu
   const state = timeline(query);
   state.read = patch;
   if (state.action) state.action.recovery = state.action.observed ? "after-echo" : "ambiguous";
-  const current = () => isCurrent() && timelines.get(query) === state && state.read === patch &&
+  const current = () => !signal.aborted && timelines.get(query) === state && state.read === patch &&
     cache.getQueryCache().find({ queryKey }) === query;
   try {
-    const snapshot = assertOk(await client.party.parties.getById.get(partyId));
+    const snapshot = assertOk(await client.party.parties.getById.get(partyId, { signal }));
     if (!current()) return;
     const ring = snapshot.recent_chat;
     if (ring.length) {
@@ -167,7 +167,7 @@ export function usePartyDetail(
   return useQuery({
     queryKey: partyKeys.detail(partyId),
     queryFn: async ({ client: cache, signal }) => {
-      const snapshot = await fetchPartyDetail(cache, partyId, () => !signal.aborted);
+      const snapshot = await fetchPartyDetail(cache, partyId, signal);
       // Only a cached seat can arm a stream during discovery. If that stream
       // retired this GET, retain the authoritative row instead of reverting it.
       const detail = snapshot ?? cache.getQueryData<PartyDetail>(partyKeys.detail(partyId));

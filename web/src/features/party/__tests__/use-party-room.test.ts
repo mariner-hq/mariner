@@ -228,6 +228,98 @@ describe("classifyPartyDetailError", () => {
 });
 
 describe("usePartyRoom", () => {
+  it("recovers a missed pause after a transient reconnect failure without another event", async () => {
+    const api = setupApi();
+    const { queryClient, wrapper } = sharedClient();
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    const source = FakeEventSource.instances[0];
+    await act(async () => { source.open(); });
+    await act(async () => { source.retry(); });
+    const read = api("party.parties.getById.get");
+    read.mockClear();
+    const paused = { ...partyDetail().transport, playing: false, position_seconds: 91 };
+    read.mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue(apiOk(partyDetail({ transport: paused })));
+    await act(async () => { source.open(); await vi.advanceTimersByTimeAsync(999); });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"))?.transport).toEqual(paused);
+    expect(result.current.status).toBe("connected");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts an in-flight recovery retry when a replacement connection opens", async () => {
+    const api = setupApi();
+    const { queryClient, wrapper } = sharedClient();
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const read = api("party.parties.getById.get");
+    const paused = { ...partyDetail().transport, playing: false, position_seconds: 31 };
+    let previous: AbortSignal | undefined;
+    read.mockClear().mockRejectedValueOnce(new TypeError("offline"))
+      .mockImplementationOnce(async (_id: string, init: RequestInit) => {
+        previous = init.signal ?? undefined;
+        await held;
+        return apiOk(partyDetail({ seats: [] }));
+      })
+      .mockResolvedValue(apiOk(partyDetail({ transport: paused })));
+    await act(async () => { fireOpen(); await vi.advanceTimersByTimeAsync(1000); });
+    expect(previous?.aborted).toBe(false);
+    await act(async () => { fireOpen(); });
+    expect(previous?.aborted).toBe(true);
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(60_000); });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(result.current.status).toBe("connected");
+    expect(queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"))?.transport).toEqual(paused);
+  });
+
+  it("bounds recovery after repeated failures without evicting the viewer", async () => {
+    const api = setupApi();
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    const read = api("party.parties.getById.get");
+    read.mockClear().mockRejectedValue(new TypeError("offline"));
+    await act(async () => { fireOpen(); });
+    for (const [index, delay] of [1000, 2000, 4000, 8000].entries()) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay - 1); });
+      expect(read).toHaveBeenCalledTimes(index + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(result.current.status).toBe("connected");
+  });
+
+  it.each(["unmount", "ended", "evicted", "reopened"])("cancels a pending retry when %s", async (reason) => {
+    const api = setupApi();
+    const { wrapper } = sharedClient();
+    const { unmount } = renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    const read = api("party.parties.getById.get");
+    read.mockClear().mockRejectedValueOnce(new TypeError("offline"));
+    await act(async () => { fireOpen(); });
+    const source = FakeEventSource.instances[0];
+    await act(async () => {
+      if (reason === "unmount") unmount();
+      if (reason === "reopened") source.open();
+      if (reason === "ended") source.emit("party.ended", { reason: "stream_failed" });
+      if (reason === "evicted") source.emit("party.updated", {
+        state: "live", seats: [seat("u-2", "Bob")], transport: null,
+      });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(read).toHaveBeenCalledTimes(reason === "reopened" ? 2 : 1);
+  });
+
   for (const action of ["ready", "start"] as const) {
     it.each(["GET", "POST"])("rechecks an ambiguous " + action + " against earlier discovery once, %s first", async (first) => {
       const api = setupApi();

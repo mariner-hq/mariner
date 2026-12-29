@@ -108,7 +108,7 @@ fn push_candidates(
 // Keep a regional window independent of the newest titles. A slice of
 // the same index range is enough; no catalog-wide score or sort.
 fn push_genres(b: &mut QueryBuilder<Sqlite>, seed: &MovieSignals) {
-    const LANE: &str = " UNION ALL SELECT * FROM (SELECT g.media_item_id FROM media_item_genres g
+    const LANE: &str = "SELECT g.media_item_id FROM media_item_genres g
         CROSS JOIN visible v ON v.id = g.media_item_id WHERE g.genre_id = ";
     let country = seed
         .original_country
@@ -120,12 +120,22 @@ fn push_genres(b: &mut QueryBuilder<Sqlite>, seed: &MovieSignals) {
         .as_deref()
         .and_then(mariner_types::normalize_language);
     for genre in seed.genres.iter().take(8) {
-        b.push(LANE).push_bind(genre.clone());
+        b.push(" UNION ALL SELECT * FROM (");
         if country.is_none() && language.is_none() {
-            b.push(" ORDER BY g.media_item_id DESC LIMIT 96)");
+            b.push(LANE)
+                .push_bind(genre.clone())
+                .push(" ORDER BY g.media_item_id DESC LIMIT 96)");
             continue;
         }
-        b.push(" ORDER BY g.media_item_id DESC LIMIT 64)");
+        // If the first window exhausted the visible genre, every regional
+        // hit is already included. LIMIT 0 skips the second index walk.
+        b.push("WITH recent AS MATERIALIZED (")
+            .push(LANE)
+            .push_bind(genre.clone())
+            .push(
+                " ORDER BY g.media_item_id DESC LIMIT 64)
+                   SELECT * FROM recent UNION ALL SELECT * FROM (",
+            );
         b.push(LANE).push_bind(genre.clone());
         if let Some(country) = country {
             b.push(" AND trim(v.country) = ")
@@ -141,7 +151,10 @@ fn push_genres(b: &mut QueryBuilder<Sqlite>, seed: &MovieSignals) {
             }
             b.push(")");
         }
-        b.push(" ORDER BY g.media_item_id DESC LIMIT 32)");
+        b.push(
+            " ORDER BY g.media_item_id DESC
+                 LIMIT CASE WHEN (SELECT count(*) FROM recent) = 64 THEN 32 ELSE 0 END))",
+        );
     }
 }
 

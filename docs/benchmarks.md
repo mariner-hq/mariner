@@ -73,6 +73,15 @@ Use bounded keyset batches and the same visibility predicate and snapshot;
 keep final reauthorization. Compare against the current early-stop behavior
 on common unrestricted requests before adopting this approach.
 
+**2026-12-29:** On a separate Linux host, the same unoptimized
+authenticated route fixture took 594, 586 and 582 ms before the change and
+332, 327 and 329 ms after it. The general window now retains up to 64 visible
+IDs per genre. Below capacity, every regional match is already included, so
+SQLite skips the second walk with a zero limit. Full windows retain the
+independent 32-result regional search. The unrestricted single-genre fixture
+without a regional filter took 2.96 ms before and 2.75 ms after (one sample
+each). These synthetic measurements do not estimate production latency.
+
 For write cost, in-memory SQLite 3.51.0 on the same host inserted 50,000
 cast rows in **49.84 ms** with both additional cast indexes versus **30.08 ms**
 without them (median of three fresh databases each). Apply all migrations
