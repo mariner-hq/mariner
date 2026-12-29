@@ -78,6 +78,7 @@ export function LibraryGrid({
                 className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-start transition-colors hover:bg-surface-container"
               >
                 <ArtImage
+                  thumbnail
                   src={poster.poster_url}
                   alt={poster.title ?? ""}
                   fallback={

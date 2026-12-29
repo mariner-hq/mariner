@@ -76,6 +76,7 @@ export function createClientMockShape() {
     },
     shows: {
       list: { get: apiFn() },
+      related: { get: apiFn() },
       getById: { get: apiFn() },
       seasons: {
         getById: { get: apiFn() },

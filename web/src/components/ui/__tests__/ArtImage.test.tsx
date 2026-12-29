@@ -3,6 +3,26 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { ArtImage } from "@/components/ui/ArtImage";
 
 describe("ArtImage", () => {
+  it.each(["items/a/images/poster", "shows/b/images/backdrop", "seasons/c/images/poster", "people/d/images/headshot"])(
+    "tries a thumbnail once before the original and fallback: %s", (path) => {
+      const src = `/api/v1/${path}`;
+      render(<ArtImage thumbnail src={src} alt="Art" />);
+      const img = screen.getByRole("img");
+      expect(img).toHaveAttribute("src", `${src}?size=thumb`);
+      fireEvent.error(img);
+      expect(img).toHaveAttribute("src", src);
+      fireEvent.error(img);
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["/api/v1/share/token/items/a/images/poster", "/api/v1/items/a/images/variant/1",
+    "/api/v1/items/a/images/poster?v=2", "https://example.com/api/v1/items/a/images/poster"])(
+    "leaves other artwork URLs intact: %s", (src) => {
+      render(<ArtImage thumbnail src={src} alt="Art" />);
+      expect(screen.getByRole("img")).toHaveAttribute("src", src);
+    },
+  );
   it("renders an image with lazy decoding for a valid src", () => {
     render(<ArtImage src="https://example.com/poster.jpg" alt="Poster" />);
     const img = screen.getByRole("img", { name: "Poster" });

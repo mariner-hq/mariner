@@ -831,6 +831,10 @@ export const client = {
       get: (query: paths["/api/v1/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows", { params: { query }, ...init }),
     },
+    related: {
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/shows/{id}/related", { params: { path: { id } }, ...init }),
+    },
     seasons: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows/{id}/seasons", { params: { path: { id } }, ...init }),

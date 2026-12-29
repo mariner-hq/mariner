@@ -532,7 +532,7 @@ describe("ItemDetailPage", () => {
   });
 
   it("recommends shows for an episode instead of episodes", async () => {
-    const showsListMock = resolve("shows.list.get");
+    const showsListMock = resolve("shows.related.get");
     const seasonGetMock = resolve("shows.seasons.getById.get");
     const item = makeItem({ id: "ep-1", title: "Pilot", season_id: "season-1", library_id: "lib-tv" });
     itemGetMock.mockResolvedValue(apiOk(item));
@@ -556,7 +556,7 @@ describe("ItemDetailPage", () => {
     expect(
       screen.queryByRole("button", { name: strings.itemActions.openDetails("This Show") }),
     ).not.toBeInTheDocument();
-    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv", limit: 21 });
+    expect(showsListMock).toHaveBeenCalledWith("show-1");
 
     fireEvent.click(screen.getByRole("button", { name: strings.itemActions.openDetails("Other Show") }));
     await vi.waitFor(() => {

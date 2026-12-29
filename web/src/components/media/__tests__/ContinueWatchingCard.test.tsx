@@ -96,7 +96,7 @@ describe("ContinueWatchingCard", () => {
     renderWithProvider(<ContinueWatchingCard item={episode} />);
 
     const img = await screen.findByRole("img");
-    expect(img).toHaveAttribute("src", "/api/v1/shows/show-1/images/poster");
+    expect(img).toHaveAttribute("src", "/api/v1/shows/show-1/images/poster?size=thumb");
     expect(seasonGet).not.toHaveBeenCalled();
     expect(showGet).not.toHaveBeenCalled();
   });

@@ -328,6 +328,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::markers::get_markers_status,
         routes::markers::analyze_markers,
         routes::shows::list_shows,
+        routes::shows::related_shows,
         routes::shows::get_show,
         routes::shows::get_show_seasons,
         routes::shows::get_show_items,

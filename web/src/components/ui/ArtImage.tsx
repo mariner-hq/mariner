@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 export interface ArtImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "alt" | "onError"> {
   src: string | null | undefined;
   alt: string;
+  /** Small cards may use the server's bounded rendition when available. */
+  thumbnail?: boolean;
   /** Rendered when `src` is missing or fails to load; defaults to a film-glyph tile. */
   fallback?: ReactNode;
 }
@@ -23,6 +25,7 @@ function isAllowedArtSrc(src: string): boolean {
 
 function ArtImageInner({
   src,
+  thumbnail,
   alt,
   fallback,
   className,
@@ -31,6 +34,7 @@ function ArtImageInner({
   ...rest
 }: ArtImageProps) {
   const [failed, setFailed] = useState(false);
+  const [useOriginal, setUseOriginal] = useState(false);
 
   // Sticky failure by design: a failed load shows the fallback for the lifetime of this
   // `src`, and the keyed remount keeps that state from leaking across items.
@@ -47,13 +51,17 @@ function ArtImageInner({
       )
     );
   }
+  // Only rewrite canonical authenticated URLs, after guest URL resolution.
+  // Variant, external and signed URLs must keep their original parameters.
+  const small = thumbnail && !useOriginal &&
+    /^\/api\/v1\/(?:(?:items|shows|seasons)\/[\w-]+\/images\/(?:poster|backdrop|still)|people\/[\w-]+\/images\/headshot)$/.test(src);
   return (
     <img
-      src={src}
+      src={small ? `${src}?size=thumb` : src}
       alt={alt}
       loading={loading}
       decoding={decoding}
-      onError={() => setFailed(true)}
+      onError={() => small ? setUseOriginal(true) : setFailed(true)}
       className={className}
       {...rest}
     />
