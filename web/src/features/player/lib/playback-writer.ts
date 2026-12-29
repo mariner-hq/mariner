@@ -145,12 +145,16 @@ export function playbackWriter(
       const task = Promise.all([request, previous]).then(([fresh]) => {
         if (retired || renewal !== task) return;
         renewal = undefined;
-        if (fresh?.launch_id && (fenced || !uncertain)) {
+        // A launch registered before the preceding save commits is tied to
+        // its older base. Keep the acknowledged owner and replay intent together.
+        if (fresh?.launch_id && fresh.revision >= revision && (fenced || !uncertain)) {
           launch = fresh.launch_id;
           exactOnly = !navigator.onLine;
           revision = fresh.revision;
-          replay = fresh.state?.completed === true;
-          completed = fenced = false;
+          // A manual resume renews ownership, but only restart() can reopen
+          // a viewing we already credited, including a just-settled pause.
+          replay = !completed && fresh.state?.completed === true;
+          fenced = false;
           boundaries.length = 0;
           pending = uncertain = undefined;
         }

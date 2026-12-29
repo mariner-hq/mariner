@@ -32,7 +32,14 @@ impl MatchProvider for DelayedScan {
 }
 
 #[tokio::test]
-async fn admitted_bulk_apply_waits_for_commit_past_the_preparation_deadline() {
+async fn direct_and_bulk_apply_observe_the_writer_admission_boundary() {
+    for bulk in [false, true] {
+        exercise_admission(bulk, true).await;
+        exercise_admission(bulk, false).await;
+    }
+}
+
+async fn exercise_admission(bulk: bool, saturated: bool) {
     let db = test_support::test_db().await;
     let dir = TempDir::new().unwrap();
     let (_, item) =
@@ -48,7 +55,7 @@ async fn admitted_bulk_apply_waits_for_commit_past_the_preparation_deadline() {
         EventBus::new(),
         handle.clone(),
     )
-    .with_per_item_timeout(5);
+    .with_per_item_timeout(if saturated { 1 } else { 5 });
     let config = EnrichmentJobConfig {
         mode: EnrichmentMode::Apply,
         targets: vec![EnrichmentJobTarget {
@@ -60,8 +67,41 @@ async fn admitted_bulk_apply_waits_for_commit_past_the_preparation_deadline() {
         filter: None,
         dry_run: false,
     };
-    let job = svc.run_bulk_job(bulk_job_context(&config));
+    let job = async {
+        if bulk {
+            svc.run_bulk_job(bulk_job_context(&config))
+                .await
+                .map(|outcome| {
+                    assert_eq!(
+                        outcome.summary.as_deref(),
+                        Some("1/1 targets enriched, 0 failed")
+                    );
+                })
+                .map_err(|e| e.to_string())
+        } else {
+            svc.apply_provider_metadata(item.id.clone(), "stub", "stub-movie-full")
+                .await
+                .map_err(|e| e.to_string())
+        }
+    };
     tokio::pin!(job);
+    if saturated {
+        let held = handle.reserve_low_lane().await;
+        let error = job.await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        drop(held);
+        assert_eq!(handle.queued_low_writes(), 0);
+        let worker = writer.spawn();
+        handle.shutdown();
+        worker.await.unwrap();
+        assert!(
+            media_metadata::find_optional_by_media_item_id(&db.pool, item.id.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        return;
+    }
     tokio::select! {
         result = &mut job => panic!("job finished before admission: {result:?}"),
         () = async { while handle.queued_low_writes() == 0 { tokio::task::yield_now().await; } } => {}
@@ -77,13 +117,9 @@ async fn admitted_bulk_apply_waits_for_commit_past_the_preparation_deadline() {
             .is_none()
     );
     let worker = writer.spawn();
-    let outcome = job.await.unwrap();
+    job.await.unwrap();
     assert_eq!(
-        outcome.summary.as_deref(),
-        Some("1/1 targets enriched, 0 failed")
-    );
-    assert_eq!(
-        media_metadata::find_by_media_item_id(&db.pool, item.id)
+        media_metadata::find_by_media_item_id(&db.pool, item.id.clone())
             .await
             .unwrap()
             .provider_id
@@ -1183,6 +1219,14 @@ async fn authoritative_same_match_clears_omissions_but_keeps_local_art_and_share
             .any(|key| key.provider_key == "old-alias")
     );
     // Same URLs, different order and dimensions must not adopt local rows.
+    let evidence = || models::browse_query::related_movies(p, &item.id, None, None);
+    let (partial, _) = evidence().await.unwrap();
+    assert!(
+        partial
+            .aliases
+            .get("imdb")
+            .is_some_and(|ids| ids.iter().any(|key| key == "old-alias"))
+    );
     let mut collision = sparse();
     collision.images = vec![
         ProviderImage::new(local, "backdrop"),
@@ -1190,6 +1234,8 @@ async fn authoritative_same_match_clears_omissions_but_keeps_local_art_and_share
     ];
     collision.images[1].width = Some(999);
     apply(collision).await;
+    let (corrected, _) = evidence().await.unwrap();
+    assert!(corrected.aliases.is_empty());
     assert_eq!(images().await.unwrap(), protected);
     assert_eq!(aliases().await.unwrap().len(), 1);
     assert_eq!(linked().await, (0, 0, 0, 0, 0));

@@ -28,6 +28,10 @@ async fn request(
 
 async fn issue(app: &Router, base: &str, session: &str) -> Value {
     let response = request(app, "POST", &format!("{base}/ticket"), session, &[]).await;
+    redeem(app, base, response).await
+}
+
+async fn redeem(app: &Router, base: &str, response: Response) -> Value {
     assert_eq!(response.headers()["x-mariner-download-tickets"], "1");
     assert_eq!(response.headers()["cache-control"], "private, no-store");
     if response.status() == StatusCode::OK {
@@ -61,6 +65,139 @@ async fn transfer(app: &Router, base: &str, ticket: &Value, range: &str) -> Resp
         ],
     )
     .await
+}
+
+#[tokio::test]
+async fn attempt_retries_share_capacity_and_only_targeted_readers_are_retired() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    state.download_service =
+        state
+            .download_service
+            .with_transfer_test_limits(|| {}, Duration::from_secs(10), 2, 8);
+    let (item, _dir) = seed_item(&db, "attempt").await;
+    let base = format!("/api/v1/items/{item}/download/original");
+    let path = format!("{base}/ticket");
+    let service = state.download_service.clone();
+    let app = crate::create_router(state, vec![]);
+    let send = async |method: &str, id: &str| {
+        request(
+            &app,
+            method,
+            &path,
+            &session,
+            &[("x-mariner-download-attempt", id)],
+        )
+        .await
+    };
+    let first = ItemId::new();
+    let second = ItemId::new();
+    let late = ItemId::new();
+    assert_eq!(send("DELETE", late.as_str()).await.status(), 204);
+    assert_eq!(send("POST", late.as_str()).await.status(), 409);
+    let (a, b) = tokio::join!(send("POST", first.as_str()), send("POST", first.as_str()));
+    let original = redeem(&app, &base, a).await;
+    let retry = redeem(&app, &base, b).await;
+    assert_eq!(original["expires_at"], retry["expires_at"]);
+    assert_eq!(original["etag"], retry["etag"]);
+    let replacement = redeem(&app, &base, send("POST", second.as_str()).await).await;
+    // Both reservations are occupied. Lose consecutive responses, then
+    // recover the final reservation without exhausting credential capacity.
+    for _ in 0..4 {
+        assert_eq!(send("POST", second.as_str()).await.status(), 200);
+    }
+    let recovered = redeem(&app, &base, send("POST", second.as_str()).await).await;
+    assert_eq!(service.idle_transfer_counts().await, (4, 1));
+    assert_eq!(
+        transfer(&app, &base, &recovered, "bytes=0-").await.status(),
+        206
+    );
+    assert_eq!(send("DELETE", "bad").await.status(), 422);
+    for grant in [&original, &retry, &replacement] {
+        assert_eq!(transfer(&app, &base, grant, "bytes=0-").await.status(), 206);
+    }
+    for _ in 0..2 {
+        assert_eq!(send("DELETE", first.as_str()).await.status(), 204);
+    }
+    assert_eq!(send("POST", first.as_str()).await.status(), 409);
+    for grant in [&original, &retry] {
+        assert_eq!(transfer(&app, &base, grant, "bytes=0-").await.status(), 401);
+    }
+    assert_eq!(
+        transfer(&app, &base, &replacement, "bytes=0-")
+            .await
+            .status(),
+        206
+    );
+}
+
+#[tokio::test]
+async fn same_attempt_uuid_is_isolated_across_sessions_and_resources() {
+    let (state, session, db) = authenticated_test_state().await;
+    let owner = state
+        .auth_service
+        .validate_session(&session)
+        .await
+        .unwrap()
+        .user
+        .id;
+    let second = state
+        .auth_service
+        .create_session(owner.clone())
+        .await
+        .unwrap();
+    let (item, _dir) = seed_item(&db, "parallel").await;
+    let (copy, cache) = seed_download(&db, owner, item.clone(), true).await;
+    // Two independent attachments name the exact same path and generation.
+    let lib = seed_library(&db.handle, "shared", LibraryType::Movie, "").await;
+    let item = seed_media_item(
+        &db.handle,
+        &lib.id,
+        &cache.path().join("copy.mp4").to_string_lossy(),
+    )
+    .await
+    .id;
+    let service = state.download_service.clone();
+    let original = format!("/api/v1/items/{item}/download/original");
+    let prepared = format!("/api/v1/downloads/{copy}/file");
+    let app = crate::create_router(state, vec![]);
+    let id = ItemId::new();
+    let headers = [("x-mariner-download-attempt", id.as_str())];
+    let mint = async |base: &str, session: &str| {
+        redeem(
+            &app,
+            base,
+            request(&app, "POST", &format!("{base}/ticket"), session, &headers).await,
+        )
+        .await
+    };
+    let a = mint(&original, &session).await;
+    let b = mint(&original, &second).await;
+    let c = mint(&prepared, &session).await;
+    assert_eq!(service.idle_transfer_counts().await, (3, 1));
+    assert_eq!(
+        request(
+            &app,
+            "DELETE",
+            &format!("{original}/ticket"),
+            &session,
+            &headers
+        )
+        .await
+        .status(),
+        204
+    );
+    assert_eq!(
+        transfer(&app, &original, &a, "bytes=0-").await.status(),
+        401
+    );
+    assert_eq!(
+        transfer(&app, &original, &b, "bytes=0-").await.status(),
+        206
+    );
+    assert_eq!(
+        transfer(&app, &prepared, &c, "bytes=0-").await.status(),
+        206
+    );
 }
 
 #[tokio::test]
@@ -259,6 +396,30 @@ async fn transfer_grants_are_isolated_and_live_access_is_required() {
         .unwrap();
     let base = format!("/api/v1/items/{}/download/original", item.id);
     let app = router().with_state(state.clone());
+    let pending = request(&app, "POST", &format!("{base}/ticket"), &session, &[]).await;
+    assert_eq!(pending.status(), 202);
+    let pending = body_json(pending).await;
+    let poll = async || {
+        request(
+            &app,
+            "GET",
+            &format!("{base}/ticket/ready"),
+            pending["token"].as_str().unwrap(),
+            &[],
+        )
+        .await
+    };
+    state
+        .user_service
+        .revoke_library(viewer.clone(), lib.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(poll().await.status(), 404);
+    state
+        .user_service
+        .grant_library(viewer.clone(), lib.id.clone())
+        .await
+        .unwrap();
     let ticket = issue(&app, &base, &session).await;
     let other = issue(&app, &base, &second).await;
     let token = ticket["token"].as_str().unwrap();
@@ -558,8 +719,9 @@ async fn obsolete_generation_releases_owner_budget_without_revoking_other_resour
     let replacement = dir.path().join("new");
     std::fs::write(&replacement, "replacement!").unwrap();
     std::fs::rename(replacement, dir.path().join("replace.mkv")).unwrap();
-    assert_eq!(transfer(&app, &base, &old, "bytes=0-").await.status(), 412);
+    // A replacement mint must work at quota without probing the old ticket first.
     let new = issue(&app, &base, &session).await;
+    assert_eq!(transfer(&app, &base, &old, "bytes=0-").await.status(), 401);
     assert_ne!(old["etag"], new["etag"]);
     for (resource, ticket, expected) in [
         (&base, &new, "replacement!"),

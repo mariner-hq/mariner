@@ -38,7 +38,7 @@ pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
 pub use language::{
     SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_supported_metadata_language,
-    normalize_language,
+    language_aliases, normalize_language,
 };
 pub use markers::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 pub use naming::ParsedFilename;

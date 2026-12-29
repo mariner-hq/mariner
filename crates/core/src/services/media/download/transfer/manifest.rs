@@ -80,7 +80,18 @@ impl Generation {
 
     fn check(&self, file: &File) -> Result<(), TransferError> {
         let metadata = file.metadata().map_err(|_| TransferError::Missing)?;
-        if Self::new(self.path.clone(), &metadata)? != *self {
+        self.check_metadata(&metadata)
+    }
+
+    pub(super) async fn check_path(&self) -> Result<(), TransferError> {
+        let metadata = tokio::fs::metadata(&self.path)
+            .await
+            .map_err(|_| TransferError::Missing)?;
+        self.check_metadata(&metadata)
+    }
+
+    fn check_metadata(&self, metadata: &Metadata) -> Result<(), TransferError> {
+        if Self::new(self.path.clone(), metadata)? != *self {
             return Err(TransferError::Changed);
         }
         Ok(())

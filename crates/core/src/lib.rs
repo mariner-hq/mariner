@@ -121,14 +121,14 @@ pub use mariner_types::TypeError;
 pub use mariner_types::subtitle::{burnable_bitmap_stream_index, is_burnable_bitmap};
 pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
-    DetectionMethod, DeviceId, DomainEventName, DownloadId, GenreId, ImageId, ItemId, JobId,
-    JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId,
-    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PROBE_VERSION, PartyEventName,
-    PartyId, PersonId, PlaybackLaunchId, PlaybackMutationId, PlaybackStateId, PresenceEventName,
-    ProfileId, ProgressUnit, ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShareTokenId,
-    ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId,
-    WaitingReason, WebhookConfigId,
+    DetectionMethod, DeviceId, DomainEventName, DownloadAttemptId, DownloadId, GenreId, ImageId,
+    ItemId, JobId, JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource,
+    MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId,
+    MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PROBE_VERSION,
+    PartyEventName, PartyId, PersonId, PlaybackLaunchId, PlaybackMutationId, PlaybackStateId,
+    PresenceEventName, ProfileId, ProgressUnit, ProviderIdRowId, ScheduledTaskId, SeasonId,
+    SessionId, ShareTokenId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId,
+    TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };
 pub use mariner_types::{
     SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_hdr_transfer,

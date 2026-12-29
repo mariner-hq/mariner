@@ -203,6 +203,16 @@ const HIGH_PRIORITY_CAPACITY: usize = 1_024;
 const LOW_PRIORITY_CAPACITY: usize = 8_192;
 
 impl WriteActorHandle {
+    /// Reserve every slot without scheduling filler writes. Dropping the
+    /// reservation restores the lane so tests can drain any admitted work.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn reserve_low_lane(&self) -> impl Drop + '_ {
+        self.low_prio
+            .reserve_many(self.low_prio.max_capacity())
+            .await
+            .unwrap_or_else(|_| unreachable!("test writer stopped before reservation"))
+    }
+
     #[cfg(any(test, feature = "test-utils"))]
     pub fn queued_low_writes(&self) -> usize {
         self.low_prio.max_capacity() - self.low_prio.capacity()

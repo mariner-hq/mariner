@@ -1255,13 +1255,16 @@ describe("PlayerProvider", () => {
     expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
   });
 
-  it("recovers transient discovery before mint and binds late pagehide to the original viewer", async () => {
+  it("requires manual discovery retry before mint and binds late pagehide to the original viewer", async () => {
     const api = setupApi();
     api("playback.items.playback_sync.post").mockRejectedValueOnce(new TypeError("offline"));
     api("playback.items.playback_sync.put").mockResolvedValue({ response: new Response(null, { status: 409 }) });
     const { resultRef } = renderPlayer("item-1");
-    await waitFor(() => expect(api("playback.items.playback_sync.post")).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(resultRef.current?.state.videoError).toBeTruthy());
+    window.dispatchEvent(new Event("online"));
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    act(() => resultRef.current?.actions.dismissError());
     await waitForHls(resultRef);
     expect(api("playback.items.playback_sync.post")).toHaveBeenCalledTimes(2);
     expect(api("streaming.items.hls.get")).toHaveBeenCalledWith("item-1", expect.objectContaining({ playback_sync: true }));

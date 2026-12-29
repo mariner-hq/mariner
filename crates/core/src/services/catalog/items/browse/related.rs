@@ -109,17 +109,15 @@ fn affinity(
         && seed.franchise_id == other.franchise_id
         && seed.provider.is_some()
         && seed.provider == other.provider;
-    let billing = seed
-        .leads
-        .iter()
-        .filter_map(|(person, order)| {
-            other
-                .leads
-                .iter()
-                .find(|(id, _)| id == person)
-                .map(|(_, rank)| (*order, *rank))
-        })
-        .min();
+    let shared = seed.leads.iter().filter_map(|(person, order)| {
+        other
+            .leads
+            .iter()
+            .find(|(id, _)| id == person)
+            .map(|(_, rank)| (*order, *rank))
+    });
+    let shared_lead = shared.clone().any(|(a, b)| a <= 1 && b <= 1);
+    let billing = shared.min();
     let overlap = seed
         .genres
         .iter()
@@ -131,8 +129,7 @@ fn affinity(
     let language = seed_language.is_some_and(|l| language(other).as_deref() == Some(l));
     // A cameo, a shared locale alone or a single uncorroborated genre is
     // weak evidence. Allow a top-billed pair to rescue missing genre tags.
-    let lead_only = billing.is_some_and(|(a, b)| a <= 1 && b <= 1)
-        && (seed.genres.is_empty() || other.genres.is_empty());
+    let lead_only = shared_lead && (seed.genres.is_empty() || other.genres.is_empty());
     let genre_match = overlap >= 2 || overlap == 1 && (billing.is_some() || country || language);
     if !(franchise || lead_only || genre_match) {
         return None;

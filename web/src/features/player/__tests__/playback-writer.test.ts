@@ -12,6 +12,45 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("keeps the acknowledged replay base when discovery precedes completion", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(100, 1);
+    }).mockResolvedValueOnce(accepted(12, 2)).mockResolvedValueOnce(accepted(98, 3));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "owner" }, send, vi.fn());
+    writer.mutate(sample(100));
+    writer.restart(false);
+    writer.resume(async () => ({ ...snapshot(), launch_id: "older-base" }));
+    writer.begin();
+    writer.mutate(sample(12));
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      intent: "replay", base_revision: 1, launch_id: "owner", position_seconds: 12,
+    }));
+    writer.mutate(sample(98));
+    await writer.retry();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "progress", base_revision: 2 }));
+  });
+  it("does not credit the credits twice when resume races a completed pause", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(96, 1)).mockResolvedValueOnce(accepted(99, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(96));
+    writer.resume(async () => ({ ...accepted(96, 1), launch_id: "fresh" }));
+    writer.mutate(sample(98));
+    await writer.retry();
+    writer.mutate(sample(100));
+    await writer.retry();
+    expect(send).toHaveBeenCalledOnce();
+    writer.restart(true);
+    writer.mutate(sample(99));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", launch_id: "fresh" }));
+  });
   it("uses only the confirmed revision for a checkpoint recorded offline", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     try {

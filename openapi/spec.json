@@ -7,7 +7,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.4.3"
+    "version": "0.5.0"
   },
   "paths": {
     "/api/v1/activity-feed": {
@@ -3680,6 +3680,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "Fresh client UUID for one attempt. Reuse on sequential POST retries and targeted DELETE. Original and latest retry credentials share one grant and expiry. Earlier retry credentials expire; open readers continue.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -3731,7 +3743,7 @@
             }
           },
           "409": {
-            "description": "Preparation incomplete",
+            "description": "Preparation incomplete or attempt retired",
             "content": {
               "application/json": {
                 "schema": {
@@ -3796,7 +3808,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Revoke all readiness and transfer tickets for this session and attachment.",
+        "summary": "Revoke one attempt, or all tickets for this session and attachment when omitted.",
         "operationId": "revoke_prepared_ticket",
         "parameters": [
           {
@@ -3805,6 +3817,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -3824,6 +3848,16 @@
           },
           "422": {
             "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Cancellation record capacity reached; retry with backoff",
             "content": {
               "application/json": {
                 "schema": {
@@ -5190,6 +5224,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "Fresh client UUID for one attempt. Reuse on sequential POST retries and targeted DELETE. Original and latest retry credentials share one grant and expiry. Earlier retry credentials expire; open readers continue.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -5241,7 +5287,7 @@
             }
           },
           "409": {
-            "description": "Preparation incomplete",
+            "description": "Preparation incomplete or attempt retired",
             "content": {
               "application/json": {
                 "schema": {
@@ -5306,7 +5352,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Revoke all readiness and transfer tickets for this session and attachment.",
+        "summary": "Revoke one attempt, or all tickets for this session and attachment when omitted.",
         "operationId": "revoke_original_ticket",
         "parameters": [
           {
@@ -5315,6 +5361,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -5334,6 +5392,16 @@
           },
           "422": {
             "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Cancellation record capacity reached; retry with backoff",
             "content": {
               "application/json": {
                 "schema": {
@@ -6552,13 +6620,34 @@
             }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Missing or inaccessible item"
+            "description": "Missing or inaccessible item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid item id"
+            "description": "Invalid item id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -6600,20 +6689,80 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Missing or inaccessible item"
+            "description": "Missing or inaccessible item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "expected_viewer differs from authenticated account. Discard this session; do not retry."
+            "description": "expected_viewer differs from authenticated account. Discard this session; do not retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "413": {
-            "description": "Body exceeds 4096 bytes"
+            "description": "Body exceeds 4096 bytes",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected JSON content type",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid id, mutation or seconds"
+            "description": "Invalid id, mutation or seconds; invalid JSON field types return plain text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -6646,13 +6795,34 @@
             }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Missing or inaccessible item"
+            "description": "Missing or inaccessible item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid item id"
+            "description": "Invalid item id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -10072,14 +10242,60 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "413": {
-            "description": "Body exceeds 4096 bytes"
+            "description": "Body exceeds 4096 bytes",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Expected JSON content type",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Expected 1..50 distinct media UUIDs"
+            "description": "Expected 1..50 distinct media UUIDs; invalid JSON field types return plain text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

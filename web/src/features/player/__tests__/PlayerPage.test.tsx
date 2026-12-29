@@ -279,14 +279,14 @@ describe("PlayerPage", () => {
     discovery.mockRejectedValue(new TypeError("offline"));
     renderPlayerPage();
     const retry = await screen.findByRole("button", { name: strings.player.retry });
-    expect(discovery).toHaveBeenCalledTimes(2);
+    expect(discovery).toHaveBeenCalledOnce();
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
     discovery.mockResolvedValue({ data: snapshot() });
     fireEvent.click(retry);
     await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
       "item-1", expect.objectContaining({ playback_sync: true }),
     ));
-    expect(discovery).toHaveBeenCalledTimes(3);
+    expect(discovery).toHaveBeenCalledTimes(2);
   });
 
   it("shows the failure overlay with a working retry when the HLS session fails", async () => {
