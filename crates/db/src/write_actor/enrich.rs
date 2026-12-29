@@ -951,14 +951,29 @@ impl WriteActor {
         // refresh to absent/`needs_review`/`fallback` rows, so a verified title is
         // never clobbered.
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
+        // A provider can omit some external IDs on a partial refresh. Keep
+        // omitted namespaces only while the direct match is unchanged.
+        let mut aliases = std::collections::BTreeMap::<String, Vec<&str>>::new();
+        if entity_type == Some("movie") {
+            for remote in &metadata.remote_ids {
+                if !remote.source.trim().is_empty() && !remote.id.trim().is_empty() {
+                    aliases
+                        .entry(remote.source.trim().to_ascii_lowercase())
+                        .or_default()
+                        .push(remote.id.trim());
+                }
+            }
+        }
         let r = sqlx::query(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
                   backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
                   content_rating, needs_review, air_date, still_url, tagline, budget, \
-                  revenue, status, original_language, original_country, created_at, updated_at) \
+                  revenue, status, original_language, original_country, created_at, updated_at, franchise_id, movie_match_evidence) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) \
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, \
+                     CASE WHEN ?27 IS NOT NULL AND ?9 IS NOT NULL AND ?10 IS NOT NULL THEN \
+                     json_object('provider', ?10, 'key', ?9, 'aliases', json(?27)) END) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
                  title = excluded.title, year = excluded.year, runtime = excluded.runtime, \
                  overview = excluded.overview, poster_url = excluded.poster_url, \
@@ -970,9 +985,16 @@ impl WriteActor {
                  air_date = excluded.air_date, still_url = excluded.still_url, \
                  tagline = excluded.tagline, budget = excluded.budget, revenue = excluded.revenue, \
                  status = excluded.status, original_language = excluded.original_language, \
-                 original_country = excluded.original_country, updated_at = excluded.updated_at \
+                 original_country = excluded.original_country, updated_at = excluded.updated_at, \
+                 franchise_id = excluded.franchise_id, \
+                 movie_match_evidence = CASE \
+                    WHEN json_extract(movie_match_evidence, '$.provider') = excluded.provider \
+                     AND json_extract(movie_match_evidence, '$.key') = excluded.provider_id \
+                     AND excluded.movie_match_evidence IS NOT NULL \
+                    THEN json_patch(movie_match_evidence, excluded.movie_match_evidence) \
+                    ELSE excluded.movie_match_evidence END \
                  WHERE needs_review = 1 OR provider = 'fallback' \
-                    OR (?26 AND (provider IS NULL OR provider <> 'nfo'))",
+                    OR (?28 AND (provider IS NULL OR provider <> 'nfo'))",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id.clone())
@@ -1003,12 +1025,17 @@ impl WriteActor {
         .bind(metadata.original_country.as_deref())
         .bind(now)
         .bind(now)
+        .bind(metadata.franchise_id.as_deref().and_then(non_empty))
+        .bind((entity_type == Some("movie")).then_some(sqlx::types::Json(aliases)))
         .bind(refresh)
         .execute(&mut self.conn)
         .await?;
         let rows_affected = r.rows_affected();
         result.items_written = if refresh { rows_affected } else { 1 };
-        if refresh && rows_affected == 0 {
+        // A rejected NFO takeover cannot attach its dependencies to a
+        // different verified identity. Same-provider gap filling stays additive.
+        if rows_affected == 0 && (refresh || metadata.provider == "nfo") {
+            result.items_written = 0;
             return Ok(result);
         }
 

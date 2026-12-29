@@ -398,11 +398,18 @@ async fn office_uk_to_us_replaces_verified_and_unmatched_slots_without_losing_lo
     let season = tv_season::find_by_id(p, season.id).await.unwrap();
     assert_eq!(season.provider_id.as_deref(), Some("us-season"));
     assert!(season.poster_url.is_none());
-    for (id, title) in ids.iter().zip(["us-1", "us-2", "", "Local"]) {
+    for (id, title) in ids
+        .iter()
+        .zip(["us-1", "us-2", "The Office S01E03", "Local"])
+    {
         let row = media_metadata::find_by_media_item_id(p, id.clone())
             .await
             .unwrap();
         assert_eq!(row.title, title);
+        if id == &ids[2] {
+            assert!(row.needs_review);
+            assert!(row.provider_id.is_none());
+        }
         assert!(row.mariner_score.is_none());
         assert!(
             models::media_image::find_by_item_id(p, id.clone())
@@ -1198,6 +1205,60 @@ async fn authoritative_same_match_clears_omissions_but_keeps_local_art_and_share
         .unwrap();
     assert_eq!(row.title, "Corrected");
     assert!(row.overview.is_none() && row.mariner_score.is_none());
+}
+
+#[tokio::test]
+async fn replacement_preserves_verified_local_titles_even_for_missing_slots() {
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let dir = TempDir::new().unwrap();
+    let (_, movie) = setup_library_with_item(h, LibraryType::Movie, &dir, "Movie.mkv").await;
+    let lib = test_support::seed_library(h, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(h, &lib.id, "The Office", None).await;
+    let season = test_support::seed_tv_season(h, &show.id, 1).await;
+    let matched = insert_episode_item(h, &lib.id, &season.id, 1, "/tv/The Office S01E01.mkv").await;
+    let missing = insert_episode_item(h, &lib.id, &season.id, 2, "/tv/The Office S01E02.mkv").await;
+    for id in [&movie.id, &matched, &missing] {
+        test_support::seed_media_metadata_with(
+            h,
+            id,
+            "Personal title",
+            test_support::SeedMediaMetadata {
+                provider: Some("user".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    let service = enrichment_service(p.clone(), h.clone()).await;
+    service
+        .apply_provider_metadata(movie.id.clone(), "stub", "stub-movie-full")
+        .await
+        .unwrap();
+    let tv = EnrichmentService::new(
+        p.clone(),
+        Gateway::new().with_match_providers(
+            LibraryType::Tv,
+            vec![Arc::new(StubProvider::with_custom_data(vec![office(
+                "us",
+                &[1],
+            )]))],
+        ),
+        EventBus::new(),
+        h.clone(),
+    );
+    tv.apply_provider_metadata_for_show(show.id, "stub", "us")
+        .await
+        .unwrap();
+    for id in [movie.id, matched, missing] {
+        assert_eq!(
+            models::metadata_override::find_by_media_item_id_and_field(p, id, "title")
+                .await
+                .unwrap()
+                .override_value,
+            "Personal title"
+        );
+    }
 }
 
 #[tokio::test]

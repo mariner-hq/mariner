@@ -59,8 +59,8 @@ pub async fn find_for_entities(
 /// Batch read of localized values across entity types (UUID entity ids are
 /// globally unique, so callers that hold a mixed movie/episode id list can use
 /// this directly).
-pub async fn find_for_any_ids(
-    pool: &SqlitePool,
+pub async fn find_for_any_ids<'a>(
+    pool: impl sqlx::Executor<'a, Database = sqlx::Sqlite>,
     entity_ids: &[String],
 ) -> Result<HashMap<String, TranslationMap>, ModelError> {
     if entity_ids.is_empty() {

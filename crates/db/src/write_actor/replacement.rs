@@ -172,6 +172,21 @@ impl WriteActor {
                 && self.write_episode(&row.id, metadata, ep, true).await?
             {
                 matched.push(row.id);
+            } else {
+                let title = std::path::Path::new(&row.path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default();
+                let now = crate::util::now_secs()
+                    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+                let id = crate::MediaMetadataId::new();
+                sqlx::query!(
+                    "INSERT INTO media_metadata(id, media_item_id, title, created_at, updated_at, needs_review)
+                     VALUES (?1, ?2, ?3, ?4, ?4, 1)
+                     ON CONFLICT(media_item_id) DO UPDATE SET title = excluded.title,
+                     updated_at = excluded.updated_at, needs_review = 1",
+                    id,row.id,title,now
+                ).execute(&mut self.conn).await?;
             }
         }
         checkpoint()?;
@@ -319,10 +334,51 @@ impl WriteActor {
         Ok(())
     }
 
+    // Older verified local titles live directly on the metadata row. Promote
+    // them before resetting that row, without replacing an explicit edit.
+    async fn preserve_local_titles(&mut self, ids: &[&str]) -> Result<(), WriteError> {
+        let mut read = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT media_item_id, title, created_at, updated_at FROM media_metadata
+             WHERE provider='user' AND needs_review=0 AND trim(title)<>'' AND media_item_id IN (",
+        );
+        let mut values = read.separated(", ");
+        for id in ids {
+            values.push_bind(*id);
+        }
+        let rows = read
+            .push(")")
+            .build_query_as::<(ItemId, String, i64, i64)>()
+            .fetch_all(&mut self.conn)
+            .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut insert = sqlx::QueryBuilder::new(
+            "INSERT INTO metadata_overrides(id,media_item_id,field_name,override_value,created_at,updated_at) ",
+        );
+        insert.push_values(rows, |mut b, (item, title, created, updated)| {
+            b.push_bind(crate::MetadataOverrideId::new())
+                .push_bind(item)
+                .push("'title'")
+                .push_bind(title)
+                .push_bind(created)
+                .push_bind(updated);
+        });
+        insert
+            .push(" ON CONFLICT(media_item_id,field_name) DO NOTHING")
+            .build()
+            .execute(&mut self.conn)
+            .await?;
+        Ok(())
+    }
+
     async fn clear_match(&mut self, target: Target<'_>, ids: &[&str]) -> Result<(), WriteError> {
         // Only policy constants supply SQL identifiers. Bind owner ids separately
         // and bound the parameter count independently of series length.
         for chunk in ids.chunks(500) {
+            if matches!(target, Target::Item(_)) {
+                self.preserve_local_titles(chunk).await?;
+            }
             for query in ownership::cleanup(target) {
                 self.execute_for_owners(query, chunk).await?;
             }

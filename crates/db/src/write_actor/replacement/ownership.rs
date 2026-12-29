@@ -95,7 +95,8 @@ const METADATA: Fields = &[
         Provider,
         "year runtime overview poster_url provider provider_id release_date vote_average
         vote_count content_rating air_date still_url tagline budget revenue status original_language
-        original_country absolute_number finale_type production_code episode_type backdrop_url",
+        original_country absolute_number finale_type production_code episode_type backdrop_url
+        franchise_id movie_match_evidence",
     ),
     (DerivedScore, "mariner_score mariner_popularity"),
 ];

@@ -230,8 +230,8 @@ pub async fn find_by_media_item_id(
 
 /// Batch read for the given media item IDs; returns an empty `Vec` without
 /// running a query when `ids` is empty.
-pub async fn find_by_media_item_ids(
-    pool: &SqlitePool,
+pub async fn find_by_media_item_ids<'a>(
+    pool: impl sqlx::Executor<'a, Database = sqlx::Sqlite>,
     ids: &[ItemId],
 ) -> Result<Vec<MetadataOverride>, ModelError> {
     if ids.is_empty() {
@@ -414,7 +414,7 @@ fn strip_overridden_translations(
     }
 }
 
-/// Two queries for all ids, not 2 × N. Items with neither a metadata row nor a
+/// Batched queries for all ids. Items with neither a metadata row nor a
 /// title override are omitted; an empty `ids` runs no query.
 pub async fn effective_metadata_batch(
     pool: &SqlitePool,
@@ -424,11 +424,21 @@ pub async fn effective_metadata_batch(
         return Ok(std::collections::HashMap::new());
     }
 
-    let metadata_rows = crate::models::media_metadata::find_by_media_item_ids(pool, ids).await?;
-    let override_rows = find_by_media_item_ids(pool, ids).await?;
+    let mut conn = pool.acquire().await?;
+    effective_metadata_batch_on(&mut conn, ids).await
+}
+
+/// Keep provider values, overrides and translations inside a caller's read snapshot.
+pub(crate) async fn effective_metadata_batch_on(
+    conn: &mut sqlx::SqliteConnection,
+    ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, EffectiveMetadata>, ModelError> {
+    let metadata_rows =
+        crate::models::media_metadata::find_by_media_item_ids(&mut *conn, ids).await?;
+    let override_rows = find_by_media_item_ids(&mut *conn, ids).await?;
     let id_strings: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
     let mut translations =
-        crate::models::metadata_translation::find_for_any_ids(pool, &id_strings).await?;
+        crate::models::metadata_translation::find_for_any_ids(&mut *conn, &id_strings).await?;
 
     // Group overrides by media_item_id for O(1) lookup per metadata row.
     let mut overrides_by_item: std::collections::HashMap<ItemId, Vec<MetadataOverride>> =

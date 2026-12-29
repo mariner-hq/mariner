@@ -12,6 +12,76 @@ baseline format and the scheduled workflow are described in
 [testing.md](testing.md#criterion-micro-benchmarks). Numbers from a run belong
 in this document, as above.
 
+### Related movie candidate retrieval
+
+On 2026-12-26, a single local unoptimized test run on Apple M5 took **2.26 ms**
+for the seed and candidate queries (SQLite in memory, including signal decoding;
+excluding setup, ranking, summary hydration and HTTP). Reproduce with
+`cargo test -p mariner-db --lib related_movies_bound -- --nocapture`.
+All 10,000 synthetic movies share one genre. The query returned 98 candidates:
+96 genre hits plus one franchise and one lead hit outside that window.
+In the restricted variant **9,996** movies are ineligible by grant, rating,
+missing file or unusable title. They precede all three eligible matches in
+the respective indexes. Retrieval took **35.28 ms** for the three matches
+(one per lane), with the source excluded.
+Both `EXPLAIN QUERY PLAN` outputs showed covering seeks on `idx_movie_franchise`,
+`idx_person_affinity`, `idx_genre_affinity` and `idx_movie_billing`, one
+temporary B-tree for bounded `DISTINCT`, and one ordering sort within the
+franchise range to honor year overrides and put unknown dates last.
+The test gates the plan and candidate count, not elapsed time. The maximum
+window after visibility filtering and before deduplication is 64 franchise
+hits, 5 × 64 billed cast hits and 8 × 96 genre hits. With a known origin,
+32 of each genre's slots seek the same country (language if country is
+unknown); overlap between those windows is deduplicated. Signal decoding and
+ranking are bounded, but each seek can walk the entire matching index range
+when few movies are eligible. Visible weak matches can still crowd out
+stronger matches beyond those windows.
+
+The file-backed **authenticated route** on that machine took **300.10,
+298.08 and 297.74 ms** for three consecutive in-process requests through
+JSON decoding, excluding setup. This deliberately extreme fixture puts
+the same 9,996 inaccessible movies in front of three visible results across
+five shared leads and eight overlapping genres, with original country set.
+Of 10,000 rows, 5,000 lack a grant, 4,994 exceed PG, one is missing and
+one has a blank title. The four eligible rows are the source and one match
+each for franchise, cast and genre.
+Reproduce with `cargo test -p api --lib related_movies_dense_restricted_route -- --ignored --nocapture`.
+The times measure repeated restricted index walks, ranking, reauthorization,
+summary hydration and serialization, not network or production latency.
+
+Separate file-backed measurements on the same fixture (milliseconds):
+
+| Sample | Seed and candidate signals | Final authorization and hydration |
+|---|---:|---:|
+| 1 | 296.57 | 1.78 |
+| 2 | 293.86 | 1.49 |
+| 3 | 292.39 | 1.23 |
+
+`cargo test -p mariner-db --lib related_movies_dense_restricted_snapshot -- --nocapture`
+prints the full plan and timings. This isolates repository work, passing
+the three IDs in fixture order without timing service ranking. SQLite used
+one covering `idx_movie_franchise` search, five `idx_person_affinity` and
+sixteen `idx_genre_affinity` searches (general and regional per genre).
+Each probes items, libraries and metadata by key. Only the franchise sort
+and bounded `DISTINCT` used temporary B-trees; SQLite materialized candidates,
+not the visible catalog. Lead decoding used `idx_movie_billing`.
+
+Retrieval dominates: in this sparse case all 22 ranges can run to the end,
+rechecking the same movies. A follow-up could collect both genre quotas in
+one ordered pass per genre, stopping once both fill or the range ends.
+Use bounded keyset batches and the same visibility predicate and snapshot;
+keep final reauthorization. Compare against the current early-stop behavior
+on common unrestricted requests before adopting this approach.
+
+For write cost, in-memory SQLite 3.51.0 on the same host inserted 50,000
+cast rows in **49.84 ms** with both additional cast indexes versus **30.08 ms**
+without them (median of three fresh databases each). Apply all migrations
+and the 10k fixture through its genre inserts, seed five people, then time
+a single committed cross join of every item with every person at billing
+order zero, using their concatenated ids as the credit key. For the control,
+drop only `idx_person_affinity` and `idx_movie_billing` before timing in
+the disposable database. This measures SQLite writes, not scanner throughput.
+
 ### Filename parser micro-benchmarks
 
 Criterion medians, report-only. **Recorded 2026-11-29** on the dev sandbox
