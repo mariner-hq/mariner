@@ -12,6 +12,49 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("uses only the confirmed revision for a checkpoint recorded offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      const send = vi.fn().mockResolvedValue({ ...accepted(21, 3), outcome: "conflict" });
+      const writer = playbackWriter({ ...snapshot(null, 2), launch_id: "pending" }, send, vi.fn());
+      writer.mutate(sample(82));
+      await writer.retry();
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ base_revision: 2 }));
+      expect(send.mock.calls[0]?.[0]).not.toHaveProperty("launch_id");
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it("only explicit resume renews a superseded launch and keeps local content time", async () => {
+    const send = vi.fn().mockResolvedValueOnce({ ...snapshot(null, 2), outcome: "conflict" })
+      .mockResolvedValueOnce(accepted(34, 3));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "old" }, send, vi.fn());
+    writer.mutate(sample(30));
+    await writer.retry();
+    writer.begin();
+    writer.reconnect();
+    writer.mutate(sample(31));
+    expect(send).toHaveBeenCalledOnce();
+    writer.resume(async () => ({ ...snapshot(accepted(70, 2).state, 2), launch_id: "fresh" }));
+    writer.mutate(sample(34));
+    await writer.retry();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      position_seconds: 34, base_revision: 2, launch_id: "fresh",
+    }));
+  });
+
+  it("keeps the original base when another launch saves before a below-floor sample", async () => {
+    const send = vi.fn().mockResolvedValueOnce({ ...accepted(40, 4), outcome: "below_floor" })
+      .mockResolvedValueOnce(accepted(6, 5));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "pending" }, send, vi.fn());
+    writer.mutate(sample(2));
+    await writer.retry();
+    writer.mutate(sample(6));
+    await writer.retry();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ position_seconds: 6, base_revision: 0 }));
+  });
+
   it("uses the server's committed revision after overtaking an older writer", async () => {
     const send = vi.fn().mockResolvedValueOnce(accepted(40, 4)).mockResolvedValueOnce(accepted(32, 5));
     const writer = playbackWriter({ ...snapshot(), launch_id: "newer" }, send, vi.fn());

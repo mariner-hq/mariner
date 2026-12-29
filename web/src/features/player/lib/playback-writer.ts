@@ -1,7 +1,7 @@
 import type { components } from "@/types/api";
 
 type Snapshot = components["schemas"]["PlaybackSyncResponse"];
-type Command = components["schemas"]["PlaybackSyncRequest"];
+type Command = Exclude<components["schemas"]["PlaybackSyncRequest"], { intent: "reset" }>;
 const MAX_BOUNDARIES = 16;
 export interface PositionSample {
   positionSeconds: number;
@@ -26,6 +26,11 @@ export function playbackWriter(
   events?: { overflow: () => void; settled: () => void },
 ) {
   let revision = initial.revision;
+  let launch = initial.launch_id;
+  let exactOnly = false;
+  let retired = false;
+  let renewal: Promise<void> | undefined;
+  let resumedSample: PositionSample | undefined;
   let replay = initial.state?.completed === true;
   let completed = false;
   let started = false;
@@ -51,7 +56,7 @@ export function playbackWriter(
     const body: Command = {
       intent: replay ? "replay" : "progress",
       mutation_id: mutationId(),
-      ...(initial.launch_id ? { launch_id: initial.launch_id } : {}),
+      ...(launch && !exactOnly ? { launch_id: launch } : {}),
       base_revision: revision,
       position_seconds: sample.positionSeconds,
       duration_seconds: sample.durationSeconds,
@@ -95,11 +100,13 @@ export function playbackWriter(
         uncertain = undefined;
         if (!ack || ack.version !== 1 || !ack.transport_read_only) {
           fenced = true;
-        } else if (ack.outcome === "below_floor" && ack.revision === revision) {
+        } else if (ack.outcome === "below_floor" && (ack.revision === revision || (body.launch_id && ack.revision > revision))) {
+          // A pending start may still overtake an older online writer. Keep
+          // its original base until an eligible save actually commits.
           continue;
         } else if (
           (ack.outcome === "applied" || ack.outcome === "duplicate") &&
-          (ack.revision === revision + 1 || (initial.launch_id && ack.revision > revision)) && ack.state
+          (ack.revision === revision + 1 || (body.launch_id && ack.revision > revision)) && ack.state
         ) {
           revision = ack.revision;
           if (ack.state.completed && boundaries[0]?.generation === commandGeneration) boundaries.shift();
@@ -117,24 +124,50 @@ export function playbackWriter(
       // Another tick, keepalive or online event can retry this identity.
     } finally {
       running = undefined;
-      if (!uncertain || fenced) events?.settled();
+      if (!renewal && (!uncertain || fenced)) events?.settled();
     }
   }
 
   function retry() {
+    if (renewal) return renewal;
     if (!running && !fenced && (uncertain || pending)) running = drain();
     return running ?? Promise.resolve();
   }
 
   return {
     begin: () => { started = true; },
+    resume(discover: () => Promise<Snapshot>) {
+      if (retired || !launch || saturated || !navigator.onLine) return;
+      // Start discovery at the click, independently of media attachment.
+      // Finish the preceding pause save before adopting the new base.
+      const request = discover().catch(() => undefined);
+      const previous = retry();
+      const task = Promise.all([request, previous]).then(([fresh]) => {
+        if (retired || renewal !== task) return;
+        renewal = undefined;
+        if (fresh?.launch_id && (fenced || !uncertain)) {
+          launch = fresh.launch_id;
+          exactOnly = !navigator.onLine;
+          revision = fresh.revision;
+          replay = fresh.state?.completed === true;
+          completed = fenced = false;
+          boundaries.length = 0;
+          pending = uncertain = undefined;
+        }
+        if (resumedSample && !fenced && !completed) pending = resumedSample;
+        resumedSample = undefined;
+        if (!fenced && (pending || uncertain)) return retry();
+        events?.settled();
+      });
+      renewal = task;
+    },
     retry,
     reconnect: () => {
       if (running) reconnectRequested = true;
       else void retry();
     },
-    retire: () => { fenced = true; },
-    outstanding: () => !fenced && Boolean(uncertain || pending || boundaries.length),
+    retire: () => { retired = fenced = true; },
+    outstanding: () => Boolean(renewal) || (!fenced && Boolean(uncertain || pending || boundaries.length)),
     restart: (playing: boolean) => {
       if (fenced || saturated || (!completed && !uncertain)) return;
       if (pending) {
@@ -153,6 +186,13 @@ export function playbackWriter(
       started = playing;
     },
     mutate: (sample: PositionSample) => {
+      // Offline samples cannot use launch priority to cross a newer revision.
+      // Keep any already-dispatched command immutable for receipt matching.
+      if (!navigator.onLine) exactOnly = true;
+      if (renewal && !retired && sample.durationSeconds > 0 && sample.positionSeconds > 0) {
+        resumedSample = sample;
+        return;
+      }
       if (fenced || saturated || completed || ((replay || generation > 0) && !started) || !(sample.durationSeconds > 0) ||
           !(sample.positionSeconds > 0)) return;
       pending = sample;

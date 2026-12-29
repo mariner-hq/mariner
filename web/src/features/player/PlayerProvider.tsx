@@ -1018,6 +1018,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     if (video?.paused && (video.ended || video.currentTime + liveRef.current.startSeconds === 0)) {
       savePosition.restart(false);
     }
+    if (video?.paused) savePosition.resume();
     toggleMedia();
   }, [savePosition, toggleMedia]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;

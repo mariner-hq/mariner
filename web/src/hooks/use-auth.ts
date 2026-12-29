@@ -10,9 +10,20 @@ type RegisterRequest = components["schemas"]["RegisterRequest"];
 
 /** The authenticated user from the session cookie; 401 when logged out, which is what AuthGuard redirects on. */
 export function useCurrentUser() {
+  const cache = useQueryClient();
   return useQuery({
     queryKey: authKeys.me,
-    queryFn: async () => assertOk(await client.auth.me.get()),
+    queryFn: async ({ signal }) => {
+      const current = assertOk(await client.auth.me.get());
+      signal.throwIfAborted();
+      const previous = cache.getQueryData<UserResponse>(authKeys.me);
+      if (previous && previous.id !== current.id) {
+        // A cookie change in another tab can bypass this tab's logout.
+        // Discard viewer-scoped results before the new player's first render.
+        cache.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== authKeys.me[0] });
+      }
+      return current;
+    },
     // 401 (no session) is expected, not transient — never retry it.
     retry: false,
   });

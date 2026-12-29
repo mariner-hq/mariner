@@ -1190,6 +1190,28 @@ describe("PlayerProvider", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
+  it("renews only on manual Play without reminting the stream or seeking", async () => {
+    const api = setupApi();
+    const launch = api("playback.items.playback_sync.post");
+    launch.mockResolvedValueOnce({ data: { ...snapshot(), launch_id: "first" } })
+      .mockResolvedValue({ data: { ...snapshot(mockPlaybackState), launch_id: "next" } });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(2590, 340);
+    fireEvent.play(videoEl());
+    fireEvent.waiting(videoEl());
+    fireEvent.playing(videoEl());
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(launch).toHaveBeenCalledOnce();
+    fireEvent.pause(videoEl());
+    Object.defineProperty(videoEl(), "paused", { configurable: true, value: true });
+    await act(async () => { resultRef.current?.actions.togglePlay(); });
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(videoEl().currentTime).toBe(340);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledOnce();
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
+  });
+
   it("saves the position on the playing → paused transition in content time", async () => {
     const api = setupApi();
     api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState), error: undefined });
