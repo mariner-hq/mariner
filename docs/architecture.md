@@ -223,6 +223,8 @@ erDiagram
         TEXT poster_url
         TEXT provider_id
         TEXT provider
+        TEXT franchise_id "movie collection key scoped to provider, nullable"
+        TEXT movie_match_evidence "nullable current provider, key and reported aliases (JSON)"
         TEXT release_date
         REAL vote_average
         INTEGER vote_count
@@ -841,6 +843,7 @@ erDiagram
   union with `OFFSET`. Multi-key and per-show aggregate sorts (`size`,
   `episode_count`, `season_count`) keep `OFFSET` and never mint a cursor. A
   malformed or sort-mismatched cursor is a 422.
+- **Movie affinity:** `browse_query/related.rs` checks the source and applies visibility before limiting franchise, top billing and genre lookups, reserving regional genre capacity. After ranking, a fresh read snapshot rechecks the source, role, grants, profile ceiling and winners against the same effective card data it returns (at most 20). `media_metadata.movie_match_evidence` belongs to the guarded full upsert and dies with the row. The historical registry has one owner per remote key and cannot attribute older aliases to a specific match or a second edition. A same-key partial refresh preserves omitted alias namespaces; changing the direct match replaces them. Older rows use direct identity until regular enrichment or scheduled refresh supplies evidence and membership; no migration-time fetch.
   Browse and the admin health queue share the unmatched predicate: no provider
   and neither a poster nor a backdrop. Health treats it as an independent
   filter so overlapping review reasons are preserved; ranked search includes

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
-import { healthKeys } from "@/lib/query-keys";
+import { browseKeys, healthKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
 import type { components } from "@/types/api";
 
@@ -120,8 +120,14 @@ export function useApplyProviderMetadata() {
       const result = await client.admin.metadata.apply.post(itemId, { provider, provider_id: providerId });
       if (result.error) throw result.error;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: healthKeys.all });
+    // The dialog may unmount during the request. A changed movie can also
+    // appear in any other movie's related rail, including inactive queries.
+    onSuccess: (_, { itemId }) => {
+      for (const queryKey of [
+        healthKeys.all, itemKeys.detail(itemId), itemKeys.searchAll, homeKeys.feed, browseKeys.all,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }

@@ -293,6 +293,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::browse::browse_entries,
         routes::browse::browse_favorites,
         routes::items::get_item,
+        routes::items::related_movies,
         routes::images::get_item_image,
         routes::images::get_show_image,
         routes::images::get_season_image,

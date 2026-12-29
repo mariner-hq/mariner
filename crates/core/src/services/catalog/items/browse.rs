@@ -3,6 +3,8 @@
 //! Item detail and technical-info reads live on their own services; their types
 //! are re-exported here so the historical `services::browse` paths keep working.
 
+mod related;
+
 use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::mount_health::MountHealth;
