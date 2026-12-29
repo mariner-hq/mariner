@@ -31,6 +31,7 @@ export function playbackWriter(
   let retired = false;
   let renewal: Promise<void> | undefined;
   let resumedSample: PositionSample | undefined;
+  let resumedOffline = false;
   let replay = initial.state?.completed === true;
   let completed = false;
   let started = false;
@@ -45,6 +46,8 @@ export function playbackWriter(
   // Only coalesce within a viewing. Preserve each prior viewing's final
   // sample until its acknowledgement decides the next command's intent.
   const boundaries: { sample: PositionSample; generation: number }[] = [];
+  // Keep new viewings separate while the preceding pause is still draining.
+  const resumedBoundaries: typeof boundaries = [];
   let pending: PositionSample | undefined;
   let uncertain: Command | undefined;
 
@@ -130,7 +133,7 @@ export function playbackWriter(
 
   function retry() {
     if (renewal) return renewal;
-    if (!running && !fenced && (uncertain || pending)) running = drain();
+    if (!running && !fenced && (uncertain || pending || boundaries.length)) running = drain();
     return running ?? Promise.resolve();
   }
 
@@ -147,20 +150,27 @@ export function playbackWriter(
         renewal = undefined;
         // A launch registered before the preceding save commits is tied to
         // its older base. Keep the acknowledged owner and replay intent together.
-        if (fresh?.launch_id && fresh.revision >= revision && (fenced || !uncertain)) {
+        const confirmedBase = resumedOffline ? fresh?.revision === revision : true;
+        if (fresh?.launch_id && confirmedBase && fresh.revision >= revision && (fenced || !uncertain)) {
+          // A completion discovered on another device is already credited.
+          // Only an existing replay of this revision may reopen it.
+          replay = fresh.state?.completed === true && replay && fresh.revision === revision;
+          completed = fresh.state?.completed === true && !replay;
           launch = fresh.launch_id;
-          exactOnly = !navigator.onLine;
+          exactOnly = resumedOffline || !navigator.onLine;
           revision = fresh.revision;
-          // A manual resume renews ownership, but only restart() can reopen
-          // a viewing we already credited, including a just-settled pause.
-          replay = !completed && fresh.state?.completed === true;
           fenced = false;
           boundaries.length = 0;
           pending = uncertain = undefined;
         }
-        if (resumedSample && !fenced && !completed) pending = resumedSample;
+        if (!fenced && !completed) {
+          boundaries.push(...resumedBoundaries);
+          if (resumedSample) pending = resumedSample;
+        }
+        resumedBoundaries.length = 0;
+        resumedOffline = false;
         resumedSample = undefined;
-        if (!fenced && (pending || uncertain)) return retry();
+        if (!fenced && (pending || uncertain || boundaries.length)) return retry();
         events?.settled();
       });
       renewal = task;
@@ -173,18 +183,22 @@ export function playbackWriter(
     retire: () => { retired = fenced = true; },
     outstanding: () => Boolean(renewal) || (!fenced && Boolean(uncertain || pending || boundaries.length)),
     restart: (playing: boolean) => {
-      if (fenced || saturated || (!completed && !uncertain)) return;
-      if (pending) {
-        if (boundaries.length === MAX_BOUNDARIES) {
+      if (saturated || (fenced && !renewal)) return;
+      const sample = renewal ? resumedSample : pending;
+      if (!completed && !uncertain && !sample) return;
+      if (sample) {
+        if (boundaries.length + resumedBoundaries.length === MAX_BOUNDARIES) {
           // Finish the accepted prefix, but never mix a later viewing into it.
           saturated = true;
           events?.overflow();
           return;
         }
-        boundaries.push({ sample: pending, generation });
+        const queue = renewal ? resumedBoundaries : boundaries;
+        queue.push({ sample, generation });
       }
       generation++;
-      pending = undefined;
+      if (renewal) resumedSample = undefined;
+      else pending = undefined;
       if (completed) replay = true;
       completed = false;
       started = playing;
@@ -193,7 +207,8 @@ export function playbackWriter(
       // Offline samples cannot use launch priority to cross a newer revision.
       // Keep any already-dispatched command immutable for receipt matching.
       if (!navigator.onLine) exactOnly = true;
-      if (renewal && !retired && sample.durationSeconds > 0 && sample.positionSeconds > 0) {
+      if (renewal && !retired && !saturated && !completed && sample.durationSeconds > 0 && sample.positionSeconds > 0) {
+        if (!navigator.onLine) resumedOffline = true;
         resumedSample = sample;
         return;
       }

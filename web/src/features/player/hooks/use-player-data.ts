@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
@@ -239,11 +239,14 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
     staleTime: "static",
     // Registration orders starts across devices. A lost response must not
     // turn a reconnect or focus event into a later start.
+    // Run the offline check immediately instead of queuing the first POST.
+    networkMode: "always",
     retry: false,
     retryOnMount: false,
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
+      if (!onlineManager.isOnline() || !navigator.onLine) throw new Error("Playback unavailable");
       await outbox.reconcile(itemId);
       signal.throwIfAborted();
       return discoverLaunch(itemId, viewerId);
