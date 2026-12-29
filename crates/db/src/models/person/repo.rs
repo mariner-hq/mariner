@@ -416,7 +416,7 @@ pub async fn find_aggregated_cast_for_show(
          JOIN people p ON p.id = mic.person_id \
          WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
          GROUP BY mic.person_id \
-         ORDER BY COUNT(*) DESC, p.name ASC",
+         ORDER BY COUNT(*) DESC, MIN(mic.billing_order) ASC NULLS LAST, p.name ASC, mic.person_id",
         show_id
     )
     .fetch_all(pool)
@@ -468,7 +468,7 @@ pub async fn find_aggregated_cast_for_season(
          JOIN people p ON p.id = mic.person_id \
          WHERE mi.season_id = ?1 \
          GROUP BY mic.person_id \
-         ORDER BY COUNT(*) DESC, p.name ASC",
+         ORDER BY COUNT(*) DESC, MIN(mic.billing_order) ASC NULLS LAST, p.name ASC, mic.person_id",
         season_id
     )
     .fetch_all(pool)

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT mic.person_id AS \"person_id!: PersonId\", p.name AS \"name!: String\", p.headshot_url AS \"headshot_url?: String\", GROUP_CONCAT(DISTINCT mic.character_name) AS \"characters?: String\", COUNT(*) AS \"appearances!: i64\" FROM media_item_cast mic JOIN media_items mi ON mi.id = mic.media_item_id JOIN people p ON p.id = mic.person_id WHERE mi.season_id = ?1 GROUP BY mic.person_id ORDER BY COUNT(*) DESC, p.name ASC",
+  "query": "SELECT mic.person_id AS \"person_id!: PersonId\", p.name AS \"name!: String\", p.headshot_url AS \"headshot_url?: String\", GROUP_CONCAT(DISTINCT mic.character_name) AS \"characters?: String\", COUNT(*) AS \"appearances!: i64\" FROM media_item_cast mic JOIN media_items mi ON mi.id = mic.media_item_id JOIN people p ON p.id = mic.person_id WHERE mi.season_id = ?1 GROUP BY mic.person_id ORDER BY COUNT(*) DESC, MIN(mic.billing_order) ASC NULLS LAST, p.name ASC, mic.person_id",
   "describe": {
     "columns": [
       {
@@ -53,12 +53,12 @@
       "Right": 1
     },
     "nullable": [
-      false,
-      false,
+      true,
+      true,
       true,
       true,
       false
     ]
   },
-  "hash": "afab891ae250c2ab3b81e1b702e8e7ab11214512ecc0191e772066cbf2822d91"
+  "hash": "8696ea51290b3deaeb7c539ee8ba39eca49bf6d93b3b5ac66c6046f0fc373cd2"
 }

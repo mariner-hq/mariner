@@ -131,6 +131,59 @@ async fn exercise_admission(bulk: bool, saturated: bool) {
 }
 
 #[tokio::test]
+async fn series_only_lead_keeps_billing_across_matched_episodes_and_refresh() {
+    let db = test_support::test_db().await;
+    let h = &db.handle;
+    let lib = test_support::seed_library(h, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(h, &lib.id, "The Office", None).await;
+    let season = test_support::seed_tv_season(h, &show.id, 1).await;
+    for n in 1..=2 {
+        insert_episode_item(
+            h,
+            &lib.id,
+            &season.id,
+            n,
+            &format!("/tv/office S01E0{n}.mkv"),
+        )
+        .await;
+    }
+    let mut previous = None;
+    for refresh in [false, true] {
+        let mut metadata = office("uk", &[1, 2]);
+        metadata.cast = ["Zed Lead", "Amy Supporting"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| ProviderCastMember {
+                name: name.into(),
+                provider_id: Some(format!("actor-{i}")),
+                order: Some(i as i64),
+                character: None,
+                image_url: None,
+                remote_ids: vec![],
+                translations: vec![],
+            })
+            .collect();
+        h.enrich_show_full(show.id.clone(), lib.id.clone(), metadata, refresh)
+            .await
+            .unwrap();
+        let cast = models::person::find_aggregated_cast_for_show(&db.pool, show.id.clone())
+            .await
+            .unwrap();
+        let season_cast =
+            models::person::find_aggregated_cast_for_season(&db.pool, season.id.clone())
+                .await
+                .unwrap();
+        assert_eq!(cast.len(), 2);
+        assert_eq!(cast[0].name, "Zed Lead");
+        assert_eq!(cast[0].appearances, 2);
+        assert_eq!(season_cast[0].person_id, cast[0].person_id);
+        if let Some(id) = previous.replace(cast[0].person_id.clone()) {
+            assert_eq!(cast[0].person_id, id);
+        }
+    }
+}
+
+#[tokio::test]
 async fn bulk_apply_fences_a_scan_that_finishes_with_an_older_snapshot() {
     let db = test_support::test_db().await;
     let h = &db.handle;

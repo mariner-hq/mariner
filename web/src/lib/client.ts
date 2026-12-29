@@ -337,8 +337,8 @@ export const client = {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}/images", { params: { path: { id } }, ...init }),
       getById: {
-        get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/items/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+        get: (id: string, kind: string, query: paths["/api/v1/items/{id}/images/{kind}"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/items/{id}/images/{kind}", { params: { path: { id, kind }, query }, ...init }),
       },
       select: {
         put: (id: string, image_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -609,8 +609,8 @@ export const client = {
     },
     images: {
       getById: {
-        get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/people/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+        get: (id: string, kind: string, query: paths["/api/v1/people/{id}/images/{kind}"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/people/{id}/images/{kind}", { params: { path: { id, kind }, query }, ...init }),
       },
     },
     list: {
@@ -819,8 +819,8 @@ export const client = {
     },
     images: {
       getById: {
-        get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/shows/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+        get: (id: string, kind: string, query: paths["/api/v1/shows/{id}/images/{kind}"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/shows/{id}/images/{kind}", { params: { path: { id, kind }, query }, ...init }),
       },
     },
     items: {
@@ -840,8 +840,8 @@ export const client = {
       },
       images: {
         getById: {
-          get: (id: string, kind: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-            api.GET("/api/v1/seasons/{id}/images/{kind}", { params: { path: { id, kind } }, ...init }),
+          get: (id: string, kind: string, query: paths["/api/v1/seasons/{id}/images/{kind}"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/seasons/{id}/images/{kind}", { params: { path: { id, kind }, query }, ...init }),
         },
       },
       items: {

@@ -37,6 +37,7 @@ tempfile = "3"
 thiserror = "2"
 subtle = "2"
 sha2 = "0.10"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 tokio = { version = "1", default-features = false }
 tokio-util = "0.7"
 toml = "0.8"

@@ -6151,6 +6151,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (still/backdrop), no upscale or redirect. Omit for original.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ArtworkSize"
+            }
           }
         ],
         "responses": {
@@ -6159,6 +6168,16 @@
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
+          },
+          "400": {
+            "description": "Invalid size or kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized",
@@ -6172,6 +6191,16 @@
           },
           "404": {
             "description": "No artwork of this kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cache unavailable or thumbnail queue full",
             "content": {
               "application/json": {
                 "schema": {
@@ -10182,6 +10211,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "thumb: JPEG from JPEG/PNG, fit within 192x288, no upscale or redirect. Omit for original.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ArtworkSize"
+            }
           }
         ],
         "responses": {
@@ -10190,6 +10228,16 @@
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
+          },
+          "400": {
+            "description": "Invalid size or kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized",
@@ -10203,6 +10251,16 @@
           },
           "404": {
             "description": "No headshot for this person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cache unavailable or thumbnail queue full",
             "content": {
               "application/json": {
                 "schema": {
@@ -10513,6 +10571,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (backdrop), no upscale or redirect. Omit for original.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ArtworkSize"
+            }
           }
         ],
         "responses": {
@@ -10521,6 +10588,16 @@
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
+          },
+          "400": {
+            "description": "Invalid size or kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized",
@@ -10534,6 +10611,16 @@
           },
           "404": {
             "description": "No artwork of this kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cache unavailable or thumbnail queue full",
             "content": {
               "application/json": {
                 "schema": {
@@ -12255,6 +12342,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (backdrop), no upscale or redirect. Omit for original.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ArtworkSize"
+            }
           }
         ],
         "responses": {
@@ -12263,6 +12359,16 @@
           },
           "302": {
             "description": "Redirect to the origin URL (no cached copy yet)"
+          },
+          "400": {
+            "description": "Invalid size or kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized",
@@ -12276,6 +12382,16 @@
           },
           "404": {
             "description": "No artwork of this kind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cache unavailable or thumbnail queue full",
             "content": {
               "application/json": {
                 "schema": {
@@ -14277,6 +14393,12 @@
             "type": "string"
           }
         }
+      },
+      "ArtworkSize": {
+        "type": "string",
+        "enum": [
+          "thumb"
+        ]
       },
       "AudioTrackResponse": {
         "type": "object",

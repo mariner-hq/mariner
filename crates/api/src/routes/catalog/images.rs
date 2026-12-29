@@ -2,7 +2,7 @@
 //! [`ImageService`]. A hit serves the bytes, a miss fetches and caches, and no
 //! artwork anywhere is a 404.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;
 use axum::http::header;
 use axum::response::Response;
@@ -15,7 +15,7 @@ use mariner_core::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::AuthUser;
-use crate::routes::dto::ImageVariantResponse;
+use crate::routes::dto::{ArtworkSize, ImageVariantResponse};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -129,6 +129,57 @@ fn checked_person_kind(kind: &str) -> Result<(), ApiError> {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ArtworkQuery {
+    size: Option<ArtworkSize>,
+}
+
+type SizeQuery = Result<Query<ArtworkQuery>, QueryRejection>;
+
+fn requested_size(query: SizeQuery) -> Result<Option<ArtworkSize>, ApiError> {
+    query
+        .map(|Query(q)| q.size)
+        .map_err(|_| ApiError::BadRequest("expected size=thumb or no size".into()))
+}
+
+async fn respond_kind(
+    service: &ImageService,
+    resolve: impl Future<Output = Result<ImageResolution, mariner_core::services::ImageServiceError>>,
+    id: &str,
+    kind: &str,
+    size: Option<ArtworkSize>,
+) -> Result<Response, ApiError> {
+    let Some(ArtworkSize::Thumb) = size else {
+        return respond(resolve.await.map_err(|e| api_error(e, id, kind))?, id, kind).await;
+    };
+    let _slot = service
+        .thumbnail_slot(id, kind)
+        .await
+        .map_err(|_| ApiError::ServiceUnavailable("thumbnail queue full".into()))?;
+    // Keep provider URLs and filesystem details out of thumbnail failures.
+    let source = match resolve.await {
+        Ok(source) => source,
+        Err(mariner_core::services::ImageServiceError::NotFound { .. }) => {
+            ImageResolution::NotFound
+        }
+        Err(
+            mariner_core::services::ImageServiceError::FetchFailed { .. }
+            | mariner_core::services::ImageServiceError::NotAnImage { .. },
+        ) => ImageResolution::NotFound,
+        Err(_) => return Err(ApiError::Internal("artwork lookup failed".into())),
+    };
+    let jpeg = service
+        .thumbnail(source, kind)
+        .await
+        .map_err(|_| ApiError::ServiceUnavailable("thumbnail workers busy".into()))?
+        .ok_or_else(|| ApiError::NotFound("thumbnail unavailable".into()))?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, "image/jpeg")
+        .header(header::CACHE_CONTROL, "private, no-cache")
+        .body(axum::body::Body::from(jpeg))
+        .map_err(|_| ApiError::Internal("thumbnail response failed".into()))
+}
+
 /// Serve a media item's artwork (poster / backdrop / still).
 #[utoipa::path(
     get,
@@ -137,8 +188,11 @@ fn checked_person_kind(kind: &str) -> Result<(), ApiError> {
     params(
         ("id" = String, Path, description = "Media item id"),
         ("kind" = String, Path, description = "Artwork kind: poster | backdrop | still"),
+        ("size" = Option<ArtworkSize>, Query, description = "thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (still/backdrop), no upscale or redirect. Omit for original."),
     ),
     responses(
+        (status = 400, description = "Invalid size or kind", body = ErrorBody),
+        (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
         (status = 200, description = "Image bytes (cached or freshly fetched)"),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No artwork of this kind", body = ErrorBody),
@@ -148,17 +202,23 @@ fn checked_person_kind(kind: &str) -> Result<(), ApiError> {
 async fn get_item_image(
     State(service): State<Option<ImageService>>,
     auth: AuthUser,
+    query: SizeQuery,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
+    let size = requested_size(query)?;
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let item_id = ItemId::parse_str(&id)?;
     assert_item_art(&service, &auth, item_id.clone()).await?;
-    match service.resolve_item(&item_id, &kind).await {
-        Ok(resolution) => respond(resolution, &id, &kind).await,
-        Err(e) => Err(api_error(e, &id, &kind)),
-    }
+    respond_kind(
+        &service,
+        service.resolve_item(&item_id, &kind),
+        &id,
+        &kind,
+        size,
+    )
+    .await
 }
 
 /// Serve a show's artwork (poster / backdrop).
@@ -169,8 +229,11 @@ async fn get_item_image(
     params(
         ("id" = String, Path, description = "Show id"),
         ("kind" = String, Path, description = "Artwork kind: poster | backdrop"),
+        ("size" = Option<ArtworkSize>, Query, description = "thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (backdrop), no upscale or redirect. Omit for original."),
     ),
     responses(
+        (status = 400, description = "Invalid size or kind", body = ErrorBody),
+        (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
         (status = 200, description = "Image bytes (cached or freshly fetched)"),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No artwork of this kind", body = ErrorBody),
@@ -180,17 +243,23 @@ async fn get_item_image(
 async fn get_show_image(
     State(service): State<Option<ImageService>>,
     auth: AuthUser,
+    query: SizeQuery,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
+    let size = requested_size(query)?;
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
     let show_id = ShowId::parse_str(&id)?;
     assert_show_art(&service, &auth, show_id.clone()).await?;
-    match service.resolve_show(&show_id, &kind).await {
-        Ok(resolution) => respond(resolution, &id, &kind).await,
-        Err(e) => Err(api_error(e, &id, &kind)),
-    }
+    respond_kind(
+        &service,
+        service.resolve_show(&show_id, &kind),
+        &id,
+        &kind,
+        size,
+    )
+    .await
 }
 
 /// Serve a season's artwork (poster / backdrop).
@@ -201,8 +270,11 @@ async fn get_show_image(
     params(
         ("id" = String, Path, description = "Season id"),
         ("kind" = String, Path, description = "Artwork kind: poster | backdrop"),
+        ("size" = Option<ArtworkSize>, Query, description = "thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (backdrop), no upscale or redirect. Omit for original."),
     ),
     responses(
+        (status = 400, description = "Invalid size or kind", body = ErrorBody),
+        (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
         (status = 200, description = "Image bytes (cached or freshly fetched)"),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No artwork of this kind", body = ErrorBody),
@@ -212,8 +284,10 @@ async fn get_show_image(
 async fn get_season_image(
     State(service): State<Option<ImageService>>,
     auth: AuthUser,
+    query: SizeQuery,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
+    let size = requested_size(query)?;
     let service =
         service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_kind(&kind)?;
@@ -238,10 +312,14 @@ async fn get_season_image(
         season_id.clone(),
     )
     .await?;
-    match service.resolve_season(&season_id, &kind).await {
-        Ok(resolution) => respond(resolution, &id, &kind).await,
-        Err(e) => Err(api_error(e, &id, &kind)),
-    }
+    respond_kind(
+        &service,
+        service.resolve_season(&season_id, &kind),
+        &id,
+        &kind,
+        size,
+    )
+    .await
 }
 
 /// Serve a person's headshot — cached bytes when the
@@ -254,8 +332,11 @@ async fn get_season_image(
     params(
         ("id" = String, Path, description = "Person id"),
         ("kind" = String, Path, description = "Artwork kind: headshot"),
+        ("size" = Option<ArtworkSize>, Query, description = "thumb: JPEG from JPEG/PNG, fit within 192x288, no upscale or redirect. Omit for original."),
     ),
     responses(
+        (status = 400, description = "Invalid size or kind", body = ErrorBody),
+        (status = 503, description = "Cache unavailable or thumbnail queue full", body = ErrorBody),
         (status = 200, description = "Image bytes (cached or freshly fetched)"),
         (status = 302, description = "Redirect to the origin URL (no cached copy yet)"),
         (status = 404, description = "No headshot for this person", body = ErrorBody),
@@ -263,18 +344,33 @@ async fn get_season_image(
     )
 )]
 async fn get_person_image(
-    State(service): State<Option<ImageService>>,
-    _auth: AuthUser,
+    State(state): State<AppState>,
+    auth: AuthUser,
+    query: SizeQuery,
     Path((id, kind)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let service =
-        service.ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
+    let size = requested_size(query)?;
+    let service = state
+        .image_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("image cache not configured".into()))?;
     checked_person_kind(&kind)?;
     let person_id = PersonId::parse_str(&id)?;
-    match service.resolve_person(&person_id).await {
-        Ok(resolution) => respond(resolution, &id, &kind).await,
-        Err(e) => Err(api_error(e, &id, &kind)),
+    if size.is_some() {
+        let viewer = auth.viewer(&state.library_service).await?;
+        state
+            .person_service
+            .get_by_id(person_id.clone(), &viewer)
+            .await?;
     }
+    respond_kind(
+        service,
+        service.resolve_person(&person_id),
+        &id,
+        &kind,
+        size,
+    )
+    .await
 }
 
 /// Turn a resolution into a response: serve cached bytes, or 302 to the
@@ -548,6 +644,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn thumbnail_preserves_original_and_requires_auth() {
+        let server = MockServer::start().await;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(1000, 1500)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let original = png.into_inner();
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(original.clone(), "image/png"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (state, token, db, _dir) = state_with_images().await;
+        let app = router().with_state(state);
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Example Title").await;
+        seed_item_image(&db.handle, &item.id, "poster", &server.uri()).await;
+        let uri = format!("/api/v1/items/{}/images/poster", item.id);
+        let thumb = format!("{uri}?size=thumb");
+        let res = get(&app, &thumb, Some(&token)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-cache");
+        let bytes = body_bytes(res).await;
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (320, 480));
+        assert_eq!(
+            image::guess_format(&bytes).unwrap(),
+            image::ImageFormat::Jpeg
+        );
+        assert_eq!(
+            get(&app, &thumb, None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            get(&app, &format!("{uri}?size=500"), Some(&token))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            body_bytes(get(&app, &uri, Some(&token)).await).await,
+            original
+        );
+    }
+
+    #[tokio::test]
     async fn get_serves_cached_bytes_after_first_request_fills_cache() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -656,6 +800,7 @@ mod tests {
         let app = router().with_state(state);
         for path in [
             format!("/api/v1/items/{}/images/poster", item.id),
+            format!("/api/v1/items/{}/images/poster?size=thumb", item.id),
             format!("/api/v1/items/{}/images", item.id),
         ] {
             let res = get(&app, &path, Some(&token)).await;
@@ -1089,6 +1234,16 @@ mod tests {
 
         let origin = "https://img.example/keanu.jpg";
         let person = seed_person_with_headshot(&db.handle, "Test Person", origin).await;
+
+        let thumb = get(
+            &app,
+            &format!("/api/v1/people/{}/images/headshot?size=thumb", person.id),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(thumb.status(), StatusCode::NOT_FOUND);
+        assert!(!thumb.headers().contains_key(header::LOCATION));
+        assert!(!String::from_utf8_lossy(&body_bytes(thumb).await).contains(origin));
 
         let res = get(
             &app,

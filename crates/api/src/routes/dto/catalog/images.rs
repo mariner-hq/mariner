@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(serde::Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtworkSize {
+    Thumb,
+}
+
 /// One artwork variant of an item — the art picker's grid.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImageVariantResponse {

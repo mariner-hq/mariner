@@ -20,11 +20,13 @@ the section is still expected to exist before the tag is cut (see the
 - Movie pages suggest related titles using franchise, cast, genre and regional context. Equivalent editions share one place in the results.
 - Playback progress syncs across devices. Resetting progress keeps lifetime plays, and finishing a rewatch counts again.
 - Downloads can resume after a server restart. Clients can retry or cancel an individual attempt and verify the file before appending bytes.
+- Signed-in clients can request smaller posters, backdrops, stills and headshots with `?size=thumb`.
 
 ### Changed
 
 - Applying a new metadata match clears obsolete provider details together while keeping local edits, favorites and playback history. Incomplete show replacements leave the previous match intact.
 - Development images use commit tags. Stable releases update `latest`.
+- Series and season cast lists use billing order when actors have the same number of appearances.
 
 ### Upgrade notes
 
