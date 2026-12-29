@@ -7,9 +7,8 @@
 # webhook. See docs/packaging.md §"Distribution" for the split.
 #
 # Tags published:
-#   - every `main` push:  `:<sha>` and `:latest`
-#   - semver tags `vX.Y.Z`: also `:vX.Y.Z` — the tag a consumer repo pins
-#     (e.g. `mariner-app:v0.4.0`), mirroring how other tools pin versions.
+#   - every `main` push: `:<sha>` only
+#   - stable tags `vX.Y.Z`: also `:X.Y.Z` and `:latest`
 #
 # The build pulls the dynamically-linked ffmpeg artifact image
 # (`mariner-ffmpeg:<ver>`) from GHCR — published by the separate
@@ -157,14 +156,16 @@ jobs:
           COMMIT_SHA=$(git rev-parse --short HEAD)
           BASE_IMAGE="${{ env.IMAGE }}"
 
-          # Always: <sha> + latest.
-          TAGS="$BASE_IMAGE:$COMMIT_SHA,$BASE_IMAGE:latest"
+          TAGS="$BASE_IMAGE:$COMMIT_SHA"
 
           # On a semver tag (vX.Y.Z) also publish the version consumers pin,
           # without the leading v: :0.1.0.
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
             TAGS="$TAGS,$BASE_IMAGE:$VERSION"
+            if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              TAGS="$TAGS,$BASE_IMAGE:latest"
+            fi
           fi
 
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
@@ -195,11 +196,11 @@ jobs:
           tag_args=()
           for tag in "${tags[@]}"; do tag_args+=(-t "$tag"); done
           docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
-          digest="$(docker buildx imagetools inspect "${{ env.IMAGE }}:latest" --format '{{.Manifest.Digest}}')"
+          digest="$(docker buildx imagetools inspect "${tags[0]}" --format '{{.Manifest.Digest}}')"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Verify multi-arch manifest
-        run: docker buildx imagetools inspect "${{ env.IMAGE }}:latest"
+        run: docker buildx imagetools inspect "${{ env.IMAGE }}@${{ steps.merge.outputs.digest }}"
 
   sbom:
     name: SBOM — CycloneDX inventory

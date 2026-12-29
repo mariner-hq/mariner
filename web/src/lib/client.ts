@@ -329,6 +329,10 @@ export const client = {
       put: (item_id: string, body: components["schemas"]["UpdateMarkersRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/items/{item_id}/markers", { params: { path: { item_id } }, body, ...init }),
     },
+    related: {
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/items/{id}/related", { params: { path: { id } }, ...init }),
+    },
     technical_info: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}/technical-info", { params: { path: { id } }, ...init }),
