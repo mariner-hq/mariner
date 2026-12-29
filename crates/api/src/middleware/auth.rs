@@ -181,7 +181,7 @@ fn extract_session_token(headers: &HeaderMap) -> Option<String> {
 /// auth scheme); `Some("")` means a Bearer header was present but carried no
 /// valid token (empty, malformed, or non-UTF-8 bytes). The scheme is matched
 /// case-insensitively per RFC 9110.
-fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?;
     let Ok(value) = value.to_str() else {
         // A non-UTF-8 Authorization header is a malformed credential attempt,

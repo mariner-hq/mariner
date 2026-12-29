@@ -1128,6 +1128,14 @@ cached absences, without restarting playback sessions.
 
 ## 5. Request Lifecycle
 
+Background attachments use session-issued, resource-specific readiness and transfer grants (see `services/media/download/transfer.rs` and the generated `downloads` contract). One cold reservation promotes in place; replaying readiness after a lost response returns the same transfer bearer. The registry admits 4,096 grants, at most 512 per owner. Each owner can pin at most 64 distinct generations and a quarter of the 64 MiB block-hash budget (512 GiB of represented bytes). Both ticket POSTs reject a larger attachment before cache lookup or scan admission with permanent 413; retry 429 contention with backoff. Two cold scans, 64 readiness waiters and 32 verified readers are shared first-come limits. One owner can occupy both scan slots; there is no bounded admission delay.
+
+ADR-030 permits one derived bearer for cold downloads. The server hashes the registry's random UUID v4 secret followed by the random UUID v4 readiness token with SHA-256. A repeated readiness request returns the same transfer credential without interrupting an active reader. The registry stores only its hash, and restart discards both the secret and grants. Warm downloads issue random UUID v4 tokens directly.
+
+Every grant retirement cancels outstanding consumers before removal. Failed scans retire their grants and drop the failed index. Active scans check their own parent sessions at block boundaries every five seconds and stop when the last interest leaves. Live authorization retires invalid parents, admission prunes invalid and expired grants, and capacity pressure triggers a batched parent check before retry. The scheduled download cleanup reclaims idle reservations (default 30 minutes); no dedicated timer runs.
+
+The conditional attachment Tower layer applies the ticket's strong If-Match validator and single-range policy. Each 1 MiB block is verified against the shared SHA-256 index before delivery. The reader checks revocation and expiry before and after each blocking read. Live authorization lasts five seconds from the start of the session lookup, including resource resolution and file open. Readiness, initial delivery and periodic rechecks retry one stale snapshot, then fail closed before handing off bytes. A confirmed generation mismatch at open retires only grants for that resource and generation, freeing owner quota for a fresh mint. Already-buffered transport bytes cannot be recalled. Restart discards the in-memory grants and index; a fresh authenticated mint can resume only against the same whole-file digest.
+
 ```mermaid
 sequenceDiagram
     participant Client
@@ -2011,6 +2019,10 @@ graph TD
 | `ScheduleError::InvalidInterval` (admin panel -- interval < 15 min) | 422 | `unprocessable_entity` |
 | `ModelError::ScanScheduleNotFound` (admin panel) | 404 | `not_found` |
 | `DownloadServiceError::DownloadNotFound` / `FileMissing` (admin panel -- admin downloads list/delete) | 404 | `not_found` |
+| `ApiError::InvalidTicket` (invalid, expired or revoked download grant or parent session) | 401 | `invalid_ticket` |
+| `ApiError::PayloadTooLarge` (ticket attachment exceeds 512 GiB; do not retry this representation) | 413 | `payload_too_large` |
+| `ApiError::MissingValidator` (transfer without If-Match) | 428 | `precondition_required` |
+| `ApiError::RepresentationChanged` (changed download or mismatched If-Match) | 412 | `representation_changed` |
 | `BackupError::RestoreFailed` (admin panel -- restore on next boot) | 500 | `internal_server_error` |
 | webhook test delivery failure (admin panel -- route-level `ApiError::BadGateway`, `POST /webhooks/{id}/test`) | 502 | `bad_gateway` |
 | `ModelError::InvalidId` | 422 | `unprocessable_entity` |

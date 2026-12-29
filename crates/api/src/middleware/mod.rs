@@ -1,6 +1,7 @@
 //! Middleware — extractors and layers between the HTTP layer and handlers;
 //! handlers rely on these rather than inventing their own auth checks.
 
+pub(crate) mod attachment;
 pub mod auth;
 pub mod forwarded;
 pub mod metrics;

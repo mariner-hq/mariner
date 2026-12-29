@@ -206,6 +206,20 @@ export const client = {
     file: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/downloads/{id}/file", { params: { path: { id } }, ...init }),
+      ticket: {
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/downloads/{id}/file/ticket", { params: { path: { id } }, ...init }),
+        delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/downloads/{id}/file/ticket", { params: { path: { id } }, ...init }),
+        ready: {
+          get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/downloads/{id}/file/ticket/ready", { params: { path: { id } }, ...init }),
+        },
+      },
+      transfer: {
+        get: (id: string, header: paths["/api/v1/downloads/{id}/file/transfer"]["get"]["parameters"]["header"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/downloads/{id}/file/transfer", { params: { path: { id }, header }, ...init }),
+      },
     },
     items: {
       download: {
@@ -218,6 +232,20 @@ export const client = {
         original: {
           get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.GET("/api/v1/items/{id}/download/original", { params: { path: { id } }, ...init }),
+          ticket: {
+            post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+              api.POST("/api/v1/items/{id}/download/original/ticket", { params: { path: { id } }, ...init }),
+            delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+              api.DELETE("/api/v1/items/{id}/download/original/ticket", { params: { path: { id } }, ...init }),
+            ready: {
+              get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+                api.GET("/api/v1/items/{id}/download/original/ticket/ready", { params: { path: { id } }, ...init }),
+            },
+          },
+          transfer: {
+            get: (id: string, header: paths["/api/v1/items/{id}/download/original/transfer"]["get"]["parameters"]["header"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+              api.GET("/api/v1/items/{id}/download/original/transfer", { params: { path: { id }, header }, ...init }),
+          },
         },
       },
     },

@@ -8,6 +8,7 @@ mod encoder;
 mod job;
 mod rendition;
 mod retention;
+pub mod transfer;
 
 #[cfg(test)]
 mod tests;
@@ -277,6 +278,7 @@ pub struct DownloadOptions {
 
 #[derive(Clone)]
 pub struct DownloadService {
+    transfers: Arc<transfer::Transfers>,
     pub(super) pool: sqlx::SqlitePool,
     pub(super) write_actor: Option<WriteActorHandle>,
     pub(super) cache_dir: PathBuf,
@@ -306,6 +308,7 @@ pub struct DownloadService {
 impl DownloadService {
     pub fn new(pool: sqlx::SqlitePool, cache_dir: PathBuf, ttl_seconds: u64) -> Self {
         Self {
+            transfers: Arc::default(),
             pool,
             write_actor: None,
             cache_dir,
@@ -448,6 +451,7 @@ impl DownloadService {
     /// The vocabulary has no `removed` status, so `cancelled` marks "the row is
     /// gone"; the client refetches the list to confirm.
     pub(super) async fn announce_removed(&self, row: &Download) {
+        self.transfers.retire_prepared(&row.id).await;
         self.announce_state(
             &row.user_id,
             &row.id,

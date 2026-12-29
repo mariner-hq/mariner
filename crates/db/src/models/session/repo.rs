@@ -186,7 +186,14 @@ pub async fn find_valid_with_user(
     pool: &SqlitePool,
     token: &str,
 ) -> Result<Option<ValidatedSessionRow>, ModelError> {
-    let token_hash = TokenHash::from_raw(token);
+    find_valid_by_hash(pool, &TokenHash::from_raw(token)).await
+}
+
+/// Recheck delegated requests without retaining the parent session secret.
+pub async fn find_valid_by_hash(
+    pool: &SqlitePool,
+    token_hash: &TokenHash,
+) -> Result<Option<ValidatedSessionRow>, ModelError> {
     sqlx::query_as!(
         ValidatedSessionRow,
         "SELECT u.id AS \"id!: UserId\", \
@@ -245,6 +252,33 @@ pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
     .await
     .map_err(ModelError::from)?;
     Ok(count)
+}
+
+/// Check only the parents of outstanding download grants. Bound each dynamic
+/// IN list below SQLite's compatibility limit, even with a full registry.
+pub async fn active_subset(
+    pool: &SqlitePool,
+    ids: &std::collections::HashSet<SessionId>,
+) -> Result<std::collections::HashSet<SessionId>, ModelError> {
+    let mut active = std::collections::HashSet::new();
+    for batch in ids.iter().collect::<Vec<_>>().chunks(500) {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT id FROM sessions WHERE expires_at > unixepoch() AND id IN (",
+        );
+        let mut list = query.separated(", ");
+        for id in batch {
+            list.push_bind(id.as_str());
+        }
+        query.push(")");
+        active.extend(
+            query
+                .build_query_scalar::<SessionId>()
+                .fetch_all(pool)
+                .await
+                .map_err(ModelError::from)?,
+        );
+    }
+    Ok(active)
 }
 
 /// Set `pin_override_expires_at` to the session's own `expires_at`, so the
