@@ -451,6 +451,7 @@ impl DownloadService {
     /// The vocabulary has no `removed` status, so `cancelled` marks "the row is
     /// gone"; the client refetches the list to confirm.
     pub(super) async fn announce_removed(&self, row: &Download) {
+        self.transfers.retire_prepared(&row.id).await;
         self.announce_state(
             &row.user_id,
             &row.id,

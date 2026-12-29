@@ -572,6 +572,83 @@ async fn obsolete_generation_releases_owner_budget_without_revoking_other_resour
 }
 
 #[tokio::test]
+async fn deleting_prepared_releases_quota_and_rejected_mints_do_no_indexing() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    state.download_service =
+        state
+            .download_service
+            .with_transfer_test_limits(|| {}, Duration::from_secs(10), 8, 1);
+    let (item, _dir) = seed_item(&db, "quota").await;
+    let owner = state
+        .auth_service
+        .validate_session(&session)
+        .await
+        .unwrap()
+        .user
+        .id;
+    let (id, _copy) = seed_download(&db, owner.clone(), item.clone(), true).await;
+    let second = state.auth_service.create_session(owner).await.unwrap();
+    let app = crate::create_router(state.clone(), vec![]);
+    let base = format!("/api/v1/downloads/{id}/file");
+    let original = format!("/api/v1/items/{item}/download/original");
+    let ticket = issue(&app, &base, &session).await;
+    issue(&app, &base, &second).await;
+    assert_eq!(
+        request(&app, "POST", &format!("{original}/ticket"), &session, &[])
+            .await
+            .status(),
+        429
+    );
+    assert_eq!(state.download_service.idle_transfer_counts().await, (2, 1));
+    assert!(
+        state
+            .download_service
+            .delete_download_admin(id)
+            .await
+            .unwrap()
+    );
+    assert_eq!(state.download_service.idle_transfer_counts().await.0, 0);
+    assert_eq!(
+        transfer(&app, &base, &ticket, "bytes=0-").await.status(),
+        401
+    );
+    issue(&app, &original, &session).await;
+}
+
+#[tokio::test]
+async fn revocation_interrupts_post_poll_open() {
+    let (state, session, db) = authenticated_test_state().await;
+    let (item, _dir) = seed_item(&db, "slow-ready").await;
+    let app = crate::create_router(state.clone(), vec![]);
+    let path = format!("/api/v1/items/{item}/download/original/ticket");
+    let pending = body_json(request(&app, "POST", &path, &session, &[]).await).await;
+    let gate = state.download_service.pause_next_transfer_open().await;
+    let ready = format!("{path}/ready");
+    let mut poll = Box::pin(request(
+        &app,
+        "GET",
+        &ready,
+        pending["token"].as_str().unwrap(),
+        &[],
+    ));
+    let _hold = tokio::select! {
+        gate = gate => gate.unwrap(),
+        response = &mut poll => panic!("unexpected early response: {}",response.status()),
+    };
+    assert_eq!(
+        request(&app, "DELETE", &path, &session, &[]).await.status(),
+        204
+    );
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), poll)
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+}
+
+#[tokio::test]
 async fn impossible_owner_size_never_starts_or_caches_a_scan() {
     use std::sync::{
         Arc,

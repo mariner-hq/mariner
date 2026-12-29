@@ -81,7 +81,9 @@ async fn owner_budget_counts_distinct_generations_and_releases_failed_scans() {
     registry.insert(a.clone(), 1, &db.pool).await.unwrap();
     registry.insert(a.clone(), 1, &db.pool).await.unwrap();
     assert!(matches!(
-        registry.check_capacity(&owner, Some(&b.manifest)).await,
+        registry
+            .check_capacity(&owner, &b.manifest.generation)
+            .await,
         Err(TransferError::Busy)
     ));
     registry
@@ -176,6 +178,7 @@ async fn pending_wait_disconnect_revocation_and_expiry_release_capacity() {
         generation: Generation::new(file.path().to_owned(), &file.path().metadata().unwrap())
             .unwrap(),
         invalid: AtomicBool::new(false),
+        scan_error: Default::default(),
         hashes,
         _budget: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
     });

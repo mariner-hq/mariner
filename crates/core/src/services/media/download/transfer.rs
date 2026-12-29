@@ -73,13 +73,14 @@ impl Grant {
             return Err(TransferError::Unauthorized);
         }
         if self.manifest.invalid() {
-            return Err(TransferError::Changed);
+            return Err(self.manifest.failure());
         }
         Ok(())
     }
 }
 
 pub(super) struct Transfers {
+    admission: Mutex<()>,
     grants: Mutex<HashMap<TokenHash, Arc<Grant>>>,
     index: Index,
     readers: Arc<Semaphore>,
@@ -96,6 +97,7 @@ pub(super) struct Transfers {
 impl Default for Transfers {
     fn default() -> Self {
         Self {
+            admission: Mutex::new(()),
             grants: Mutex::default(),
             index: Index::default(),
             readers: Arc::new(Semaphore::new(32)),
@@ -219,23 +221,26 @@ impl DownloadService {
         let session = TokenHash::from_raw(session_token);
         let (viewer, attachment) = self.resolve_transfer(&session, &resource).await?;
         manifest::check_size(attachment.file_size, self.transfers.owner_blocks)?;
-        let admit = async || {
-            drop(self.transfers.check_capacity(&viewer.user.id, None).await?);
-            self.transfers
-                .index
-                .lookup_for(
-                    &attachment,
-                    Some((Arc::downgrade(&self.transfers), self.pool.clone())),
-                )
+        let source = manifest::Generation::open_source(&attachment).await?;
+        // Serialize only admission, outside the file open and hashing. No other
+        // mint can spend this owner's remaining capacity before insertion.
+        let _admission = self.transfers.admission.lock().await;
+        if let Resource::Prepared(id) = &resource {
+            mariner_db::models::download::find_by_id(&self.pool, id.clone())
                 .await
-        };
-        let (manifest, etag) = match admit().await {
-            Err(TransferError::Busy) => {
-                self.transfers.sweep(&self.pool, None).await;
-                admit().await?
-            }
-            result => result?,
-        };
+                .map_err(DownloadServiceError::from)?;
+        }
+        self.transfers
+            .admit(&viewer.user.id, &source.0, &self.pool)
+            .await?;
+        let (manifest, etag) = self
+            .transfers
+            .index
+            .lookup_for(
+                source,
+                Some((Arc::downgrade(&self.transfers), self.pool.clone())),
+            )
+            .await?;
         self.transfers
             .insert(
                 Grant {
@@ -269,7 +274,7 @@ impl DownloadService {
         let etag = tokio::select! {
             biased;
             _ = grant.revoked.cancelled() => return Err(if grant.manifest.invalid() {
-                TransferError::Changed
+                grant.manifest.failure()
             } else {
                 TransferError::Unauthorized
             }),
@@ -300,6 +305,14 @@ impl DownloadService {
     /// Resolution includes storage I/O. Charge it and the open against the
     /// snapshot's lifetime; allow one fresh attempt after a transient stall.
     async fn authorized_open(&self, grant: &Grant) -> Result<AuthorizedOpen, TransferError> {
+        tokio::select! {
+            biased;
+            _ = grant.revoked.cancelled() => Err(TransferError::Unauthorized),
+            result = self.open_live(grant) => result,
+        }
+    }
+
+    async fn open_live(&self, grant: &Grant) -> Result<AuthorizedOpen, TransferError> {
         for _ in 0..2 {
             grant.check()?;
             let checked_at = Instant::now();
@@ -360,6 +373,24 @@ impl DownloadService {
 }
 
 impl Transfers {
+    pub(super) async fn retire_prepared(&self, id: &DownloadId) {
+        let _admission = self.admission.lock().await;
+        self.retire(|g| matches!(&g.resource,Resource::Prepared(resource) if resource==id))
+            .await;
+    }
+
+    async fn admit(
+        &self,
+        owner: &UserId,
+        incoming: &manifest::Generation,
+        pool: &sqlx::SqlitePool,
+    ) -> Result<(), TransferError> {
+        if self.check_capacity(owner, incoming).await.is_err() {
+            self.sweep(pool, None).await;
+            drop(self.check_capacity(owner, incoming).await?);
+        }
+        Ok(())
+    }
     // A cold grant reserves its transfer key from the outset. Replaying a
     // lost readiness response returns the same credential, never another slot.
     // Only the hash of the transfer key survives in the registry.
@@ -419,7 +450,7 @@ impl Transfers {
     async fn check_capacity(
         &self,
         owner: &UserId,
-        incoming: Option<&Arc<Manifest>>,
+        incoming: &manifest::Generation,
     ) -> Result<tokio::sync::MutexGuard<'_, HashMap<TokenHash, Arc<Grant>>>, TransferError> {
         let mut grants = self.grants.lock().await;
         Self::retire_locked(&mut grants, |g| g.check().is_err());
@@ -428,17 +459,23 @@ impl Transfers {
         {
             return Err(TransferError::Busy);
         }
-        if let Some(incoming) = incoming {
+        {
             let mut seen = HashSet::new();
             let blocks: usize = grants
                 .values()
                 .filter(|g| &g.owner == owner)
                 .map(|g| &g.manifest)
-                .chain(std::iter::once(incoming))
                 .filter(|m| seen.insert(Arc::as_ptr(m)))
-                .map(|m| m.blocks())
+                .map(|m| m.generation.blocks())
                 .sum();
-            if blocks > self.owner_blocks || seen.len() > manifest::MAX_INDEXES / 4 {
+            let extra = usize::from(
+                !grants
+                    .values()
+                    .any(|g| &g.owner == owner && &g.manifest.generation == incoming),
+            );
+            if blocks + extra * incoming.blocks() > self.owner_blocks
+                || seen.len() + extra > manifest::MAX_INDEXES / 4
+            {
                 return Err(TransferError::Busy);
             }
         }
@@ -452,18 +489,18 @@ impl Transfers {
         pool: &sqlx::SqlitePool,
     ) -> Result<Ticket, TransferError> {
         let mut grants = match self
-            .check_capacity(&grant.owner, Some(&grant.manifest))
+            .check_capacity(&grant.owner, &grant.manifest.generation)
             .await
         {
             Err(TransferError::Busy) => {
                 self.sweep(pool, None).await;
-                self.check_capacity(&grant.owner, Some(&grant.manifest))
+                self.check_capacity(&grant.owner, &grant.manifest.generation)
                     .await?
             }
             result => result?,
         };
         if grant.manifest.invalid() {
-            return Err(TransferError::Changed);
+            return Err(grant.manifest.failure());
         }
         let ticket = Ticket {
             token: uuid::Uuid::new_v4().to_string(),

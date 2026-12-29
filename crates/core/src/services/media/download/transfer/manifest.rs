@@ -27,7 +27,7 @@ pub(super) fn check_size(size: i64, owner_blocks: usize) -> Result<(), TransferE
 }
 
 #[derive(PartialEq, Eq)]
-struct Generation {
+pub(super) struct Generation {
     path: PathBuf,
     size: u64,
     modified: SystemTime,
@@ -38,6 +38,24 @@ struct Generation {
 }
 
 impl Generation {
+    pub(super) async fn open_source(
+        attachment: &ServedDownload,
+    ) -> Result<(Self, File), TransferError> {
+        let file = tokio::fs::File::open(&attachment.file_path)
+            .await
+            .map_err(|_| TransferError::Missing)?;
+        let metadata = file.metadata().await.map_err(|_| TransferError::Missing)?;
+        let generation = Self::new(attachment.file_path.to_owned(), &metadata)?;
+        if generation.size != attachment.file_size as u64 {
+            return Err(TransferError::Changed);
+        }
+        Ok((generation, file.into_std().await))
+    }
+
+    pub(super) fn blocks(&self) -> usize {
+        self.size.div_ceil(BLOCK as u64) as usize
+    }
+
     fn new(path: PathBuf, metadata: &Metadata) -> Result<Self, TransferError> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -107,23 +125,16 @@ impl Index {
         &self,
         attachment: &ServedDownload,
     ) -> Result<(Arc<Manifest>, Option<String>), TransferError> {
-        self.lookup_for(attachment, None).await
+        self.lookup_for(Generation::open_source(attachment).await?, None)
+            .await
     }
 
     pub(super) async fn lookup_for(
         &self,
-        attachment: &ServedDownload,
+        source: (Generation, File),
         parents: Option<ScanParents>,
     ) -> Result<(Arc<Manifest>, Option<String>), TransferError> {
-        let file = tokio::fs::File::open(&attachment.file_path)
-            .await
-            .map_err(|_| TransferError::Missing)?;
-        let metadata = file.metadata().await.map_err(|_| TransferError::Missing)?;
-        let generation = Generation::new(attachment.file_path.to_owned(), &metadata)?;
-        if generation.size != attachment.file_size as u64 {
-            return Err(TransferError::Changed);
-        }
-        let file = file.into_std().await;
+        let (generation, file) = source;
         let mut entries = self.entries.lock().await;
         entries.retain(|entry| !entry.invalid.load(Ordering::Acquire));
         if let Some(entry) = entries.iter().find(|entry| entry.generation == generation) {
@@ -156,6 +167,7 @@ impl Index {
             before_io: Arc::clone(&self.before_io),
             generation,
             invalid: AtomicBool::new(false),
+            scan_error: Default::default(),
             hashes,
             _budget: budget,
         });
@@ -169,7 +181,8 @@ impl Index {
                 Ok(hashes) => {
                     sender.send_replace(Some(hashes));
                 }
-                Err(_) => {
+                Err(error) => {
+                    let _ = scan.scan_error.set(error);
                     scan.invalid.store(true, Ordering::Release);
                     cache.blocking_lock().retain(|m| !Arc::ptr_eq(m, &scan));
                     if let Some(registry) = parents.and_then(|(weak, _)| weak.upgrade()) {
@@ -187,8 +200,9 @@ impl Index {
 pub(super) struct Manifest {
     #[cfg(any(test, feature = "test-utils"))]
     before_io: Arc<dyn Fn() + Send + Sync>,
-    generation: Generation,
+    pub(super) generation: Generation,
     invalid: AtomicBool,
+    scan_error: std::sync::OnceLock<TransferError>,
     hashes: watch::Receiver<Option<Content>>,
     _budget: OwnedSemaphorePermit,
 }
@@ -199,8 +213,12 @@ struct Content {
 }
 
 impl Manifest {
-    pub(super) fn blocks(&self) -> usize {
-        self._budget.num_permits()
+    pub(super) fn failure(&self) -> TransferError {
+        match self.scan_error.get() {
+            Some(TransferError::Missing) => TransferError::Missing,
+            Some(TransferError::Changed) | None => TransferError::Changed,
+            _ => TransferError::Failed,
+        }
     }
 
     pub(super) fn invalid(&self) -> bool {
@@ -211,7 +229,7 @@ impl Manifest {
         let mut hashes = self.hashes.clone();
         match tokio::time::timeout(timeout, hashes.wait_for(Option::is_some)).await {
             Ok(Ok(content)) => Ok(content.as_ref().map(|c| c.etag.to_owned())),
-            Ok(Err(_)) => Err(TransferError::Changed),
+            Ok(Err(_)) => Err(self.failure()),
             Err(_) => Ok(None),
         }
     }
@@ -255,7 +273,13 @@ impl Manifest {
             }
             let remaining = self.generation.size - u64::from(i) * BLOCK as u64;
             let bytes = &mut buffer[..remaining.min(BLOCK as u64) as usize];
-            file.read_exact(bytes).map_err(|_| TransferError::Changed)?;
+            file.read_exact(bytes).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                    TransferError::Changed
+                } else {
+                    TransferError::Failed
+                }
+            })?;
             digest.update(&*bytes);
             hashes.push(Sha256::digest(bytes).into());
         }

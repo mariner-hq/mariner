@@ -12,11 +12,11 @@ enforced_by:
 
 ## Rule
 
-1. Every entity id is an app-generated **UUID v7 string**, stored as
-   `TEXT PRIMARY KEY`. SQLite never mints ids; `INTEGER PRIMARY KEY
-   AUTOINCREMENT` is banned.
-2. Security-sensitive bearer tokens (session tokens, share tokens, HLS keys)
-   use **UUID v4** (`Uuid::new_v4()`): maximum randomness, never ranged.
+1. Apps generate **UUID v7** entity ids stored as `TEXT PRIMARY KEY`.
+   SQLite never mints ids; `INTEGER PRIMARY KEY AUTOINCREMENT` is banned.
+2. Bearers use **UUID v4** (`Uuid::new_v4()`). Sole exception (2026-12-29):
+   a cold download derives its transfer bearer from the v4 readiness token
+   and a registry secret for repeatable redemption (see `docs/architecture.md`).
 3. Ids are **domain newtypes** from `crates/types/src/domain.rs`, generated
    with `id_type!` and `XxxId::new()`. The inner `String` is private;
    construction goes through `new()` or validated `parse_str()` / `FromStr`.
