@@ -44,6 +44,8 @@ pub fn router() -> Router<crate::AppState> {
 /// Optional transcode profile from query parameters.
 #[derive(Debug, Deserialize, Default)]
 pub struct TranscodeQuery {
+    #[serde(default)]
+    playback_sync: bool,
     container: Option<String>,
     video_codec: Option<String>,
     audio_codec: Option<String>,
@@ -80,6 +82,7 @@ impl TranscodeQuery {
     path = "/api/v1/items/{id}/stream",
     params(
         ("id" = String, Path, description = "Media item ID"),
+        ("playback_sync" = Option<bool>, Query, description = "After playback-sync transport_read_only discovery, send true on every GET including seeks and retries. Suppresses history writes, not authorization or stream events."),
         ("container" = Option<String>, Query, description = "Target container (e.g. mp4)"),
         ("video_codec" = Option<String>, Query, description = "Target video codec (e.g. h264)"),
         ("audio_codec" = Option<String>, Query, description = "Target audio codec (e.g. aac)"),
@@ -128,26 +131,27 @@ pub async fn stream_item(
         )
         .await?;
 
-    // Only GET creates the session and publishes the event (HEAD is a probe).
-    // `start_session` dedups repeated GETs within a short window, so a seek
-    // never re-serializes a WriteActor write or re-publishes StreamStarted.
+    // HEAD is a probe. Range GETs are transport, not playback intent, for
+    // clients that explicitly manage their own conditional progress updates.
     if method == Method::GET {
         let position_seconds = query
             .start_seconds
             .filter(|s| s.is_finite() && *s >= 0.0)
             .unwrap_or(0.0);
-        let _session = playback
-            .start_session(
-                auth.id(),
-                item_id.clone(),
-                PlaybackSessionOptions {
-                    position_seconds,
-                    duration_seconds: meta.duration_seconds,
-                },
-                auth.is_admin(),
-                restriction.as_ref(),
-            )
-            .await?;
+        if !query.playback_sync {
+            playback
+                .start_session(
+                    auth.id(),
+                    item_id.clone(),
+                    PlaybackSessionOptions {
+                        position_seconds,
+                        duration_seconds: meta.duration_seconds,
+                    },
+                    auth.is_admin(),
+                    restriction.as_ref(),
+                )
+                .await?;
+        }
 
         let _ = events
             .publish(&StreamStarted {
@@ -634,6 +638,67 @@ mod tests {
             response.headers().get(header::CONTENT_LENGTH).unwrap(),
             "1024"
         );
+    }
+
+    #[tokio::test]
+    async fn sync_ranges_never_move_an_anchor_even_after_new_progress_or_seek() {
+        use crate::test_helpers::body_json;
+        use serde_json::json;
+        let (app, item, token, _dir, _db) = test_app().await;
+        let range = async |query: &str| {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/v1/items/{item}/stream{query}"))
+                        .header(RANGE, "bytes=0-15")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        };
+        let save = async |revision: i64, pos: i32| {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri(format!("/api/v1/items/{item}/playback-sync"))
+                        .header("cookie", format!("mariner_session={token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({"intent":"progress","base_revision":revision,
+                    "mutation_id":mariner_core::PlaybackMutationId::new().to_string(),
+                    "position_seconds":pos,"duration_seconds":100})
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            body_json(response).await
+        };
+        assert_eq!(save(0, 41).await["revision"], 1);
+        range("?playback_sync=true").await;
+        assert_eq!(save(1, 55).await["revision"], 2);
+        range("?playback_sync=true&start_seconds=77").await;
+        range("?playback_sync=true").await;
+        let done = save(2, 98).await;
+        assert_eq!(done["state"]["completed"], true);
+        range("?playback_sync=true&start_seconds=31").await;
+        let stale = save(2, 31).await;
+        assert_eq!(stale["outcome"], "conflict");
+        assert_eq!(stale["revision"], 3);
+        assert_eq!(stale["state"]["position_seconds"], 98.0);
+        range("").await;
+        let legacy = save(3, 55).await;
+        assert_eq!(legacy["revision"], 4);
+        assert_eq!(legacy["state"]["position_seconds"], 0.0);
+        assert_eq!(legacy["state"]["completed"], true);
     }
 
     #[tokio::test]

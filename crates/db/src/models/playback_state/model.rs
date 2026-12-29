@@ -2,6 +2,29 @@
 
 use crate::{ItemId, LibraryId, PlaybackStateId, UserId};
 
+#[derive(Debug)]
+pub struct PlaybackSnapshot {
+    pub revision: i64,
+    pub receipt: Option<String>,
+    pub state: Option<PlaybackState>,
+}
+
+#[derive(Debug)]
+pub enum PlaybackChange {
+    Save {
+        params: UpsertPlaybackState,
+        replay: bool,
+    },
+    Reset(UserId, ItemId),
+}
+
+#[derive(Debug)]
+pub struct PlaybackMutation {
+    pub expected_revision: i64,
+    pub receipt: Option<String>,
+    pub change: PlaybackChange,
+}
+
 /// One resume row per (user, media item) pair. Both foreign keys cascade on
 /// delete: a position has no identity of its own beyond the pair.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -13,7 +36,7 @@ pub struct PlaybackState {
     pub duration_seconds: f64,
     /// Set at ≥95% of duration; completed rows leave continue-watching.
     pub completed: bool,
-    /// Completed viewings for this pair, incremented on each rewatch.
+    /// Lifetime completed viewings for this pair, including before a reset.
     pub play_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -91,6 +114,8 @@ pub struct TopWatchedTitle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminUserWatchStats {
     pub totals: UserWatchStats,
+    /// Distinct items with lifetime plays or current progress, including both only once.
+    pub total_started_items: i64,
     pub in_progress_items: i64,
     pub library_breakdown: Vec<LibraryWatchStat>,
     pub top_titles: Vec<TopWatchedTitle>,

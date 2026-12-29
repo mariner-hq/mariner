@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { partyKeys } from "@/lib/query-keys";
+import { applyLobbyAction } from "@/features/party/hooks/use-party-detail";
 import type { components } from "@/types/api";
 import type { PartyDetail } from "@/features/party/lib/party-types";
 
@@ -15,18 +16,14 @@ import type { PartyDetail } from "@/features/party/lib/party-types";
 
 type ControlAction = components["schemas"]["ControlAction"];
 
-function applyPartyDetail(queryClient: ReturnType<typeof useQueryClient>, detail: PartyDetail) {
-  queryClient.setQueryData(partyKeys.detail(detail.id), detail);
-  void queryClient.invalidateQueries({ queryKey: partyKeys.lists });
-}
-
 /** Create a party for an item (item detail / player "watch together"). */
 export function usePartyCreate() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (itemId: string): Promise<PartyDetail> => {
       const detail = assertOk(await client.party.parties.post({ item_id: itemId }));
-      applyPartyDetail(queryClient, detail);
+      queryClient.setQueryData(partyKeys.detail(detail.id), detail);
+      void queryClient.invalidateQueries({ queryKey: partyKeys.lists });
       return detail;
     },
   });
@@ -36,22 +33,16 @@ export function usePartyCreate() {
 export function usePartyJoin() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (partyId: string): Promise<PartyDetail> => {
-      const detail = assertOk(await client.party.parties.join.post(partyId));
-      applyPartyDetail(queryClient, detail);
-      return detail;
-    },
+    mutationFn: (partyId: string) => applyLobbyAction(queryClient, partyId, "join",
+      async () => assertOk(await client.party.parties.join.post(partyId))),
   });
 }
 
 export function usePartyReady() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ partyId, ready }: { partyId: string; ready: boolean }): Promise<PartyDetail> => {
-      const detail = assertOk(await client.party.parties.ready.post(partyId, { ready }));
-      applyPartyDetail(queryClient, detail);
-      return detail;
-    },
+    mutationFn: ({ partyId, ready }: { partyId: string; ready: boolean }) => applyLobbyAction(queryClient, partyId, { ready },
+      async () => assertOk(await client.party.parties.ready.post(partyId, { ready }))),
   });
 }
 
@@ -59,11 +50,8 @@ export function usePartyReady() {
 export function usePartyStart() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (partyId: string): Promise<PartyDetail> => {
-      const detail = assertOk(await client.party.parties.start.post(partyId));
-      applyPartyDetail(queryClient, detail);
-      return detail;
-    },
+    mutationFn: (partyId: string) => applyLobbyAction(queryClient, partyId, "start",
+      async () => assertOk(await client.party.parties.start.post(partyId))),
   });
 }
 

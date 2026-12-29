@@ -19,6 +19,7 @@ import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { strings } from "@/lib/strings";
 
 interface PlaybackAttachParams {
+  playbackSync: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   hlsRef: RefObject<HlsType | null>;
   activeItemId: string;
@@ -58,6 +59,7 @@ export function usePlaybackAttach({
   videoRef,
   hlsRef,
   activeItemId,
+  playbackSync,
   mode,
   startSeconds,
   windowStartSeconds,
@@ -81,6 +83,7 @@ export function usePlaybackAttach({
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
 
     if (mode === "direct" || mode === "remux") {
+      if (!playbackSync) return;
       // The native element handles seeking; the resume position applies in
       // onCanPlay. Remux points at the server's Direct Stream URL anchored at
       // `startSeconds`; once finalized, `final=1` forces a re-fetch since a
@@ -89,8 +92,8 @@ export function usePlaybackAttach({
       setQualityControllable(false);
       video.src =
         mode === "remux"
-          ? `${remuxStreamUrl(activeItemId, summary, startSeconds)}${remuxFinalizedRef.current ? "&final=1" : ""}`
-          : `/api/v1/items/${activeItemId}/stream`;
+          ? `${remuxStreamUrl(activeItemId, summary, startSeconds)}&playback_sync=true${remuxFinalizedRef.current ? "&final=1" : ""}`
+          : `/api/v1/items/${activeItemId}/stream?playback_sync=true`;
       return () => {
         video.removeAttribute("src");
         try {
@@ -262,6 +265,7 @@ export function usePlaybackAttach({
     };
   }, [
     activeItemId,
+    playbackSync,
     mode,
     startSeconds,
     windowStartSeconds,

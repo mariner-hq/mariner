@@ -99,6 +99,15 @@ async fn assert_key_rows_survive(pool: &sqlx::SqlitePool, fixture_file: &str) {
     .await
     .expect("read playback state");
     assert_eq!(position, 42.5, "{fixture_file}: playback state survives");
+    let history: (i64, f64) = sqlx::query_as(
+        "SELECT play_count, watched_seconds FROM playback_lifetime \
+         WHERE user_id = '11111111-1111-7111-8111-000000000102' \
+           AND media_item_id = '11111111-1111-7111-8111-000000000301'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("an unfinished rewatch retains earlier plays");
+    assert_eq!(history, (1, 7200.0), "{fixture_file}: lifetime credit");
 
     let favorites: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_favorites")
         .fetch_one(pool)

@@ -797,6 +797,8 @@ export const enStrings = {
     buffering: "Loading…",
     // Shown while the server transcodes the first segment; the player polls until ready.
     startingStream: "Starting stream…",
+    syncPending: "Previous playback progress is still unsaved. Check your connection and retry to finish saving before playback.",
+    syncOverflow: "Too many unsaved replays. Reopen the player when online to resume saving progress.",
     streamTimeout: "This stream is taking too long to start. Try again in a moment.",
     playFailure: "This title can't play on this device.",
     connectionLost: "Connection lost. Reconnecting…",

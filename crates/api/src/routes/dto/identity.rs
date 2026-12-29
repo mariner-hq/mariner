@@ -489,6 +489,10 @@ pub struct AdminUserStatsResponse {
     pub total_completed_items: i64,
     /// Total completed viewings, rewatches included.
     pub total_plays: i64,
+    /// Distinct titles with current progress or at least one lifetime play.
+    /// Older servers omit this completion-rate denominator.
+    #[schema(required = false)]
+    pub total_started_items: i64,
     pub in_progress_items: i64,
     pub monthly: Vec<MonthlyStatResponse>,
     pub library_breakdown: Vec<LibraryStatResponse>,
@@ -501,6 +505,7 @@ impl AdminUserStatsResponse {
             total_watched_seconds: s.totals.total_watched_seconds,
             total_completed_items: s.totals.total_completed_items,
             total_plays: s.totals.total_plays,
+            total_started_items: s.total_started_items,
             in_progress_items: s.in_progress_items,
             monthly: s
                 .totals

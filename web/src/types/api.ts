@@ -1805,6 +1805,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/playback-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Discover playback sync by reading an accessible item: version 1, outcome `current`.
+         *     Missing progress returns a null state, not a 404. Treat unsupported versions as read-only.
+         */
+        get: operations["get_playback_sync"];
+        /**
+         * Save against the observed revision. Progress cannot undo completion: use replay
+         *     against a known completion. Explicit reset clears current progress and completion,
+         *     returning null state while retaining lifetime plays, watch statistics and revision. Never
+         *     reset on ordinary restart or download removal. Use a fresh mutation UUID per
+         *     immutable request and retry with exactly the same payload. Probed duration wins;
+         *     below 5% is ignored, at least 95% completes. An identical last accepted mutation
+         *     returns duplicate; stale or unsafe writes return conflict. Consume the returned
+         *     snapshot, never rebase an obsolete mutation. Ordering ignores device clocks.
+         *     For every intent, send expected_viewer from discovery to fence account changes.
+         *     Omission or null is supported for compatibility: the write is scoped solely
+         *     to the currently authenticated account, with no account-change protection.
+         */
+        put: operations["put_playback_sync"];
+        /**
+         * Register one intentional online playback start and return the current snapshot.
+         *     This does not claim progress. Echo launch_id with each eligible save. A newer
+         *     start may overtake older online progress on its first save. Never register
+         *     again for reconnects, transport retries or offline uploads. A superseded
+         *     player continues locally and stops writing on conflict.
+         */
+        post: operations["launch_playback_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/related": {
         parameters: {
             query?: never;
@@ -2777,6 +2817,26 @@ export interface paths {
         get: operations["get_person_image"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback-sync/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a single consistent snapshot in request order. Null snapshot means missing or
+         *     inaccessible; only a non-null snapshot with null state indicates absent history.
+         */
+        post: operations["playback_snapshots"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3971,6 +4031,12 @@ export interface components {
              * @description Total completed viewings, rewatches included.
              */
             total_plays: number;
+            /**
+             * Format: int64
+             * @description Distinct titles with current progress or at least one lifetime play.
+             *     Older servers omit this completion-rate denominator.
+             */
+            total_started_items?: number;
             /** Format: int64 */
             total_watched_seconds: number;
         };
@@ -5894,6 +5960,19 @@ export interface components {
             /** @description The short numeric PIN set by the admin on this account. */
             pin: string;
         };
+        PlaybackSnapshotItem: {
+            media_item_id: string;
+            snapshot: null | components["schemas"]["PlaybackSyncResponse"];
+        };
+        PlaybackSnapshotsRequest: {
+            /** @description Distinct media UUIDs; alternate spellings of the same UUID count as duplicates. */
+            item_ids: string[];
+        };
+        PlaybackSnapshotsResponse: {
+            items: components["schemas"]["PlaybackSnapshotItem"][];
+            /** Format: int32 */
+            version: number;
+        };
         /** @description A playback resume state as exposed over the API. */
         PlaybackStateResponse: {
             completed: boolean;
@@ -5904,6 +5983,80 @@ export interface components {
             position_seconds: number;
             /** Format: int64 */
             updated_at: number;
+        };
+        /** @enum {string} */
+        PlaybackSyncOutcome: "current" | "applied" | "conflict" | "duplicate" | "below_floor";
+        PlaybackSyncRequest: {
+            /**
+             * Format: int64
+             * @description Omit only on a never-recorded item.
+             */
+            base_revision?: number | null;
+            /** Format: double */
+            duration_seconds: number;
+            /** Format: uuid */
+            expected_viewer?: string | null;
+            /** @enum {string} */
+            intent: "progress";
+            /** Format: uuid */
+            launch_id?: string | null;
+            /** Format: uuid */
+            mutation_id: string;
+            /** Format: double */
+            position_seconds: number;
+        } | {
+            /** Format: int64 */
+            base_revision: number;
+            /** Format: double */
+            duration_seconds: number;
+            /** Format: uuid */
+            expected_viewer?: string | null;
+            /** @enum {string} */
+            intent: "replay";
+            /** Format: uuid */
+            launch_id?: string | null;
+            /** Format: uuid */
+            mutation_id: string;
+            /** Format: double */
+            position_seconds: number;
+        } | {
+            /** Format: int64 */
+            base_revision: number;
+            /** Format: uuid */
+            expected_viewer?: string | null;
+            /** @enum {string} */
+            intent: "reset";
+            /** Format: uuid */
+            mutation_id: string;
+        };
+        /** @description The current authenticated viewer's authoritative playback snapshot. */
+        PlaybackSyncResponse: {
+            /** @description Maximum distinct items per playback snapshots request. */
+            batch_limit: number;
+            /**
+             * Format: uuid
+             * @description Only returned by POST at playback launch. Echo on online saves for this launch.
+             */
+            launch_id?: string | null;
+            outcome: components["schemas"]["PlaybackSyncOutcome"];
+            /**
+             * Format: int64
+             * @description Zero only if never recorded. Resets also advance this fence.
+             */
+            revision: number;
+            state: null | components["schemas"]["PlaybackStateResponse"];
+            /** @description Send playback_sync=true on authenticated stream and HLS session GETs. */
+            transport_read_only: boolean;
+            /**
+             * Format: int32
+             * @description Protocol version. Clients must recognize this before attempting sync writes.
+             */
+            version: number;
+            /**
+             * Format: uuid
+             * @description Authenticated account, not profile. Bind writes with expected_viewer.
+             */
+            viewer_id: string;
         };
         /** @description Request body for a playback-position update (PUT.../playback-state). */
         PlaybackUpdateRequest: {
@@ -11407,6 +11560,8 @@ export interface operations {
     start_hls_session: {
         parameters: {
             query?: {
+                /** @description After playback-sync transport_read_only discovery, send true on every mint including retries and seeks. Suppresses history writes, not authorization or stream events. */
+                playback_sync?: boolean;
                 /** @description Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start. */
                 start_seconds?: number;
                 /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
@@ -11984,6 +12139,156 @@ export interface operations {
             };
         };
     };
+    get_playback_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Viewer snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSyncResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or inaccessible item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid item id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_playback_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Applied, duplicate, conflict or below_floor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSyncResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or inaccessible item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description expected_viewer differs from authenticated account. Discard this session; do not retry. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body exceeds 4096 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id, mutation or seconds */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    launch_playback_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ordered launch and viewer snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSyncResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or inaccessible item */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid item id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     related_movies: {
         parameters: {
             query?: never;
@@ -12046,6 +12351,8 @@ export interface operations {
     stream_item: {
         parameters: {
             query?: {
+                /** @description After playback-sync transport_read_only discovery, send true on every GET including seeks and retries. Suppresses history writes, not authorization or stream events. */
+                playback_sync?: boolean;
                 /** @description Target container (e.g. mp4) */
                 container?: string;
                 /** @description Target video codec (e.g. h264) */
@@ -14369,6 +14676,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Failed to initialize the connection; retry the handshake */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     join_party: {
@@ -14771,6 +15087,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    playback_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackSnapshotsRequest"];
+            };
+        };
+        responses: {
+            /** @description Ordered viewer snapshots */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackSnapshotsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body exceeds 4096 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Expected 1..50 distinct media UUIDs */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
