@@ -72,9 +72,7 @@ every relevant provider field (not a lossy subset) for movies, TV and music.
   (`EnrichItemFull`: status/tagline/budget/revenue/remote ids/cast/crew/
   trailers). Show-level cast/crew are a recorded deferral — attached to
   episodes, no show-level join rows yet.
-- **No config toggles (D5):** rollback = merging phases in order; every phase
-  is additive. Phase 6 (legacy dedupe/backfill) dropped — the system boots
-  fresh on the id-first path.
+- **No config toggles (D5):** merge additive phases in order, without legacy backfill.
 
 **Amendment (2026-08-29, production finding):** search-time **cross-provider
 consensus** is the sanctioned name-matching exception to D2 — when every
@@ -82,11 +80,6 @@ provider rejects its candidates as ambiguous, align the rejects by normalized
 title (+ year) and trust a candidate returned by >1 DISTINCT provider.
 Search-time disambiguation only; it never writes identity (persisted under
 the provider id, id-first as always).
-
-A single loose `provider_id` column can't express multi-provider provenance,
-and names can't prove identity. Id-first reconciliation is additive within a
-match. An explicit correction establishes a new match: retaining old ids or
-filling missing fields from the superseded work would conflate two identities.
 
 ## Enforcement
 
