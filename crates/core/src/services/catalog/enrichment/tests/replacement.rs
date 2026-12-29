@@ -1262,6 +1262,127 @@ async fn replacement_preserves_verified_local_titles_even_for_missing_slots() {
 }
 
 #[tokio::test]
+async fn rematch_changes_related_movies_without_resetting_playback_or_local_edits() {
+    use crate::services::playback::{PlaybackRevision, ProgressSample, SyncOutcome, SyncRequest};
+    use crate::services::{BrowseService, PlaybackService, Viewer};
+    use models::playback_state::{snapshot, stats_for_user};
+
+    let db = test_support::test_db().await;
+    let (h, p) = (&db.handle, &db.pool);
+    let dir = TempDir::new().unwrap();
+    let (lib, item) =
+        setup_library_with_item(h, LibraryType::Movie, &dir, "Original (2001).mkv").await;
+    let other = test_support::seed_media_item(h, &lib.id, "/movies/Sequel.mkv").await;
+    let user = test_support::seed_user(h, "viewer", true).await;
+    let viewer = Viewer::admin(user.id.clone());
+    let movie = |key: &str, franchise: Option<&str>| ProviderMetadata {
+        provider: "stub".into(),
+        provider_id: key.into(),
+        title: key.into(),
+        media_type: ProviderMediaType::Movie,
+        franchise_id: franchise.map(str::to_owned),
+        ..Default::default()
+    };
+    let mut original = movie("original", Some("series"));
+    original
+        .remote_ids
+        .push(mariner_providers::ProviderRemoteId {
+            source: "imdb".into(),
+            id: "old-alias".into(),
+        });
+    let stub = StubProvider::with_custom_data(vec![
+        original,
+        movie("sequel", Some("series")),
+        movie("corrected", None),
+    ]);
+    let svc = EnrichmentService::new(
+        p.clone(),
+        Gateway::new().with_match_providers(LibraryType::Movie, vec![Arc::new(stub)]),
+        EventBus::new(),
+        h.clone(),
+    );
+    svc.apply_provider_metadata(item.id.clone(), "stub", "original")
+        .await
+        .unwrap();
+    svc.apply_provider_metadata(other.id, "stub", "sequel")
+        .await
+        .unwrap();
+    let browse = BrowseService::new(p.clone());
+    let rail = || browse.related_movies(&item.id, &viewer, None);
+    assert_eq!(rail().await.unwrap().total, 1);
+    test_support::seed_metadata_override(h, &item.id, "title", "Personal title").await;
+    test_support::seed_user_favorite(h, p, &user.id, &item.id).await;
+    let playback = PlaybackService::new(p.clone()).with_write_actor(h.clone());
+    let save =
+        |request| playback.reconcile(user.id.clone(), item.id.clone(), true, None, Some(request));
+    let progress = |base| {
+        SyncRequest::Progress(
+            crate::PlaybackMutationId::new(),
+            Some(PlaybackRevision::new(base).unwrap()),
+            ProgressSample::new(98., 100.).unwrap(),
+        )
+    };
+    assert_eq!(
+        save(progress(0)).await.unwrap().outcome,
+        SyncOutcome::Applied
+    );
+    let before = snapshot(p, &user.id, &item.id).await.unwrap();
+    svc.apply_provider_metadata(item.id.clone(), "stub", "corrected")
+        .await
+        .unwrap();
+    svc.enrich_item_full(item.id.clone()).await.unwrap();
+    let after = snapshot(p, &user.id, &item.id).await.unwrap();
+    assert_eq!(before.revision, after.revision);
+    assert_eq!(before.receipt, after.receipt);
+    assert_eq!(before.state, after.state);
+    assert_eq!(rail().await.unwrap().total, 0);
+    let keys = models::provider_id::find_ids_for_entity(
+        p,
+        models::provider_id::ProviderIdEntity::Movie,
+        item.id.as_str(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].provider_key, "corrected");
+    assert!(
+        models::favorite::is_favorited(p, user.id.clone(), item.id.clone())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        models::metadata_override::find_by_media_item_id_and_field(p, item.id.clone(), "title")
+            .await
+            .unwrap()
+            .override_value,
+        "Personal title"
+    );
+    let reset = save(SyncRequest::Reset(
+        crate::PlaybackMutationId::new(),
+        PlaybackRevision::new(after.revision).unwrap(),
+    ))
+    .await
+    .unwrap();
+    assert!(reset.state.is_none());
+    assert_eq!(
+        stats_for_user(p, user.id.clone())
+            .await
+            .unwrap()
+            .total_plays,
+        1
+    );
+    assert_eq!(
+        save(progress(reset.revision))
+            .await
+            .unwrap()
+            .state
+            .unwrap()
+            .play_count,
+        2
+    );
+}
+
+#[tokio::test]
 async fn manual_movie_replacement_survives_filename_rescan_and_protects_sidecars() {
     let db = test_support::test_db().await;
     let dir = TempDir::new().unwrap();

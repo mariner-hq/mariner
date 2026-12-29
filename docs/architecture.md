@@ -847,6 +847,9 @@ erDiagram
   position, duration, current completion and progress visibility. It keeps
   lifetime statistics and advances the revision even if already empty.
   Online players POST to the item playback-sync route once per launch.
+  An explicit Play after pause registers a fresh start without changing the
+  local playhead. Transport recovery and reconnects reuse the existing writer.
+  A checkpoint recorded offline uses exact revisions until the next start.
   The playback service orders starts in bounded process memory per viewer/item.
   Registration never changes progress. The first eligible save retires older
   launches. Newer pending starts can overtake earlier online checkpoints.

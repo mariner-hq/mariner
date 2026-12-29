@@ -145,7 +145,7 @@ export function useNextUp(itemId: string, enabled = true) {
 }
 
 let launchSequence = 0;
-const inactive = { begin: () => {}, mutate: () => {}, restart: () => {} };
+const inactive = { begin: () => {}, mutate: () => {}, restart: () => {}, resume: () => {} };
 const MAX_PENDING_ITEMS = 16;
 class OutstandingSaves extends Error {}
 
@@ -211,6 +211,16 @@ function validSnapshot(
     state.position_seconds >= 0 && state.position_seconds <= state.duration_seconds;
 }
 
+async function discoverLaunch(itemId: string, viewerId: string) {
+  const result = await client.playback.items.playback_sync.post(itemId);
+  if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
+  const current = assertOk(result);
+  if (!validSnapshot(current, viewerId, itemId) || current.outcome !== "current") {
+    throw new RangeError("Unsupported playback sync response");
+  }
+  return current;
+}
+
 export function usePlaybackLaunch(itemId: string, viewerId: string) {
   const cache = useQueryClient();
   const toast = useToast();
@@ -232,13 +242,7 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
     queryFn: async ({ signal }) => {
       await outbox.reconcile(itemId);
       signal.throwIfAborted();
-      const result = await client.playback.items.playback_sync.post(itemId);
-      if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
-      const current = assertOk(result);
-      if (!validSnapshot(current, viewerId, itemId) || current.outcome !== "current") {
-        throw new RangeError("Unsupported playback sync response");
-      }
-      return current;
+      return discoverLaunch(itemId, viewerId);
     },
   });
   const initial = query.data;
@@ -259,7 +263,11 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
   useEffect(() => {
     if (writer) return outbox.attach(itemId, writer);
   }, [itemId, outbox, writer]);
-  return { query, writer: writer ?? inactive };
+  const controls = useMemo(() => writer ? {
+    ...writer,
+    resume: () => writer.resume(() => discoverLaunch(itemId, viewerId)),
+  } : inactive, [itemId, viewerId, writer]);
+  return { query, writer: controls };
 }
 
 /** Every piece of server data the player needs; the provider owns the playback

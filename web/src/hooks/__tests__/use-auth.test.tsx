@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useCurrentUser, useLogin, useLogout, useRegister, useRegistrationOpen } from "@/hooks/use-auth";
 import type { components } from "@/types/api";
+import { authKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -56,6 +57,20 @@ beforeEach(() => {
 });
 
 describe("useCurrentUser", () => {
+  it("drops cached playback and home results when another tab switches accounts", async () => {
+    const cache = new QueryClient();
+    cache.setQueryData(authKeys.me, USER);
+    cache.setQueryData(itemKeys.continueWatching, ["previous"]);
+    cache.setQueryData(homeKeys.feed, ["previous"]);
+    meGetMock.mockResolvedValue({ data: { ...USER, id: "another" } });
+    const { result } = renderHook(() => useCurrentUser(), {
+      wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.data?.id).toBe("another"));
+    expect(cache.getQueryData(itemKeys.continueWatching)).toBeUndefined();
+    expect(cache.getQueryData(homeKeys.feed)).toBeUndefined();
+  });
+
   it("is loading while the /auth/me request is in flight", async () => {
     let resolve!: (value: MeGetResult) => void;
     meGetMock.mockReturnValue(new Promise<MeGetResult>((r) => (resolve = r)));

@@ -534,6 +534,9 @@ describe("PlayerProvider", () => {
     );
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe(mode));
+    // Mode selection can finish while playback discovery is still pending.
+    // A real element only emits canplay after its source is attached.
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
     const video = videoEl();
     let paused = true;
     Object.defineProperty(video, "paused", { get: () => paused });
@@ -570,6 +573,7 @@ describe("PlayerProvider", () => {
     playSpy.mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
     fireEvent.canPlay(videoEl());
     fireEvent.canPlay(videoEl());
     expect(playSpy).toHaveBeenCalledTimes(1);
@@ -1188,6 +1192,28 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.state.videoError).toBeNull();
     expect(hlsMockRef.current?.loadSource).toHaveBeenCalled();
     expect(playSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("renews only on manual Play without reminting the stream or seeking", async () => {
+    const api = setupApi();
+    const launch = api("playback.items.playback_sync.post");
+    launch.mockResolvedValueOnce({ data: { ...snapshot(), launch_id: "first" } })
+      .mockResolvedValue({ data: { ...snapshot(mockPlaybackState), launch_id: "next" } });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(2590, 340);
+    fireEvent.play(videoEl());
+    fireEvent.waiting(videoEl());
+    fireEvent.playing(videoEl());
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(launch).toHaveBeenCalledOnce();
+    fireEvent.pause(videoEl());
+    Object.defineProperty(videoEl(), "paused", { configurable: true, value: true });
+    await act(async () => { resultRef.current?.actions.togglePlay(); });
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(videoEl().currentTime).toBe(340);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledOnce();
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
   });
 
   it("saves the position on the playing → paused transition in content time", async () => {
