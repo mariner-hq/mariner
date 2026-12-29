@@ -103,7 +103,8 @@ records file mtimes, so only its contents are stable.
 On `vX.Y.Z` tags, the SBOM files and their signature bundles are attached to
 the GitHub release. The SBOM checksum file is renamed to
 `mariner-<ver>-sbom-SHA256SUMS.txt` so it does not collide with the
-single-binary `SHA256SUMS.txt`. `main` builds keep them as workflow artifacts
+single-binary `SHA256SUMS.txt`. Only stable `vX.Y.Z` tags update the `latest`
+image. Builds on `main` publish the commit SHA image and keep SBOMs as workflow artifacts
 for 90 days.
 
 ### Container scan

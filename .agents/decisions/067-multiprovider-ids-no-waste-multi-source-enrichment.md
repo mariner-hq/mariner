@@ -12,6 +12,14 @@ enforced_by:
 
 ## Rule
 
+- **Movie affinity:** `provider_ids` owns global identity bindings. A movie's
+  `franchise_id` is scoped to its provider, independent of user collections.
+  `movie_match_evidence` stores the current match's own remote aliases so
+  multiple editions can share evidence without transferring a registry key.
+  Same-key automatic refresh may retain missing aliases; explicit replacement
+  clears both fields even on the same key. Never infer aliases from old claims
+  or title overrides. See the related movie tests in the catalog service.
+
 Identity is resolved through ids, never names. Every provider id for every
 entity lives in a polymorphic `provider_ids` registry; enrichment harvests
 every relevant provider field (not a lossy subset) for movies, TV and music.

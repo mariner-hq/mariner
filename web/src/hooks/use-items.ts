@@ -108,21 +108,28 @@ export function useRelatedShows(libraryId: string, excludeId: string) {
   return { ...query, related };
 }
 
-/** Never mixes kinds: movies→movies, music→music. Genre hits that are shows are
- *  excluded here — they recommend via `useRelatedShows`. */
-export function useRelatedItems(item: ItemResponse | undefined) {
-  const isEpisode = item?.season_id != null;
-  // Music albums are tracks; everything else is a movie — the filter switches on `kind`.
-  const isMusic = item?.album_id != null;
+/** Movies use the server's ordered rail even without genres. Tracks retain
+ * their genre shelf; episodes recommend via `useRelatedShows`. */
+export function useRelatedItems(
+  item: ItemResponse | undefined,
+  libraryType: string | undefined,
+  profile: components["schemas"]["ProfileResponse"] | undefined,
+) {
+  const isMusic = libraryType === "music";
+  const id = item?.id ?? "";
   const genreId = item?.genres[0]?.id ?? "";
   const query = useQuery({
-    // Trailing 0 keeps one stable offset-0 cache entry so re-opening the item reuses the row.
-    queryKey: [...genreKeys.items(genreId, RELATED_GENRE_FETCH), 0],
-    queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
-    enabled: genreId.length > 0 && !isEpisode,
+    queryKey: isMusic
+      ? [...genreKeys.items(genreId, RELATED_GENRE_FETCH), 0]
+      : browseKeys.related(id, profile?.id ?? "", profile?.max_content_rating),
+    queryFn: async () => isMusic
+      ? assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH }))
+      : assertOk(await client.items.related.get(id)),
+    enabled: !!profile && !!id && item?.season_id == null &&
+      (isMusic ? !!genreId : libraryType === "movie"),
   });
   const sameKind = (entry: MediaItemEntry) => (isMusic ? entry.kind === "music" : entry.kind === "movie");
-  const related = (query.data?.items ?? [])
+  const related = (query.isEnabled && !query.isError ? query.data?.items ?? [] : [])
     .filter(isMediaEntry)
     .filter(sameKind)
     .filter((entry) => entry.item.id !== item?.id)

@@ -146,6 +146,8 @@ pub struct ProviderMetadata {
     /// Original language (a BCP 47-ish code, e.g. "en").
     pub original_language: Option<String>,
     pub original_country: Option<String>,
+    /// Movie franchise membership, scoped to the matching provider.
+    pub franchise_id: Option<String>,
     /// First air / release date (ISO); the TV alias of `release_date`.
     pub first_aired: Option<String>,
     pub last_aired: Option<String>,
