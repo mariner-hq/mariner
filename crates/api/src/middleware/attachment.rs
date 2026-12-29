@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use mariner_core::services::download::transfer::VerifiedTransfer;
 use mariner_core::services::stream::{ByteRange, ParseRangeResult, StreamService};
 use std::sync::Arc;
+
 pub(crate) struct VerifiedAttachment(pub VerifiedTransfer);
 
 impl IntoResponse for VerifiedAttachment {

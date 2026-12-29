@@ -1,7 +1,9 @@
 use super::*;
 use crate::test_helpers::standard_user_state;
 use axum::body::to_bytes;
+use futures::StreamExt;
 use serde_json::Value;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn request(
@@ -68,7 +70,7 @@ async fn socket_disconnect_then_restart_resumes_exact_original_bytes() {
     let original: Vec<u8> = (0..4_500_001).map(|i| (i % 251) as u8).collect();
     std::fs::write(dir.path().join("interrupted.mkv"), &original).unwrap();
     let base = format!("/api/v1/items/{item}/download/original");
-    let app = router().with_state(state);
+    let app = crate::create_router(state, vec![]);
     let start = std::time::Instant::now();
     let pending = request(&app, "POST", &format!("{base}/ticket"), &session, &[]).await;
     assert_eq!(pending.status(), 202);
@@ -105,8 +107,10 @@ async fn socket_disconnect_then_restart_resumes_exact_original_bytes() {
     assert!(partial.starts_with(b"HTTP/1.1 200"));
     let offset = partial.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
     let mut saved = partial.split_off(offset);
-    let restarted = router()
-        .with_state(crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle));
+    let restarted = crate::create_router(
+        crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle),
+        vec![],
+    );
     assert_eq!(
         transfer(&restarted, &base, &ticket, "bytes=0-")
             .await
@@ -152,6 +156,27 @@ async fn rejects_weak_missing_and_mismatched_validators_and_same_size_mutation()
         "\"4d4823794cbed3c4ee0bbc684c8f66e1dfd5afa6f078d494ce254ec5a4671753\""
     );
     assert_eq!(request(&app, "GET", &path, token, &[]).await.status(), 428);
+    for (duplicate, expected) in [
+        (("authorization", "Bearer duplicate"), 401),
+        (("if-match", etag), 412),
+        (("range", "bytes=3-"), 416),
+        (("if-range", etag), 200),
+    ] {
+        let response = request(
+            &app,
+            "GET",
+            &path,
+            token,
+            &[
+                ("if-match", etag),
+                ("if-range", etag),
+                ("range", "bytes=1-"),
+                duplicate,
+            ],
+        )
+        .await;
+        assert_eq!(response.status(), expected);
+    }
     for wrong in ["*", "\"stale\"", &format!("W/{etag}")] {
         assert_eq!(
             request(&app, "GET", &path, token, &[("if-match", wrong)])
@@ -328,9 +353,6 @@ async fn prepared_is_owner_gated_refreshable_and_invalid_after_eviction() {
         404
     );
     let ticket = issue(&app, &base, &session).await;
-    let refresh = issue(&app, &base, &session).await;
-    assert_eq!(refresh["etag"], ticket["etag"]);
-    assert_ne!(refresh["token"], ticket["token"]);
     assert_eq!(
         transfer(
             &app,
@@ -351,6 +373,18 @@ async fn prepared_is_owner_gated_refreshable_and_invalid_after_eviction() {
     .await
     .unwrap()
     .to_vec();
+    drop(app);
+    let app = crate::create_router(
+        crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle),
+        vec![],
+    );
+    assert_eq!(
+        transfer(&app, &base, &ticket, "bytes=0-").await.status(),
+        401
+    );
+    let refresh = issue(&app, &base, &session).await;
+    assert_eq!(refresh["etag"], ticket["etag"]);
+    assert_ne!(refresh["token"], ticket["token"]);
     bytes.extend(
         to_bytes(
             transfer(&app, &base, &refresh, "bytes=5-")
@@ -364,10 +398,209 @@ async fn prepared_is_owner_gated_refreshable_and_invalid_after_eviction() {
     assert_eq!(bytes, b"prepared bytes");
     std::fs::remove_file(dir.path().join("copy.mp4")).unwrap();
     assert_eq!(
-        transfer(&app, &base, &ticket, "bytes=5-").await.status(),
+        transfer(&app, &base, &refresh, "bytes=5-").await.status(),
         404
     );
     let missing = request(&app, "POST", &format!("{base}/ticket"), &session, &[]).await;
     assert_eq!(missing.status(), 404);
     assert_eq!(missing.headers()["x-mariner-download-tickets"], "1");
+}
+
+const BLOCK: usize = 1024 * 1024;
+
+#[tokio::test]
+async fn revocation_stops_both_open_bodies_and_rewrite_stops_at_the_first_bad_block() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    state.download_service =
+        state
+            .download_service
+            .with_transfer_test_limits(|| {}, Duration::from_secs(10), 8, 8);
+    let owner = state
+        .auth_service
+        .validate_session(&session)
+        .await
+        .unwrap()
+        .user
+        .id;
+    let (item, dir) = seed_item(&db, "live").await;
+    let (id, copy_dir) = seed_download(&db, owner, item.clone(), false).await;
+    let source = dir.path().join("live.mkv");
+    let copy = copy_dir.path().join("copy.mp4");
+    let payload = vec![3; BLOCK + 100];
+    std::fs::write(&source, &payload).unwrap();
+    std::fs::write(&copy, &payload).unwrap();
+    download_repo::mark_ready(
+        &db.handle,
+        &id,
+        &copy.to_string_lossy(),
+        payload.len() as i64,
+        now_secs(),
+        now_secs() + 3600,
+    )
+    .await
+    .unwrap();
+    let original = format!("/api/v1/items/{item}/download/original");
+    let prepared = format!("/api/v1/downloads/{id}/file");
+    let app = crate::create_router(state.clone(), vec![]);
+    for base in [&original, &prepared] {
+        let ticket = issue(&app, base, &session).await;
+        let mut body = transfer(&app, base, &ticket, "bytes=0-")
+            .await
+            .into_body()
+            .into_data_stream();
+        assert_eq!(body.next().await.unwrap().unwrap().len(), BLOCK);
+        assert_eq!(
+            request(&app, "DELETE", &format!("{base}/ticket"), &session, &[])
+                .await
+                .status(),
+            204
+        );
+        assert!(body.next().await.unwrap().is_err());
+    }
+    let ticket = issue(&app, &original, &session).await;
+    let mut body = transfer(&app, &original, &ticket, "bytes=0-")
+        .await
+        .into_body()
+        .into_data_stream();
+    assert_eq!(body.next().await.unwrap().unwrap().len(), BLOCK);
+    let mut changed = payload;
+    changed[BLOCK] ^= 1;
+    std::fs::write(source, changed).unwrap();
+    assert!(body.next().await.unwrap().is_err());
+
+    let ticket = issue(&app, &prepared, &session).await;
+    let mut body = transfer(&app, &prepared, &ticket, "bytes=0-")
+        .await
+        .into_body()
+        .into_data_stream();
+    assert_eq!(body.next().await.unwrap().unwrap().len(), BLOCK);
+    state.auth_service.destroy_session(&session).await.unwrap();
+    assert!(body.next().await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn last_reservation_redeems_repeatedly_and_logout_releases_owner_quota() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    state.download_service =
+        state
+            .download_service
+            .with_transfer_test_limits(|| {}, Duration::from_secs(10), 1, 1);
+    let owner = state
+        .auth_service
+        .validate_session(&session)
+        .await
+        .unwrap()
+        .user
+        .id;
+    let other = seed_user(&db.handle, "second-admin", true).await;
+    let other_session = state.auth_service.create_session(other.id).await.unwrap();
+    let (item, _dir) = seed_item(&db, "last").await;
+    let (second, _second_dir) = seed_item(&db, "other").await;
+    let path = format!("/api/v1/items/{item}/download/original/ticket");
+    let second_base = format!("/api/v1/items/{second}/download/original");
+    let app = crate::create_router(state.clone(), vec![]);
+    let pending = request(&app, "POST", &path, &session, &[]).await;
+    assert_eq!(pending.status(), 202);
+    let pending = body_json(pending).await;
+    let ready = format!("{path}/ready");
+    let bearer = pending["token"].as_str().unwrap();
+    let lost = request(&app, "GET", &ready, bearer, &[]).await;
+    assert_eq!(lost.status(), 200);
+    let replay = request(&app, "GET", &ready, bearer, &[]).await;
+    assert_eq!(replay.status(), 200);
+    assert_eq!(body_json(lost).await, body_json(replay).await);
+    assert_eq!(
+        request(&app, "POST", &path, &session, &[]).await.status(),
+        429
+    );
+    issue(&app, &second_base, &other_session).await;
+    state.auth_service.destroy_session(&session).await.unwrap();
+    state.download_service.sweep_transfer_test_sessions().await;
+    let replacement = state.auth_service.create_session(owner).await.unwrap();
+    issue(&app, &second_base, &replacement).await;
+    assert_eq!(
+        request(&app, "GET", &ready, bearer, &[]).await.status(),
+        401
+    );
+}
+
+#[tokio::test]
+async fn poll_retries_then_observes_shutdown_and_session_loss_while_waiting() {
+    for shutdown in [true, false] {
+        let (mut state, session, db) = authenticated_test_state().await;
+        let (item, _dir) = seed_item(&db, "slow").await;
+        let (release, rx) = std::sync::mpsc::channel::<()>();
+        let rx = std::sync::Mutex::new(rx);
+        state.download_service = state.download_service.with_transfer_test_limits(
+            move || {
+                let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            },
+            Duration::from_millis(100),
+            4,
+            4,
+        );
+        let app = crate::create_router(state.clone(), vec![]);
+        let path = format!("/api/v1/items/{item}/download/original/ticket");
+        let pending = body_json(request(&app, "POST", &path, &session, &[]).await).await;
+        let ready = format!("{path}/ready");
+        let token = pending["token"].as_str().unwrap();
+        let retry = request(&app, "GET", &ready, token, &[]).await;
+        assert_eq!(retry.status(), 202);
+        assert_eq!(retry.headers()["retry-after"], "2");
+        assert_eq!(body_json(retry).await, pending);
+        let mut waiting = Box::pin(request(&app, "GET", &ready, token, &[]));
+        assert!(futures::poll!(&mut waiting).is_pending());
+        if shutdown {
+            state.shutdown.cancel();
+            assert_eq!(waiting.await.status(), 503);
+        } else {
+            state.auth_service.destroy_session(&session).await.unwrap();
+            release.send(()).unwrap();
+            assert_eq!(waiting.await.status(), 401);
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn independent_blocking_downloads_leave_the_runtime_responsive() {
+    let (mut state, session, db) = authenticated_test_state().await;
+    let delay = Duration::from_millis(180);
+    state.download_service = state.download_service.with_transfer_test_limits(
+        move || std::thread::sleep(delay),
+        Duration::from_secs(5),
+        8,
+        8,
+    );
+    let (a, _a_dir) = seed_item(&db, "first").await;
+    let (b, _b_dir) = seed_item(&db, "second").await;
+    let app = crate::create_router(state, vec![]);
+    let first = format!("/api/v1/items/{a}/download/original");
+    let second = format!("/api/v1/items/{b}/download/original");
+    let (one, two) = tokio::join!(
+        issue(&app, &first, &session),
+        issue(&app, &second, &session)
+    );
+    let read = async |base: &str, ticket: &Value| {
+        let response = transfer(&app, base, ticket, "bytes=0-").await;
+        assert_eq!(
+            to_bytes(response.into_body(), 12).await.unwrap(),
+            "source bytes"
+        );
+    };
+    let start = Instant::now();
+    read(&first, &one).await;
+    read(&second, &two).await;
+    let sequential = start.elapsed();
+    let start = Instant::now();
+    let instant = async {
+        let res = request(&app, "GET", "/api/v1/downloads", &session, &[]).await;
+        assert_eq!(res.status(), 200);
+        start.elapsed()
+    };
+    let (_, _, elapsed) = tokio::join!(read(&first, &one), read(&second, &two), instant);
+    assert!(elapsed < delay, "instant request took {elapsed:?}");
+    assert!(
+        start.elapsed() < sequential,
+        "sequential baseline {sequential:?}"
+    );
 }

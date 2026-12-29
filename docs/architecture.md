@@ -981,7 +981,9 @@ integration test `metadata_override_does_not_destroy_provider_values`.
 
 ## 5. Request Lifecycle
 
-Background attachments use session-issued, resource-specific readiness and transfer grants; a bounded shared SHA-256 index verifies each served block against the full representation (see `services/media/download/transfer.rs` and the generated `downloads` contract).
+Background attachments use session-issued, resource-specific readiness and transfer grants (see `services/media/download/transfer.rs` and the generated `downloads` contract). One cold reservation promotes in place; replaying readiness after a lost response returns the same transfer bearer. The registry admits 4,096 grants, at most 512 per owner. Each owner can pin at most 64 distinct generations and a quarter of the 64 MiB block-hash budget (512 GiB of represented bytes). Two cold scans, 64 readiness waiters and 32 verified readers may run concurrently. Scans stop at a block boundary when the last interested grant leaves. A five-second sweep batches outstanding parent session IDs and releases dead or failed reservations; it does no database work with an empty registry.
+
+The conditional attachment Tower layer applies the ticket's strong If-Match validator and single-range policy. Each 1 MiB block is verified against the shared SHA-256 index before delivery. The reader checks revocation and expiry before and after each blocking read and rechecks session, resource access and generation at five-second intervals while streaming. Already-buffered transport bytes cannot be recalled. Restart discards the in-memory grants and index; a fresh authenticated mint can resume only against the same whole-file digest.
 
 ```mermaid
 sequenceDiagram

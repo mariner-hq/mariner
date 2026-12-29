@@ -143,6 +143,7 @@ impl Index {
                 }
                 Err(_) => scan.invalid.store(true, Ordering::Release),
             }
+            drop(scan);
         });
         Ok((entry, None))
     }
@@ -298,6 +299,128 @@ mod tests {
         std::fs::rename(changed, &first.file_path).unwrap();
         assert!(matches!(a.open(&first).await, Err(TransferError::Changed)));
         assert!(!Arc::ptr_eq(&index.lookup(&first).await.unwrap().0, &a));
+    }
+
+    #[tokio::test]
+    async fn owner_budget_counts_distinct_generations_and_releases_failed_scans() {
+        use super::super::{Grant, Resource, Transfers};
+        use crate::{ItemId, SessionId, UserId};
+        use mariner_db::TokenHash;
+        use tokio_util::sync::CancellationToken;
+
+        let db = crate::test_support::test_db().await;
+        let registry = Arc::new(Transfers {
+            owner_blocks: 1,
+            ..Transfers::default()
+        });
+        let first = tempfile::NamedTempFile::new().unwrap();
+        let second = tempfile::NamedTempFile::new().unwrap();
+        let owner = UserId::new();
+        let other = UserId::new();
+        let grant = async |file: &tempfile::NamedTempFile, user: &UserId| {
+            file.as_file().set_len(1).unwrap();
+            let (manifest, _) = registry
+                .index
+                .lookup(&attachment(file.path().to_owned()))
+                .await
+                .unwrap();
+            manifest
+                .wait(Duration::from_secs(5))
+                .await
+                .unwrap()
+                .unwrap();
+            Grant {
+                session: TokenHash::from_raw("session"),
+                session_id: SessionId::new(),
+                owner: user.clone(),
+                resource: Resource::Original(ItemId::new()),
+                manifest,
+                etag: Default::default(),
+                revoked: CancellationToken::new(),
+                expires_at: super::super::DownloadService::now() + 60,
+            }
+        };
+        let a = grant(&first, &owner).await;
+        let b = grant(&second, &owner).await;
+        registry.insert(a.clone(), 1, &db.pool).await.unwrap();
+        registry.insert(a.clone(), 1, &db.pool).await.unwrap();
+        assert!(matches!(
+            registry.insert(b.clone(), 1, &db.pool).await,
+            Err(TransferError::Busy)
+        ));
+        registry
+            .insert(
+                Grant {
+                    owner: other,
+                    ..b.clone()
+                },
+                1,
+                &db.pool,
+            )
+            .await
+            .unwrap();
+        a.manifest.invalid.store(true, Ordering::Release);
+        registry.insert(b, 1, &db.pool).await.unwrap();
+        assert_eq!(registry.grants.lock().await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_the_last_revocation_abandons_a_shared_scan() {
+        use super::super::{DownloadService, Grant, Resource};
+        use crate::{ItemId, SessionId, UserId};
+        use mariner_db::TokenHash;
+        use tokio_util::sync::CancellationToken;
+
+        let db = crate::test_support::test_db().await;
+        for keep_second in [true, false] {
+            let mut service = DownloadService::new(db.pool.clone(), PathBuf::new(), 60);
+            let (release, rx) = std::sync::mpsc::channel::<()>();
+            let rx = std::sync::Mutex::new(rx);
+            let index = &mut Arc::get_mut(&mut service.transfers).unwrap().index;
+            index.before_io = Arc::new(move || {
+                rx.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+            });
+            let file = tempfile::NamedTempFile::new().unwrap();
+            file.as_file().set_len(BLOCK as u64 + 1).unwrap();
+            let source = attachment(file.path().to_owned());
+            let resource = Resource::Original(ItemId::new());
+            let sessions = [SessionId::new(), SessionId::new()];
+            for id in &sessions {
+                let (manifest, etag) = service.transfers.index.lookup(&source).await.unwrap();
+                assert!(etag.is_none());
+                let grant = Grant {
+                    session: TokenHash::from_raw(id.as_str()),
+                    session_id: id.clone(),
+                    owner: UserId::new(),
+                    resource: resource.clone(),
+                    manifest,
+                    etag: Default::default(),
+                    revoked: CancellationToken::new(),
+                    expires_at: DownloadService::now() + 60,
+                };
+                service
+                    .transfers
+                    .insert(grant, source.file_size, &db.pool)
+                    .await
+                    .unwrap();
+            }
+            service.revoke_tickets(&sessions[0], &resource).await;
+            if !keep_second {
+                service.revoke_tickets(&sessions[1], &resource).await;
+            }
+            release.send(()).unwrap();
+            let index = &service.transfers.index;
+            let _idle = index.scans.acquire_many(2).await.unwrap();
+            if keep_second {
+                assert!(index.lookup(&source).await.unwrap().1.is_some());
+            } else {
+                assert!(index.entries.lock().await.is_empty());
+                assert_eq!(index.budget.available_permits(), MAX_BLOCKS);
+            }
+        }
     }
 
     #[tokio::test]
