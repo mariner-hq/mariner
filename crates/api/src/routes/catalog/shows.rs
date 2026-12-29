@@ -439,8 +439,8 @@ mod tests {
     #[tokio::test]
     async fn related_shows_rank_series_once_and_gate_both_ends() {
         use mariner_core::test_support::{
-            credit_as_cast, seed_enriched_tv_show, seed_genre, seed_library, seed_person,
-            seed_tv_season, tag_genre, test_db,
+            SeedMediaItemOptions, credit_as_cast, seed_enriched_tv_show, seed_genre, seed_library,
+            seed_media_item_with, seed_person, seed_tv_season, tag_genre, test_db,
         };
         let db = test_db().await;
         let h = &db.handle;
@@ -468,24 +468,17 @@ mod tests {
             let season = seed_tv_season(h, &show.id, 1).await;
             ids.push(show.id);
             for n in 1..=count {
-                let episode = mariner_core::models::media_item::insert(
+                let episode = seed_media_item_with(
                     h,
-                    &NewMediaItem::builder()
-                        .library_id(library.id.clone())
-                        .path(format!("/tv/{index}/{n}.mkv"))
-                        .size(1000)
-                        .mtime(t)
-                        .season_id(Some(season.id.clone()))
-                        .episode_number(Some(n))
-                        .album_id(None)
-                        .track_number(None)
-                        .created_at(t)
-                        .updated_at(t)
-                        .build()
-                        .unwrap(),
+                    &library.id,
+                    &format!("/tv/{index}/{n}.mkv"),
+                    SeedMediaItemOptions {
+                        season_id: Some(season.id.clone()),
+                        episode_number: Some(n),
+                        ..Default::default()
+                    },
                 )
-                .await
-                .unwrap();
+                .await;
                 for genre in genres.iter().take(if title == "Unrelated" { 1 } else { 2 }) {
                     tag_genre(
                         h,

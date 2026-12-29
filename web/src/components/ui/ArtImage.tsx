@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 export interface ArtImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "alt" | "onError"> {
   src: string | null | undefined;
   alt: string;
-  /** Small cards may use the server's bounded rendition when available. */
+  /** Prefer a smaller rendition when the surrounding shell provides one. */
   thumbnail?: boolean;
   /** Rendered when `src` is missing or fails to load; defaults to a film-glyph tile. */
   fallback?: ReactNode;
@@ -25,14 +25,14 @@ function isAllowedArtSrc(src: string): boolean {
 
 function ArtImageInner({
   src,
-  thumbnail,
+  thumbnailSrc,
   alt,
   fallback,
   className,
   loading = "lazy",
   decoding = "async",
   ...rest
-}: ArtImageProps) {
+}: Omit<ArtImageProps, "thumbnail"> & { thumbnailSrc?: string }) {
   const [failed, setFailed] = useState(false);
   const [useOriginal, setUseOriginal] = useState(false);
 
@@ -51,13 +51,10 @@ function ArtImageInner({
       )
     );
   }
-  // Only rewrite canonical authenticated URLs, after guest URL resolution.
-  // Variant, external and signed URLs must keep their original parameters.
-  const small = thumbnail && !useOriginal &&
-    /^\/api\/v1\/(?:(?:items|shows|seasons)\/[\w-]+\/images\/(?:poster|backdrop|still)|people\/[\w-]+\/images\/headshot)$/.test(src);
+  const small = !useOriginal && thumbnailSrc && thumbnailSrc !== src && isAllowedArtSrc(thumbnailSrc);
   return (
     <img
-      src={small ? `${src}?size=thumb` : src}
+      src={small ? thumbnailSrc : src}
       alt={alt}
       loading={loading}
       decoding={decoding}
@@ -69,8 +66,9 @@ function ArtImageInner({
 }
 
 /** Artwork image that degrades to a fallback frame instead of a broken-image glyph. */
-export function ArtImage(props: ArtImageProps) {
+export function ArtImage({ thumbnail, ...props }: ArtImageProps) {
   const resolve = useContext(ArtSourceContext);
   const src = props.src ? resolve(props.src) : props.src;
-  return <ArtImageInner key={src ?? "missing"} {...props} src={src} />;
+  const thumbnailSrc = thumbnail && props.src ? resolve(props.src, true) : undefined;
+  return <ArtImageInner key={src ?? "missing"} {...props} src={src} thumbnailSrc={thumbnailSrc} />;
 }
