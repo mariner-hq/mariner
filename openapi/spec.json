@@ -6689,6 +6689,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required",
             "content": {
@@ -6729,12 +6739,27 @@
               }
             }
           },
+          "415": {
+            "description": "Expected JSON content type",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "Invalid id, mutation or seconds",
+            "description": "Invalid id, mutation or seconds; invalid JSON field types return plain text",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -10217,6 +10242,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required",
             "content": {
@@ -10237,12 +10272,27 @@
               }
             }
           },
+          "415": {
+            "description": "Expected JSON content type",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "Expected 1..50 distinct media UUIDs",
+            "description": "Expected 1..50 distinct media UUIDs; invalid JSON field types return plain text",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }

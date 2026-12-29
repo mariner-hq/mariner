@@ -145,7 +145,9 @@ export function playbackWriter(
       const task = Promise.all([request, previous]).then(([fresh]) => {
         if (retired || renewal !== task) return;
         renewal = undefined;
-        if (fresh?.launch_id && (fenced || !uncertain)) {
+        // A launch registered before the preceding save commits is tied to
+        // its older base. Keep the acknowledged owner and replay intent together.
+        if (fresh?.launch_id && fresh.revision >= revision && (fenced || !uncertain)) {
           launch = fresh.launch_id;
           exactOnly = !navigator.onLine;
           revision = fresh.revision;

@@ -134,7 +134,10 @@ pub struct PlaybackSnapshotsRequest {
         (status = 200, description = "Ordered viewer snapshots", body = PlaybackSnapshotsResponse),
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 413, description = "Body exceeds 4096 bytes", body = String, content_type = "text/plain"),
-        (status = 422, description = "Expected 1..50 distinct media UUIDs", body = ErrorBody),
+        (status = 400, description = "Malformed JSON", body = String, content_type = "text/plain"),
+        (status = 415, description = "Expected JSON content type", body = String, content_type = "text/plain"),
+        (status = 422, description = "Expected 1..50 distinct media UUIDs; invalid JSON field types return plain text",
+            content((ErrorBody = "application/json"), (String = "text/plain"))),
     ), tag = "playback"
 )]
 pub async fn playback_snapshots(
@@ -239,7 +242,10 @@ pub async fn launch_playback_sync(
         (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Missing or inaccessible item", body = ErrorBody),
         (status = 413, description = "Body exceeds 4096 bytes", body = String, content_type = "text/plain"),
-        (status = 422, description = "Invalid id, mutation or seconds", body = ErrorBody),
+        (status = 400, description = "Malformed JSON", body = String, content_type = "text/plain"),
+        (status = 415, description = "Expected JSON content type", body = String, content_type = "text/plain"),
+        (status = 422, description = "Invalid id, mutation or seconds; invalid JSON field types return plain text",
+            content((ErrorBody = "application/json"), (String = "text/plain"))),
     ), tag = "playback"
 )]
 pub async fn put_playback_sync(

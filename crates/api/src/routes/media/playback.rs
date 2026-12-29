@@ -396,6 +396,18 @@ mod tests {
         assert_eq!(result["items"][1]["snapshot"]["revision"], 0);
     }
 
+    async fn assert_json_rejection(response: axum::response::Response) {
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/plain; charset=utf-8"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert!(body.starts_with(b"Failed to deserialize"));
+    }
+
     #[tokio::test]
     async fn snapshots_bound_canonical_ids_and_distinguish_reset_from_unavailable() {
         use serde_json::json;
@@ -428,6 +440,7 @@ mod tests {
             .await
         };
         let saved = update(json!({"intent":"progress","position_seconds":98,"duration_seconds":100,"mutation_id":ItemId::new()})).await;
+        assert_json_rejection(batch(json!(false)).await).await;
         let response = batch(json!([missing, item, unseen])).await;
         assert_eq!(response.headers()["cache-control"], "private, no-store");
         let result = body_json(response).await;
@@ -642,6 +655,18 @@ mod tests {
         let app = router().with_state(state);
         let status = async |req: Request<Body>| app.clone().oneshot(req).await.unwrap().status();
         let request = |body| sync_request(&token, &item, Some(body));
+        let invalid = app.clone().oneshot(request(json!({}))).await.unwrap();
+        assert_json_rejection(invalid).await;
+        let domain = app
+            .clone()
+            .oneshot(request(json!({
+                "intent":"reset","mutation_id":"invalid","base_revision":0
+            })))
+            .await
+            .unwrap();
+        assert_eq!(domain.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(domain.headers()["content-type"], "application/json");
+        assert!(body_json(domain).await["code"].is_string());
         let update = json!({"base_revision":0,"mutation_id":ItemId::new().to_string(),
             "intent":"progress","position_seconds":20,"duration_seconds":100.0});
         for (field, invalid) in [

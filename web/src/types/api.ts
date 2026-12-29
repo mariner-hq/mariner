@@ -13158,6 +13158,15 @@ export interface operations {
                     "application/json": components["schemas"]["PlaybackSyncResponse"];
                 };
             };
+            /** @description Malformed JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -13194,13 +13203,23 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Invalid id, mutation or seconds */
+            /** @description Expected JSON content type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Invalid id, mutation or seconds; invalid JSON field types return plain text */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                    "text/plain": string;
                 };
             };
         };
@@ -16078,6 +16097,15 @@ export interface operations {
                     "application/json": components["schemas"]["PlaybackSnapshotsResponse"];
                 };
             };
+            /** @description Malformed JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -16096,13 +16124,23 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Expected 1..50 distinct media UUIDs */
+            /** @description Expected JSON content type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Expected 1..50 distinct media UUIDs; invalid JSON field types return plain text */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                    "text/plain": string;
                 };
             };
         };
