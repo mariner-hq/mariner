@@ -534,6 +534,9 @@ describe("PlayerProvider", () => {
     );
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe(mode));
+    // Mode selection can finish while playback discovery is still pending.
+    // A real element only emits canplay after its source is attached.
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
     const video = videoEl();
     let paused = true;
     Object.defineProperty(video, "paused", { get: () => paused });
@@ -570,6 +573,7 @@ describe("PlayerProvider", () => {
     playSpy.mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
     fireEvent.canPlay(videoEl());
     fireEvent.canPlay(videoEl());
     expect(playSpy).toHaveBeenCalledTimes(1);
