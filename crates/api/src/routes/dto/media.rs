@@ -7,6 +7,10 @@ use mariner_core::services::{HlsSessionInfo, TechnicalInfoDetail, TrickplayGener
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
+
+mod tickets;
+pub use tickets::{AttachmentBytes, DownloadReadinessResponse, DownloadTicketResponse};
+
 /// One probed audio stream as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AudioTrackResponse {

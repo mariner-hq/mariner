@@ -99,6 +99,7 @@ const bodyRef = (op) => {
 };
 const pathVars = (p) => (p.match(/\{(\w+)\}/g) || []);
 const hasQuery = (op) => (op.parameters || []).some(p => p.in === "query");
+const requiresHeaders = (op) => (op.parameters || []).some(p => p.in === "header" && p.required);
 /** Reference into the generated `paths` type for an operation's query params,
  *  so query params stay fully typed instead of `never`. */
 const queryRef = (fullPath, method) =>
@@ -110,6 +111,9 @@ function buildParams(vars, op, fullPath, method) {
   const bt = bodyRef(op);
   if (hasBody(op)) p.push(bt ? `body: components["schemas"]["${bt}"]` : "body: never");
   if (hasQuery(op)) p.push(`query: ${queryRef(fullPath, method)}`);
+  if (requiresHeaders(op)) {
+    p.push(`header: paths["${fullPath}"]["${method.toLowerCase()}"]["parameters"]["header"]`);
+  }
   // parseAs lets text/media endpoints (VTT, m3u8) go through the same typed
   // client instead of raw fetch (ADR-044) — the default is JSON.
   p.push("init?: Omit<RequestInit, \"body\"> & { parseAs?: \"json\" | \"text\" | \"blob\" | \"arrayBuffer\" | \"stream\" }");
@@ -117,16 +121,15 @@ function buildParams(vars, op, fullPath, method) {
 }
 
 function buildOpts(vars, op, fullPath, method) {
-  if (vars.length === 0 && !hasBody(op) && !hasQuery(op)) return "{ ...init }";
   const p = vars.map(v => v.replace(/[{}]/g, "")).join(", ");
   const parts = [];
-  if (hasQuery(op)) {
-    parts.push(vars.length > 0 ? `params: { path: { ${p} }, query }` : `params: { query }`);
-  } else if (vars.length > 0) {
-    parts.push(`params: { path: { ${p} } }`);
-  }
+  const params = [];
+  if (vars.length > 0) params.push(`path: { ${p} }`);
+  if (hasQuery(op)) params.push("query");
+  if (requiresHeaders(op)) params.push("header");
+  if (params.length) parts.push(`params: { ${params.join(", ")} }`);
   if (hasBody(op)) parts.push("body");
-  return `{ ${parts.join(", ")}, ...init }`;
+  return `{ ${[...parts, "...init"].join(", ")} }`;
 }
 
 function genMethods(methods, indent) {

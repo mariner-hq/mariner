@@ -215,6 +215,26 @@ impl utoipa::Modify for SessionSecurityAddon {
         };
 
         let components = openapi.components.get_or_insert_with(Default::default);
+        for (scheme, description) in [
+            (
+                "downloadReadiness",
+                "Readiness bearer from a 202 download ticket response; only for the corresponding readiness GET.",
+            ),
+            (
+                "downloadTransfer",
+                "Transfer bearer from a 200 download ticket response; only for the corresponding attachment transfer.",
+            ),
+        ] {
+            components.add_security_scheme(
+                scheme,
+                SecurityScheme::Http(
+                    HttpBuilder::new()
+                        .scheme(HttpAuthScheme::Bearer)
+                        .description(Some(description))
+                        .build(),
+                ),
+            );
+        }
         components.add_security_scheme(
             "bearerAuth",
             SecurityScheme::Http(
@@ -420,6 +440,14 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::libraries::put_scan_schedule,
         routes::libraries::delete_scan_schedule,
         routes::downloads::request_download,
+        routes::downloads::tickets::issue_original_ticket,
+        routes::downloads::tickets::issue_prepared_ticket,
+        routes::downloads::tickets::revoke_original_ticket,
+        routes::downloads::tickets::revoke_prepared_ticket,
+        routes::downloads::tickets::await_original_ticket,
+        routes::downloads::tickets::await_prepared_ticket,
+        routes::downloads::tickets::transfer_original,
+        routes::downloads::tickets::transfer_prepared,
         routes::downloads::download_options,
         routes::downloads::serve_download,
         routes::downloads::delete_download,
@@ -561,6 +589,8 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::users::SetLibrariesRequest,
             routes::dto::HlsSessionResponse,
             routes::dto::DownloadResponse,
+            routes::dto::DownloadTicketResponse,
+            routes::dto::DownloadReadinessResponse,
             routes::dto::JobResponse,
             routes::dto::JobSummaryResponse,
             routes::dto::JobKindOptionResponse,
