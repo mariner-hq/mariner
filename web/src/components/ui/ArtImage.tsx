@@ -1,4 +1,5 @@
-import { useState, type ImgHTMLAttributes, type ReactNode } from "react";
+import { useContext, useState, type ImgHTMLAttributes, type ReactNode } from "react";
+import { ArtSourceContext } from "./art-source";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -61,5 +62,7 @@ function ArtImageInner({
 
 /** Artwork image that degrades to a fallback frame instead of a broken-image glyph. */
 export function ArtImage(props: ArtImageProps) {
-  return <ArtImageInner key={props.src ?? "missing"} {...props} />;
+  const resolve = useContext(ArtSourceContext);
+  const src = props.src ? resolve(props.src) : props.src;
+  return <ArtImageInner key={src ?? "missing"} {...props} src={src} />;
 }

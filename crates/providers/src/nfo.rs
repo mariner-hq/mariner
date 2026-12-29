@@ -134,9 +134,7 @@ fn detect_root_element(xml: &str) -> Result<(), NfoError> {
 /// assert_eq!(nfo_path, Path::new("/media/movies/Example Title (2010).nfo"));
 /// ```
 pub fn nfo_path_for(media_path: &Path) -> PathBuf {
-    let parent = media_path.parent().unwrap_or(Path::new("."));
-    let stem = media_path.file_stem().unwrap_or_default();
-    parent.join(stem).with_extension("nfo")
+    media_path.with_extension("nfo")
 }
 
 /// Import metadata from an NFO file on disk, parsing it as a movie NFO.
@@ -604,6 +602,10 @@ mod tests {
 
     #[test]
     fn nfo_path_for_replaces_extension() {
+        assert_eq!(
+            nfo_path_for(Path::new("Office.S01E01.mkv")),
+            Path::new("Office.S01E01.nfo")
+        );
         let result = nfo_path_for(Path::new("/movies/test.mkv"));
         assert_eq!(result, Path::new("/movies/test.nfo"));
     }

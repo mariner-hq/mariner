@@ -60,21 +60,53 @@ pub fn router() -> Router<crate::AppState> {
             axum::routing::post(search_metadata),
         )
         .route(
-            "/api/v1/admin/metadata/:item_id/apply",
-            axum::routing::post(apply_metadata),
-        )
-        .route(
             "/api/v1/admin/shows/:show_id/metadata/search",
             axum::routing::post(search_show_metadata),
-        )
-        .route(
-            "/api/v1/admin/shows/:show_id/metadata/apply",
-            axum::routing::post(apply_show_metadata),
         )
         .route(
             "/api/v1/admin/trickplay/generate",
             axum::routing::post(generate_trickplay),
         )
+}
+
+#[derive(Clone, Default)]
+struct InboundComplete(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl InboundComplete {
+    fn mark(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn apply_router() -> Router<crate::AppState> {
+    Router::new()
+        .route(
+            "/api/v1/admin/metadata/:item_id/apply",
+            post(apply_metadata),
+        )
+        .route(
+            "/api/v1/admin/shows/:show_id/metadata/apply",
+            post(apply_show_metadata),
+        )
+        .layer(axum::middleware::from_fn(inbound_deadline))
+}
+
+/// The same task polls extraction and the handler. Once the admin and body
+/// are validated, core owns the preparation deadline and writer completion.
+async fn inbound_deadline(
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let inbound = InboundComplete::default();
+    req.extensions_mut().insert(inbound.clone());
+    let request = next.run(req);
+    tokio::pin!(request);
+    match tokio::time::timeout(crate::routes::NON_STREAMING_REQUEST_TIMEOUT, &mut request).await {
+        Ok(response) => response,
+        Err(_) if inbound.0.load(std::sync::atomic::Ordering::Relaxed) => request.await,
+        Err(_) => axum::http::StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 /// Body for the manual trickplay generation trigger (admin action).
@@ -651,6 +683,7 @@ async fn search_metadata(
     tag = "admin"
 )]
 async fn apply_metadata(
+    axum::Extension(inbound): axum::Extension<InboundComplete>,
     State(service): State<Option<EnrichmentService>>,
     auth: AuthUser,
     Path(item_id): Path<String>,
@@ -676,12 +709,10 @@ async fn apply_metadata(
             },
         ));
     }
+    let item_id = ItemId::parse_str(&item_id)?;
+    inbound.mark();
     service
-        .apply_provider_metadata(
-            ItemId::parse_str(&item_id)?,
-            &req.provider,
-            &req.provider_id,
-        )
+        .apply_provider_metadata(item_id, &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(axum::http::StatusCode::NO_CONTENT)
@@ -761,6 +792,7 @@ async fn search_show_metadata(
     tag = "admin"
 )]
 async fn apply_show_metadata(
+    axum::Extension(inbound): axum::Extension<InboundComplete>,
     State(service): State<Option<EnrichmentService>>,
     auth: AuthUser,
     Path(show_id): Path<String>,
@@ -787,20 +819,17 @@ async fn apply_show_metadata(
         ));
     }
     let show_id = ShowId::parse_str(&show_id)?;
-    service
-        .apply_provider_metadata_for_show(show_id.clone(), &req.provider, &req.provider_id)
+    inbound.mark();
+    let result = service
+        .apply_provider_metadata_for_show(show_id, &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    // Report the remaining gaps so "204 but still unresolved" closes in one round trip.
-    let gaps = service
-        .show_remaining_gaps(&show_id)
-        .await
-        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    Ok(Json(ApplyShowMetadataResponse::from_gaps(gaps)))
+    Ok(Json(ApplyShowMetadataResponse::from_gaps(result.remaining)))
 }
 
 #[cfg(test)]
 mod tests {
+    mod apply_deadline;
     use super::*;
     use crate::test_helpers::body_json;
     use axum::body::Body;
@@ -1724,12 +1753,26 @@ mod tests {
         .expect("insert show");
 
         let stub = Arc::new(StubProvider::new());
-        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![stub]);
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Tv, vec![stub.clone()])
+            .with_match_providers(LibraryType::Movie, vec![stub]);
+        let movies =
+            mariner_core::test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "")
+                .await;
+        let movie = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &movies.id,
+            "/movies/Example.mkv",
+        )
+        .await;
+        let (writer, handle) = mariner_core::write_actor::WriteActor::new(&db.db_path())
+            .await
+            .unwrap();
         let enrichment = EnrichmentService::new(
             db.pool.clone(),
             gateway,
             mariner_core::events::EventBus::new(),
-            db.handle.clone(),
+            handle.clone(),
         );
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_write_actor_all(&db.handle)
@@ -1740,7 +1783,7 @@ mod tests {
             .await
             .unwrap();
         let token = state.auth_service.create_session(admin.id).await.unwrap();
-        let app = router().with_state(state);
+        let app = crate::routes::router().with_state(state);
 
         let res = app
             .clone()
@@ -1764,21 +1807,79 @@ mod tests {
             "search should return at least one candidate"
         );
 
-        // Apply persists the entry to the whole show and returns the remaining gaps.
-        let res = app
-            .oneshot(
+        let apply = |uri: String, body| {
+            app.clone().oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri(format!("/api/v1/admin/shows/{}/metadata/apply", show.id))
+                    .uri(uri)
                     .header("cookie", format!("mariner_session={token}"))
                     .header("content-type", "application/json")
-                    .body(Body::from(
-                        "{\"provider\":\"stub\",\"provider_id\":\"stub-tv-full\"}".to_owned(),
-                    ))
+                    .body(body)
                     .unwrap(),
             )
-            .await
-            .unwrap();
+        };
+        let item_uri = format!("/api/v1/admin/metadata/{}/apply", movie.id);
+        let show_uri = format!("/api/v1/admin/shows/{}/metadata/apply", show.id);
+        // A stalled body is still subject to the normal inbound deadline.
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        let stalled = Body::from_stream(futures::stream::once(async move {
+            started.send(()).unwrap();
+            std::future::pending::<Result<String, std::io::Error>>().await
+        }));
+        let pending = apply(item_uri.clone(), stalled);
+        tokio::pin!(pending);
+        tokio::select! {
+            _ = waiting => {},
+            response = &mut pending => panic!("early response: {response:?}"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(crate::routes::NON_STREAMING_REQUEST_TIMEOUT).await;
+        assert_eq!(pending.await.unwrap().status(), StatusCode::REQUEST_TIMEOUT);
+        tokio::time::resume();
+        assert_eq!(handle.queued_low_writes(), 0);
+        // Consume almost all the inbound budget before preparation begins.
+        let (ready, reading) = tokio::sync::oneshot::channel();
+        let (release, delayed) = tokio::sync::oneshot::channel();
+        let item = apply(
+            item_uri,
+            Body::from_stream(futures::stream::once(async move {
+                ready.send(()).unwrap();
+                delayed.await.unwrap();
+                Ok::<_, std::io::Error>(r#"{"provider":"stub","provider_id":"stub-movie-full"}"#)
+            })),
+        );
+        let series = apply(
+            show_uri,
+            Body::from(r#"{"provider":"stub","provider_id":"stub-tv-full"}"#),
+        );
+        tokio::pin!(item, series);
+        tokio::select! {
+            _ = reading => {},
+            response = &mut item => panic!("early response: {response:?}"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(
+            crate::routes::NON_STREAMING_REQUEST_TIMEOUT - std::time::Duration::from_secs(1),
+        )
+        .await;
+        tokio::time::resume();
+        release.send(()).unwrap();
+        tokio::select! {
+            response = &mut item => panic!("item returned before commit: {response:?}"),
+            response = &mut series => panic!("show returned before commit: {response:?}"),
+            () = async { while handle.queued_low_writes() < 2 { tokio::task::yield_now().await; } } => {}
+        }
+        tokio::time::pause();
+        // Both admitted commands must survive even the preparation deadline.
+        tokio::time::advance(std::time::Duration::from_secs(121)).await;
+        assert!(futures::poll!(&mut item).is_pending());
+        assert!(futures::poll!(&mut series).is_pending());
+        tokio::time::resume();
+        let worker = writer.spawn();
+        assert_eq!(item.await.unwrap().status(), StatusCode::NO_CONTENT);
+        let res = series.await.unwrap();
+        handle.shutdown();
+        worker.await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["applied"], true, "apply response confirms success");

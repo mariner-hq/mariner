@@ -60,8 +60,16 @@ struct TvdbLoginData {
 #[derive(Debug, Deserialize)]
 struct TvdbApiResponse<T> {
     data: Option<T>,
+    links: Option<TvdbLinks>,
     #[allow(dead_code)]
     status: Option<String>,
+}
+
+// https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml#L4287-L4301
+#[derive(Debug, Deserialize, Default)]
+struct TvdbLinks {
+    next: Option<String>,
+    total_items: Option<usize>,
 }
 
 /// Deserialize an explicitly-`null` JSON value as `T::default`. `#[serde(default)]`
@@ -134,6 +142,8 @@ struct TvdbCharacter {
 #[derive(Debug, Deserialize)]
 struct TvdbSeason {
     id: i64,
+    #[serde(rename = "type")]
+    order: Option<TvdbSeasonOrder>,
     #[serde(default)]
     name: Option<String>,
     number: i64,
@@ -141,10 +151,20 @@ struct TvdbSeason {
     image: Option<String>,
 }
 
+// SeasonBaseRecord.type.id and SeriesExtendedRecord.defaultSeasonType:
+// https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml
+#[derive(Debug, Deserialize)]
+struct TvdbSeasonOrder {
+    id: Option<i64>,
+}
+
 /// Extended season detail from `GET /seasons/{id}/extended`. Season trailers are
 /// NOT on the series-extended `seasons[]` array (those are base records).
 #[derive(Debug, Deserialize)]
 struct TvdbSeasonExtendedDetail {
+    id: Option<i64>,
+    // https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml#L3727-L3744
+    episodes: Option<Vec<TvdbEpisode>>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     trailers: Vec<TvdbTrailer>,
     #[serde(default)]
@@ -191,10 +211,9 @@ struct TvdbPersonHarvest {
 
 /// Bulk localized episode list from `GET /series/{id}/episodes/default/{lang}`
 /// (Swagger: `getSeriesEpisodes` base record shape includes `episodes[]`).
-/// One request per language avoids per-episode extended + translation calls.
-#[derive(Debug, Deserialize, Default)]
+/// Each language may require multiple pages.
+#[derive(Debug, Deserialize)]
 struct TvdbLocalizedEpisodes {
-    #[serde(default, deserialize_with = "deserialize_null_as_default")]
     episodes: Vec<TvdbLocalizedEpisode>,
 }
 
@@ -410,6 +429,7 @@ fn supported_language_from_tvdb_code(code: &str) -> Option<&'static str> {
 /// Movie detail from `GET /movies/{id}/extended` (extended record).
 #[derive(Debug, Deserialize)]
 struct TvdbMovieExtendedDetail {
+    id: Option<i64>,
     #[serde(default)]
     name: Option<String>,
     #[serde(rename = "originalLanguage", default)]
@@ -443,6 +463,9 @@ struct TvdbMovieExtendedDetail {
 /// populated when the request includes `?meta=episodes`.
 #[derive(Debug, Deserialize)]
 struct TvdbSeriesExtendedDetail {
+    id: Option<i64>,
+    #[serde(rename = "defaultSeasonType")]
+    default_season_type: Option<i64>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -467,14 +490,8 @@ struct TvdbSeriesExtendedDetail {
     genres: Vec<TvdbGenre>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     characters: Vec<TvdbCharacter>,
-    #[serde(default, deserialize_with = "deserialize_null_as_default")]
-    seasons: Vec<TvdbSeason>,
-    #[serde(
-        rename = "episodes",
-        default,
-        deserialize_with = "deserialize_null_as_default"
-    )]
-    episodes: Vec<TvdbEpisode>,
+    seasons: Option<Vec<TvdbSeason>>,
+    episodes: Option<Vec<TvdbEpisode>>,
     #[serde(
         rename = "remoteIds",
         default,
@@ -646,7 +663,7 @@ pub struct TvdbProvider {
     /// (`type.name`) never need it.
     artwork_types_cache: std::sync::Mutex<Option<std::collections::HashMap<i64, String>>>,
     /// Override API base URL — used in tests with a mock server.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     base_url: Option<String>,
 }
 
@@ -685,7 +702,7 @@ impl TvdbProvider {
             token: Mutex::new(None),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             artwork_types_cache: std::sync::Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-utils"))]
             base_url: None,
         })
     }
@@ -699,7 +716,7 @@ impl TvdbProvider {
             token: Mutex::new(Some(config.token)),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             artwork_types_cache: std::sync::Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-utils"))]
             base_url: None,
         }
     }
@@ -717,9 +734,20 @@ impl TvdbProvider {
         }
     }
 
+    #[cfg(feature = "test-utils")]
+    pub fn for_test_server(base_url: String) -> Self {
+        let mut provider = Self::with_client_token(ClientTokenConfig {
+            api_key: "test".into(),
+            client: crate::http_client::build_test_http_client(),
+            token: "test".into(),
+        });
+        provider.base_url = Some(base_url);
+        provider
+    }
+
     /// Return the API base URL, honouring any test override.
     fn api_base(&self) -> &str {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-utils"))]
         if let Some(ref url) = self.base_url {
             return url;
         }
@@ -812,6 +840,14 @@ impl TvdbProvider {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, ProviderError> {
+        self.get_page(path, query).await.map(|(data, _)| data)
+    }
+
+    async fn get_page<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(T, TvdbLinks), ProviderError> {
         let response = self.send_get(path, query).await?;
         let status = response.status();
 
@@ -924,29 +960,82 @@ impl TvdbProvider {
         harvest_by_person
     }
 
-    /// Harvest localized episode names/overviews for every supported language
-    /// in one bulk request per language, keyed by TVDb episode id.
+    /// Gather a complete language before attaching any translations.
+    // https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml#L1911-L1921
+    // Page numbers start at zero. Never follow a supplied URL with our token.
+    async fn translated_pages(
+        &self,
+        series_id: &str,
+        code: &str,
+        inventory_size: usize,
+    ) -> Result<Vec<TvdbLocalizedEpisode>, ProviderError> {
+        let path = format!("series/{series_id}/episodes/default/{code}");
+        let mut rows = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut total = None;
+        // Every nonterminal page must contribute at least one distinct episode.
+        for page in 0..=inventory_size {
+            let (response, links) = self
+                .get_page::<TvdbLocalizedEpisodes>(&path, &[("page", &page.to_string())])
+                .await?;
+            if let Some(count) = links.total_items
+                && total.replace(count).is_some_and(|old| old != count)
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "TVDb translation total changed".into(),
+                ));
+            }
+            let more = links.next.is_some_and(|url| !url.is_empty());
+            if (more && response.episodes.is_empty())
+                || response.episodes.iter().any(|ep| !seen.insert(ep.id))
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "invalid TVDb translation page".into(),
+                ));
+            }
+            rows.extend(response.episodes);
+            if more && rows.len() >= inventory_size {
+                return Err(ProviderError::ProviderFailure(
+                    "TVDb pagination exceeds series inventory".into(),
+                ));
+            }
+            if !more {
+                if total.is_some_and(|n| n != rows.len()) {
+                    return Err(ProviderError::ProviderFailure(
+                        "incomplete TVDb translation pages".into(),
+                    ));
+                }
+                return Ok(rows);
+            }
+        }
+        Err(ProviderError::ProviderFailure(
+            "too many TVDb translation pages".into(),
+        ))
+    }
+
     async fn fill_episode_translations(
         &self,
         series_id: &str,
         episodes_by_show: &mut std::collections::HashMap<i64, Vec<ProviderEpisode>>,
-    ) {
+        replacement: bool,
+    ) -> Result<(), ProviderError> {
+        let inventory_size = episodes_by_show.values().map(Vec::len).sum::<usize>();
         for language in mariner_types::SUPPORTED_METADATA_LANGUAGES {
             let Some(code) = tvdb_language_code(language) else {
                 continue;
             };
-            let Ok(response) = self
-                .get_json::<TvdbLocalizedEpisodes>(
-                    &format!("series/{series_id}/episodes/default/{code}"),
-                    &[],
-                )
-                .await
+            let Some(response) = super::supplement(
+                self.translated_pages(series_id, code, inventory_size).await,
+                replacement,
+            )?
             else {
                 continue;
             };
-            let localized: std::collections::HashMap<i64, (Option<String>, Option<String>)> =
+            // getSeriesSeasonEpisodesTranslated does not promise one row per
+            // base episode. Validate pagination against its own total and
+            // identities against the base inventory, never text availability.
+            let mut localized: std::collections::HashMap<i64, (Option<String>, Option<String>)> =
                 response
-                    .episodes
                     .into_iter()
                     .map(|ep| (ep.id, (ep.name, ep.overview)))
                     .collect();
@@ -959,7 +1048,7 @@ impl TvdbProvider {
                     else {
                         continue;
                     };
-                    let Some((name, overview)) = localized.get(&episode_id) else {
+                    let Some((name, overview)) = localized.remove(&episode_id) else {
                         continue;
                     };
                     let base_language = "en";
@@ -994,7 +1083,13 @@ impl TvdbProvider {
                     }
                 }
             }
+            if replacement && !localized.is_empty() {
+                return Err(ProviderError::ProviderFailure(
+                    "unknown TVDb localized episode".into(),
+                ));
+            }
         }
+        Ok(())
     }
 
     async fn fetch_season_translations(
@@ -1004,7 +1099,8 @@ impl TvdbProvider {
         overview_codes: &[String],
         base_name: Option<&str>,
         base_overview: Option<&str>,
-    ) -> Vec<ProviderTranslation> {
+        replacement: bool,
+    ) -> Result<Vec<ProviderTranslation>, ProviderError> {
         let mut codes = supported_tvdb_translation_codes(name_codes.to_vec(), false);
         for (code, language) in supported_tvdb_translation_codes(overview_codes.to_vec(), false) {
             if !codes.iter().any(|(_, existing)| *existing == language) {
@@ -1013,12 +1109,14 @@ impl TvdbProvider {
         }
         let mut out = Vec::new();
         for (code, language) in codes {
-            let Ok(translation) = self
-                .get_json::<TvdbTranslation>(
+            let Some(translation) = super::supplement(
+                self.get_json::<TvdbTranslation>(
                     &format!("seasons/{season_id}/translations/{code}"),
                     &[],
                 )
-                .await
+                .await,
+                replacement,
+            )?
             else {
                 continue;
             };
@@ -1043,7 +1141,7 @@ impl TvdbProvider {
                 });
             }
         }
-        out
+        Ok(out)
     }
 
     async fn search_internal(
@@ -1094,28 +1192,27 @@ impl TvdbProvider {
     /// (lenient) — embedded `type.name` still resolves and the detail poster
     /// always survives. Type ids are never hardcoded, since the v4 swagger does
     /// not treat them as stable.
-    async fn artwork_types(&self) -> std::collections::HashMap<i64, String> {
+    async fn artwork_types(&self) -> Result<std::collections::HashMap<i64, String>, ProviderError> {
         {
             let cache = self
                 .artwork_types_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if let Some(map) = cache.as_ref() {
-                return map.clone();
+                return Ok(map.clone());
             }
         }
-        let map = match self
+        let map: std::collections::HashMap<_, _> = self
             .get_json::<Vec<TvdbArtworkTypeEntry>>("artwork/types", &[])
-            .await
-        {
-            Ok(entries) => entries.into_iter().map(|e| (e.id, e.name)).collect(),
-            Err(_) => std::collections::HashMap::new(),
-        };
+            .await?
+            .into_iter()
+            .map(|e| (e.id, e.name))
+            .collect();
         *self
             .artwork_types_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(map.clone());
-        map
+        Ok(map)
     }
 
     /// Harvest poster + backdrop artwork from the item's artworks endpoint. One
@@ -1123,15 +1220,19 @@ impl TvdbProvider {
     /// (the detail's `image` poster always survives). Keeps the kinds Mariner
     /// displays — poster, backdrop and still — resolving the type from the
     /// embedded `type.name` or the cached `/artwork/types` map.
-    async fn fetch_artworks(&self, owner_path: &str) -> Vec<ProviderImage> {
-        let types = self.artwork_types().await;
-        let Ok(artworks) = self
-            .get_json::<Vec<TvdbArtwork>>(&format!("{owner_path}/artworks"), &[])
-            .await
-        else {
-            return Vec::new();
-        };
-        artworks
+    async fn fetch_artworks(
+        &self,
+        owner_path: &str,
+        replacement: bool,
+    ) -> Result<Vec<ProviderImage>, ProviderError> {
+        let types = super::supplement(self.artwork_types().await, replacement)?.unwrap_or_default();
+        let artworks = super::supplement(
+            self.get_json::<Vec<TvdbArtwork>>(&format!("{owner_path}/artworks"), &[])
+                .await,
+            replacement,
+        )?
+        .unwrap_or_default();
+        Ok(artworks
             .into_iter()
             .filter_map(|art| {
                 let url = Self::absolutize_image_url(art.image.filter(|u| !u.is_empty()))?;
@@ -1153,7 +1254,7 @@ impl TvdbProvider {
                     score: art.score,
                 })
             })
-            .collect()
+            .collect())
     }
 
     /// Map a TVDb artwork type name ("Poster", "Background", "Fanart", …) onto
@@ -1189,7 +1290,7 @@ impl TvdbProvider {
         &self,
         path: &str,
         query: &[(&str, &str)],
-    ) -> Result<T, ProviderError> {
+    ) -> Result<(T, TvdbLinks), ProviderError> {
         let response = self.send_get(path, query).await?;
         let status = response.status();
         Self::check_response(response, status, path).await
@@ -1222,7 +1323,7 @@ impl TvdbProvider {
         response: reqwest::Response,
         status: StatusCode,
         path: &str,
-    ) -> Result<T, ProviderError> {
+    ) -> Result<(T, TvdbLinks), ProviderError> {
         if status == StatusCode::NOT_FOUND {
             return Err(ProviderError::NotFound(format!(
                 "TVDb returned 404 for {path}"
@@ -1246,11 +1347,14 @@ impl TvdbProvider {
             ProviderError::ProviderFailure(format!("failed to parse TVDb response: {e}"))
         })?;
 
-        envelope.data.ok_or_else(|| {
-            ProviderError::ProviderFailure(
-                "TVDb response missing data field (status unknown)".to_string(),
-            )
-        })
+        envelope
+            .data
+            .map(|data| (data, envelope.links.unwrap_or_default()))
+            .ok_or_else(|| {
+                ProviderError::ProviderFailure(
+                    "TVDb response missing data field (status unknown)".to_string(),
+                )
+            })
     }
 }
 
@@ -1332,6 +1436,35 @@ impl MatchProvider for TvdbProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, false).await
+    }
+
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        _language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, true).await
+    }
+
+    fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
+        if id.starts_with(PROVIDER_ID_MOVIE_PREFIX) || id.starts_with(PROVIDER_ID_TV_PREFIX) {
+            return id.to_owned();
+        }
+        match library_type {
+            LibraryType::Movie => format!("{PROVIDER_ID_MOVIE_PREFIX}{id}"),
+            LibraryType::Tv => format!("{PROVIDER_ID_TV_PREFIX}{id}"),
+            _ => id.to_owned(),
+        }
+    }
+}
+
+impl TvdbProvider {
+    async fn details(
+        &self,
+        provider_id: &str,
+        replacement: bool,
+    ) -> Result<ProviderMetadata, ProviderError> {
         self.ensure_token().await?;
 
         // The prefix determines both the media type and the numeric TVDb id.
@@ -1359,6 +1492,7 @@ impl MatchProvider for TvdbProvider {
                         other => other,
                     })?;
 
+                super::verify_response_id(tvdb_id, detail.id, replacement)?;
                 let year = detail.year.as_ref().and_then(|y| y.parse::<i64>().ok());
 
                 let genres: Vec<ProviderGenre> = detail
@@ -1408,7 +1542,9 @@ impl MatchProvider for TvdbProvider {
 
                 // Landscape artwork: one lenient call; the detail `image` poster
                 // survives even if it fails.
-                let images = self.fetch_artworks(&format!("movies/{tvdb_id}")).await;
+                let images = self
+                    .fetch_artworks(&format!("movies/{tvdb_id}"), replacement)
+                    .await?;
                 let title = detail.name.clone().unwrap_or_default();
 
                 Ok(ProviderMetadata {
@@ -1462,18 +1598,22 @@ impl MatchProvider for TvdbProvider {
                         }
                         other => other,
                     })?;
+                super::verify_response_id(tvdb_id, detail.id, replacement)?;
                 // The extended endpoint's `meta` parameter is single-valued
                 // (swagger enum: translations | episodes), so translations are
                 // a second lenient call when the episode payload did not
                 // already embed them.
                 if detail.translations.is_none()
-                    && let Ok(with_translations) = self
-                        .get_json::<TvdbSeriesExtendedDetail>(
+                    && let Some(with_translations) = super::supplement(
+                        self.get_json::<TvdbSeriesExtendedDetail>(
                             &format!("series/{tvdb_id}/extended"),
                             &[("meta", "translations")],
                         )
-                        .await
+                        .await,
+                        replacement,
+                    )?
                 {
+                    super::verify_response_id(tvdb_id, with_translations.id, replacement)?;
                     detail.translations = with_translations.translations;
                 }
 
@@ -1531,7 +1671,42 @@ impl MatchProvider for TvdbProvider {
                 // mapper, which skips the extra `season/0` call entirely.
                 let mut episodes_by_show: std::collections::HashMap<i64, Vec<ProviderEpisode>> =
                     std::collections::HashMap::new();
-                for ep in detail.episodes {
+                if replacement && (detail.episodes.is_none() || detail.seasons.is_none()) {
+                    return Err(ProviderError::ProviderFailure(
+                        "missing series inventory".into(),
+                    ));
+                }
+                // Select one order before inspecting keys: alternate orders
+                // legitimately reuse season numbers. Do not join translations
+                // until every selected episode id has exactly one owner.
+                let selected: Vec<_> = detail
+                    .seasons
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| {
+                        let order = s.order.as_ref().and_then(|o| o.id);
+                        !matches!(
+                            (detail.default_season_type, order),
+                            (Some(default), Some(order)) if order != default
+                        )
+                    })
+                    .collect();
+                let episodes = detail.episodes.unwrap_or_default();
+                if replacement {
+                    let mut inventory = crate::inventory::Inventory::new("tvdb");
+                    for season in &selected {
+                        inventory.season(season.number, Some(&season.id.to_string()), &[])?;
+                    }
+                    for ep in &episodes {
+                        let (Some(season), Some(number)) = (ep.season_number, ep.number) else {
+                            return Err(ProviderError::ProviderFailure(
+                                "missing episode coordinates".into(),
+                            ));
+                        };
+                        inventory.episode(season, Some(number), Some(&ep.id.to_string()), &[])?;
+                    }
+                }
+                for ep in episodes {
                     let sn = ep.season_number.unwrap_or_default();
                     episodes_by_show
                         .entry(sn)
@@ -1559,20 +1734,14 @@ impl MatchProvider for TvdbProvider {
                         });
                 }
 
-                self.fill_episode_translations(tvdb_id, &mut episodes_by_show)
-                    .await;
+                self.fill_episode_translations(tvdb_id, &mut episodes_by_show, replacement)
+                    .await?;
 
                 let seasons: Vec<ProviderSeason> = {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
-                    for s in detail.seasons {
+                    for s in selected {
                         let mut provider_season = ProviderSeason {
                             season_number: s.number,
-                            episode_count: Some(
-                                episodes_by_show
-                                    .get(&s.number)
-                                    .map(|v| v.len() as i64)
-                                    .unwrap_or(0),
-                            ),
                             provider_id: Some(s.id.to_string()),
                             name: s.name,
                             poster_url: Self::absolutize_image_url(s.image),
@@ -1583,13 +1752,24 @@ impl MatchProvider for TvdbProvider {
                         // Season trailers live on the per-season extended record
                         // (the series response's `SeasonBaseRecord` carries
                         // none) — one serial, lenient call per season.
-                        if let Ok(season_detail) = self
+                        let fetched = self
                             .get_json::<TvdbSeasonExtendedDetail>(
                                 &format!("seasons/{}/extended", s.id),
                                 &[],
                             )
-                            .await
-                        {
+                            .await;
+                        if let Ok(season_detail) = fetched {
+                            super::verify_response_id(
+                                &s.id.to_string(),
+                                season_detail.id,
+                                replacement,
+                            )?;
+                            if let Some(rows) = season_detail.episodes {
+                                provider_season.episode_count = Some(rows.len() as i64);
+                                if replacement {
+                                    verify_season_inventory(&provider_season, &rows)?;
+                                }
+                            }
                             provider_season.trailers = season_detail
                                 .trailers
                                 .into_iter()
@@ -1614,12 +1794,20 @@ impl MatchProvider for TvdbProvider {
                                     &season_detail.overview_translations,
                                     provider_season.name.as_deref(),
                                     provider_season.overview.as_deref(),
+                                    replacement,
                                 )
-                                .await,
+                                .await?,
                             );
                             provider_season.translations = season_translations;
+                        } else if replacement {
+                            fetched?;
                         }
                         seasons.push(provider_season);
+                    }
+                    if replacement && !episodes_by_show.is_empty() {
+                        return Err(ProviderError::ProviderFailure(
+                            "missing parent season".into(),
+                        ));
                     }
                     seasons
                 };
@@ -1676,7 +1864,9 @@ impl MatchProvider for TvdbProvider {
 
                 // Landscape artwork: one lenient call; the detail `image` poster
                 // survives even if it fails.
-                let images = self.fetch_artworks(&format!("series/{tvdb_id}")).await;
+                let images = self
+                    .fetch_artworks(&format!("series/{tvdb_id}"), replacement)
+                    .await?;
                 let title = detail.name.clone().unwrap_or_default();
 
                 Ok(ProviderMetadata {
@@ -1746,18 +1936,36 @@ impl MatchProvider for TvdbProvider {
             )),
         }
     }
+}
 
-    fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
-        // A scoped id is unambiguous regardless of library type — pass it through.
-        if id.starts_with(PROVIDER_ID_MOVIE_PREFIX) || id.starts_with(PROVIDER_ID_TV_PREFIX) {
-            return id.to_owned();
-        }
-        match library_type {
-            LibraryType::Movie => format!("{PROVIDER_ID_MOVIE_PREFIX}{id}"),
-            LibraryType::Tv => format!("{PROVIDER_ID_TV_PREFIX}{id}"),
-            _ => id.to_owned(),
-        }
+fn verify_season_inventory(
+    season: &ProviderSeason,
+    rows: &[TvdbEpisode],
+) -> Result<(), ProviderError> {
+    let mut expected: std::collections::HashMap<_, _> = season
+        .episodes
+        .iter()
+        .filter_map(|ep| {
+            Some((
+                ep.provider_id.as_deref()?.parse::<i64>().ok()?,
+                ep.episode_number,
+            ))
+        })
+        .collect();
+    if expected.len() != season.episodes.len()
+        || rows.len() != expected.len()
+        || rows.iter().any(|ep| {
+            ep.season_number.is_some_and(|n| n != season.season_number)
+                || expected
+                    .remove(&ep.id)
+                    .is_none_or(|number| ep.number.is_some_and(|n| n != number))
+        })
+    {
+        return Err(ProviderError::ProviderFailure(
+            "contradictory TVDb season inventory".into(),
+        ));
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1849,8 +2057,10 @@ mod tests {
                     {"id": "tt0903747", "type": 2, "sourceName": "IMDB"},
                     {"id": "1396", "type": 12, "sourceName": "TheMovieDB.com"}
                 ],
+                "defaultSeasonType": 1,
                 "seasons": [
-                    {"id": 1, "number": 1, "name": "Season 1", "image": "https://artworks.thetvdb.com/s1.jpg"}
+                    {"id": 2, "number": 1, "name": "Alternate order", "type": {"id": 2}},
+                    {"id": 1, "number": 1, "name": "Season 1", "type": {"id": 1}, "image": "https://artworks.thetvdb.com/s1.jpg"}
                 ],
                 "episodes": [
                     {"id": 101, "name": "Pilot", "overview": "A teacher turns to crime.",
@@ -2330,6 +2540,30 @@ mod tests {
         assert_eq!(meta.content_rating, None);
         assert!(meta.genres.is_empty());
         assert!(meta.cast.is_empty());
+    }
+
+    #[tokio::test]
+    async fn replacement_aborts_when_series_translation_request_fails() {
+        let (server, provider) = mock_setup().await;
+        let mut body = series_detail_body();
+        body["data"]["id"] = serde_json::json!(67890);
+        Mock::given(path("/v4/series/67890/extended"))
+            .and(query_param("meta", "episodes"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        Mock::given(path("/v4/series/67890/extended"))
+            .and(query_param("meta", "translations"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(
+            provider
+                .fetch_replacement("tvdb-tv-67890", "en")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -2931,6 +3165,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replacement_reconciles_season_inventory_and_all_translation_pages() {
+        use serde_json::json;
+        for scenario in [
+            "complete",
+            "contradiction",
+            "wrong-slot",
+            "failed-page",
+            "unknown",
+            "short",
+        ] {
+            let (server, provider) = mock_setup().await;
+            let one = json!({"id":7,"seasonNumber":1,"number":1,"name":"First"});
+            let two = json!({"id":8,"seasonNumber":1,"number":2,"name":"Second"});
+            let rows = if scenario == "contradiction" {
+                json!([one])
+            } else if scenario == "wrong-slot" {
+                json!([one,{"id":8,"seasonNumber":1,"number":3}])
+            } else {
+                json!([one, two])
+            };
+            for (endpoint, data) in [
+                (
+                    "/v4/series/42/extended",
+                    json!({"id":42,"name":"Example","translations":{},"seasons":[{"id":11,"number":1}],"episodes":rows}),
+                ),
+                (
+                    "/v4/seasons/11/extended",
+                    json!({"id":11,"episodes":[one,two]}),
+                ),
+                ("/v4/artwork/types", json!([])),
+                ("/v4/series/42/artworks", json!([])),
+            ] {
+                Mock::given(path(endpoint))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+                    .mount(&server)
+                    .await;
+            }
+            for lang in mariner_types::SUPPORTED_METADATA_LANGUAGES {
+                let Some(code) = tvdb_language_code(lang) else {
+                    continue;
+                };
+                let endpoint = format!("/v4/series/42/episodes/default/{code}");
+                let more = scenario != "contradiction" && code != "ara" && code != "fra";
+                let first_rows = match (scenario, code) {
+                    ("unknown", _) => json!([{"id":999}]),
+                    (_, "ara") => json!([]),
+                    (_, "fra") => json!([{"id":7,"name":null}]),
+                    _ => json!([one]),
+                };
+                let total = if more {
+                    2
+                } else if code == "ara" {
+                    0
+                } else {
+                    1
+                };
+                let first = json!({
+                    "data":{"episodes":first_rows},
+                    "links":{"next":more.then_some("next"),"total_items":if scenario=="short" {3} else {total}}
+                });
+                Mock::given(path(endpoint.clone()))
+                    .and(query_param("page", "0"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(first))
+                    .mount(&server)
+                    .await;
+                let second = if scenario == "failed-page" {
+                    ResponseTemplate::new(503)
+                } else {
+                    ResponseTemplate::new(200).set_body_json(json!({"data":{"episodes":[{"id":8,"name":"Zweite"}]},"links":{"next":null,"total_items":2}}))
+                };
+                Mock::given(path(endpoint))
+                    .and(query_param("page", "1"))
+                    .respond_with(second)
+                    .mount(&server)
+                    .await;
+            }
+            let result = provider.fetch_replacement("tvdb-tv-42", "en").await;
+            match scenario {
+                "complete" => assert!(
+                    result.unwrap().seasons[0].episodes[1]
+                        .translations
+                        .iter()
+                        .any(|t| t.language == "de" && t.value == "Zweite")
+                ),
+                "contradiction" | "wrong-slot" => assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("contradictory TVDb season")
+                ),
+                "unknown" => assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unknown TVDb localized")
+                ),
+                "short" => assert!(result.unwrap_err().to_string().contains("total changed")),
+                _ => assert!(result.unwrap_err().to_string().contains("503")),
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn tvdb_bulk_episode_translations_skips_untranslated_and_base_duplicates() {
         let (server, provider) = mock_setup().await;
         for (code, name, overview) in [
@@ -2964,8 +3301,9 @@ mod tests {
             }],
         )]);
         provider
-            .fill_episode_translations("260449", &mut episodes_by_show)
-            .await;
+            .fill_episode_translations("260449", &mut episodes_by_show, false)
+            .await
+            .unwrap();
         let ep = &episodes_by_show.get(&1).expect("season")[0];
         assert!(
             ep.translations

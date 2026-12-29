@@ -305,6 +305,30 @@ impl Gateway {
         library_type: &LibraryType,
         language: &str,
     ) -> Result<ProviderMetadata, GatewayError> {
+        self.fetch_details_for(name, provider_id, library_type, language, false)
+            .await
+    }
+
+    /// Explicit Apply needs an authoritative inventory, not a partial scan.
+    pub async fn fetch_replacement(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+        language: &str,
+    ) -> Result<ProviderMetadata, GatewayError> {
+        self.fetch_details_for(name, provider_id, library_type, language, true)
+            .await
+    }
+
+    async fn fetch_details_for(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+        language: &str,
+        replacement: bool,
+    ) -> Result<ProviderMetadata, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         if self.is_cooling_down(provider.name()) {
             return Err(GatewayError::Exhausted);
@@ -313,11 +337,31 @@ impl Gateway {
             self.pace(provider.name()).await;
         }
         let canonical_id = provider.canonical_provider_id(provider_id, library_type);
-        match provider
-            .fetch_details_with_language(&canonical_id, language)
-            .await
-        {
-            Ok(metadata) => Ok(metadata),
+        let fetched = if replacement {
+            provider.fetch_replacement(&canonical_id, language).await
+        } else {
+            provider
+                .fetch_details_with_language(&canonical_id, language)
+                .await
+        };
+        match fetched {
+            Ok(metadata)
+                if replacement
+                    && (metadata.provider_id != canonical_id
+                        || !metadata.provider.eq_ignore_ascii_case(provider.name())
+                        || metadata.title.trim().is_empty()
+                        || metadata.media_type.to_string() != library_type.as_str()) =>
+            {
+                Err(GatewayError::Aborted(ProviderError::ProviderFailure(
+                    "provider returned an invalid or incomplete replacement".into(),
+                )))
+            }
+            Ok(metadata) => {
+                if replacement {
+                    crate::inventory::validate(&metadata).map_err(GatewayError::Aborted)?;
+                }
+                Ok(metadata)
+            }
             Err(ProviderError::RateLimited(_)) => {
                 self.cool_down(provider.name());
                 Err(GatewayError::Exhausted)

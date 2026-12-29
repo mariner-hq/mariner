@@ -696,6 +696,7 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         let shutdown = tokio_util::sync::CancellationToken::new();
         let health = WriteHealth::initial();
         let h = WriteActorHandle {
+            matches: Default::default(),
             high_prio: high_tx,
             low_prio: low_tx,
             shutdown: shutdown.clone(),
@@ -941,6 +942,7 @@ fn show_enrichment_commands_are_exclusive_background() {
     assert!(start.is_exclusive_background());
     let (episodes_tx, _episodes_rx) = oneshot::channel();
     let episodes = WriteCommand::EnrichShowEpisodes {
+        checked: None,
         show_id: ShowId::new(),
         library_id: LibraryId::new(),
         metadata: Arc::clone(&metadata),
@@ -973,6 +975,7 @@ async fn exclusive_background_command_is_held_for_its_own_batch() {
     let (tx2, _rx2) = oneshot::channel();
     handle
         .send_low(WriteCommand::EnrichShowEpisodes {
+            checked: None,
             show_id: ShowId::new(),
             library_id: LibraryId::new(),
             metadata: Arc::new(ProviderMetadata::default()),
@@ -1199,6 +1202,421 @@ async fn enrich_show_full_chunks_large_episode_sets() {
 }
 
 #[tokio::test]
+async fn replacement_fences_file_drift_and_bounds_sparse_show_checkpoint_delay() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "Sparse", None).await;
+    let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let first = insert_episode_item(&db.handle, &lib.id, &season.id, 1, "/tv/S01E01.mkv").await;
+    let user = test_support::seed_user(&db.handle, "viewer", false).await;
+    let state =
+        test_support::seed_playback_state(&db.handle, &db.pool, &user.id, &first, 1., 100.).await;
+    let inspect = || async {
+        crate::models::media_item::find_by_show_id(&db.pool, show.id.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| {
+                (
+                    item.id,
+                    CheckedEpisode {
+                        path: item.path,
+                        season_id: item.season_id,
+                        number: item.episode_number,
+                        protected: false,
+                    },
+                )
+            })
+            .collect::<CheckedEpisodes>()
+    };
+    let enqueue = |writer: WriteActorHandle, checked, metadata, reply| {
+        let show_id = show.id.clone();
+        let library_id = lib.id.clone();
+        async move {
+            writer
+                .send_low(WriteCommand::ReplaceShowMatch {
+                    lease: writer
+                        .match_ticket(show_id.as_str())
+                        .await
+                        .commit()
+                        .await
+                        .unwrap(),
+                    show_id,
+                    library_id,
+                    checked,
+                    metadata,
+                    reply,
+                })
+                .await
+                .unwrap();
+        }
+    };
+    let stale = inspect().await;
+    for n in 2..=400 {
+        insert_episode_item(&db.handle, &lib.id, &season.id, n, &format!("/tv/{n}.mkv")).await;
+    }
+    let mut renamed = inspect().await;
+    renamed.get_mut(&first).unwrap().path = "/old/path.mkv".into();
+    for files in [stale, renamed] {
+        let (reply, result) = oneshot::channel();
+        enqueue(db.handle.clone(), files, ProviderMetadata::default(), reply).await;
+        let error = result.await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("Show files changed"), "{error}");
+    }
+    let snapshot = || ProviderMetadata {
+        title: "Replacement".into(),
+        provider: "stub".into(),
+        provider_id: "sparse".into(),
+        media_type: ProviderMediaType::Tv,
+        cast: (1..=15)
+            .map(|n| ProviderCastMember {
+                name: format!("Actor {n}"),
+                provider_id: Some(format!("actor-{n}")),
+                character: Some(format!("Role {n}")),
+                image_url: None,
+                order: Some(n),
+                remote_ids: vec![],
+                translations: vec![],
+            })
+            .collect(),
+        seasons: vec![ProviderSeason {
+            season_number: 1,
+            episodes: (1..=5000)
+                .map(|n| ProviderEpisode {
+                    season_number: 1,
+                    episode_number: n,
+                    name: Some(format!("Episode {n}")),
+                    provider_id: Some(format!("ep-{n}")),
+                    translations: vec![ProviderTranslation {
+                        language: "fr".into(),
+                        field: "title".into(),
+                        value: format!("Titre {n}"),
+                    }],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // Hold the writer lock so the checkpoint queues behind an already
+    // selected replacement, regardless of high-lane scheduling.
+    let mut lock = db.pool.begin().await.unwrap();
+    sqlx::query("UPDATE tv_shows SET title=title WHERE id=?")
+        .bind(&show.id)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let (reply, result) = oneshot::channel();
+    enqueue(db.handle.clone(), inspect().await, snapshot(), reply).await;
+    while db.handle.queued_low_writes() != 0 {
+        tokio::task::yield_now().await;
+    }
+    let mut checkpoints = Vec::new();
+    for position in 2..=9 {
+        let (reply, checkpoint) = oneshot::channel();
+        db.handle
+            .send_high(WriteCommand::GenericUpdate {
+                table: TableName::PlaybackState,
+                set_columns: vec!["position_seconds"],
+                set_values: vec![SqlValue::real(f64::from(position))],
+                filter_columns: vec!["id"],
+                filter_values: vec![SqlValue::text(state.id.as_str())],
+                reply,
+            })
+            .await
+            .unwrap();
+        checkpoints.push(checkpoint);
+    }
+    let start = std::time::Instant::now();
+    lock.rollback().await.unwrap();
+    assert_eq!(result.await.unwrap().unwrap().episodes_written, 400);
+    let elapsed = start.elapsed();
+    let mut latencies = Vec::new();
+    for checkpoint in checkpoints {
+        assert_eq!(checkpoint.await.unwrap().unwrap(), 1);
+        latencies.push(start.elapsed());
+    }
+    eprintln!(
+        "400 local / 5000 provider episodes, 15 cast, translated: commit {elapsed:?}, queued high checkpoints {latencies:?}"
+    );
+    let saved = crate::models::playback_state::find_by_user_and_item(&db.pool, user.id, first)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.position_seconds, 9.);
+    let gaps: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM show_provider_episode_gaps WHERE show_id=?")
+            .bind(&show.id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(gaps, 4600);
+
+    // Simulate 850 ms elapsed halfway through a dense one-second Apply.
+    // SQLite's update hook observes real writes, not timing or poll counts.
+    let (mut actor, writer) = WriteActor::new_with_timeout(&db.db_path(), Duration::from_secs(1))
+        .await
+        .unwrap();
+    let (halfway, reached) = oneshot::channel();
+    let mut halfway = Some(halfway);
+    let mut written = 0;
+    actor
+        .conn
+        .lock_handle()
+        .await
+        .unwrap()
+        .set_update_hook(move |event| {
+            if event.table == "provider_ids"
+                && matches!(event.operation, sqlx::sqlite::SqliteOperation::Insert)
+            {
+                written += 1;
+                if written == 200
+                    && let Some(signal) = halfway.take()
+                {
+                    let _ = signal.send(());
+                }
+            }
+        });
+    let mut dense = snapshot();
+    dense.seasons[0].episodes.truncate(400);
+    dense.provider_id = "dense".into();
+    dense.title = "Should roll back".into();
+    for ep in &mut dense.seasons[0].episodes {
+        ep.name = Some("Should roll back".into());
+    }
+    let old =
+        crate::models::media_metadata::find_by_media_item_id(&db.pool, state.media_item_id.clone())
+            .await
+            .unwrap();
+    let generation = writer.match_ticket(show.id.as_str()).await;
+    let (reply, mut result) = oneshot::channel();
+    enqueue(writer.clone(), inspect().await, dense, reply).await;
+    tokio::time::pause();
+    let worker = actor.spawn();
+    // Keep virtual time stationary while SQLite runs on its own thread.
+    tokio::select! {
+        signal = reached => signal.unwrap(),
+        outcome = &mut result => panic!("replacement finished before episode checkpoint: {outcome:?}"),
+        () = async { loop { tokio::task::yield_now().await; } } => unreachable!(),
+    }
+    tokio::time::advance(Duration::from_millis(850)).await;
+    tokio::time::resume();
+    let err = result.await.unwrap().unwrap_err();
+    assert!(err.to_string().contains("writer budget"), "{err}");
+    assert!(generation.commit().await.is_ok());
+    assert_eq!(
+        tv_show::find_by_id(&db.pool, show.id.clone())
+            .await
+            .unwrap()
+            .provider_id
+            .as_deref(),
+        Some("sparse")
+    );
+    assert_eq!(
+        crate::models::media_metadata::find_by_media_item_id(&db.pool, state.media_item_id.clone())
+            .await
+            .unwrap(),
+        old
+    );
+    let checkpoint = test_support::seed_playback_state(
+        &writer,
+        &db.pool,
+        &state.user_id,
+        &state.media_item_id,
+        50.,
+        100.,
+    )
+    .await;
+    assert_eq!(checkpoint.position_seconds, 50.);
+    assert!(writer.health().is_healthy());
+    writer.shutdown();
+    worker.await.unwrap();
+
+    // An actor timeout under lock contention must not advance the generation
+    // or mutate a committed target.
+    let (actor, writer) = WriteActor::new_with_timeout(&db.db_path(), Duration::from_millis(25))
+        .await
+        .unwrap();
+    let worker = actor.spawn();
+    let mut lock = db.pool.begin().await.unwrap();
+    sqlx::query("UPDATE tv_shows SET title=title WHERE id=?")
+        .bind(&show.id)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let ticket = writer.match_ticket(show.id.as_str()).await;
+    let (reply, result) = oneshot::channel();
+    enqueue(
+        writer.clone(),
+        inspect().await,
+        ProviderMetadata::default(),
+        reply,
+    )
+    .await;
+    let failed = result.await.unwrap();
+    assert!(matches!(failed, Err(WriteError::TimedOut)));
+    lock.rollback().await.unwrap();
+    worker.await.unwrap();
+    assert!(!writer.health().is_healthy());
+    assert!(ticket.commit().await.is_ok());
+    assert_eq!(
+        tv_show::find_by_id(&db.pool, show.id).await.unwrap().title,
+        "Replacement"
+    );
+}
+
+#[tokio::test]
+async fn replacement_rolls_back_after_late_gap_failure_and_retries_the_entire_show() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "The Office", None).await;
+    let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let first = insert_episode_item(&db.handle, &lib.id, &season.id, 1, "/office/1.mkv").await;
+    let count = 10 * SHOW_ENRICH_CHUNK_EPISODES + 1;
+    for n in 2..=count {
+        insert_episode_item(
+            &db.handle,
+            &lib.id,
+            &season.id,
+            n as i64,
+            &format!("/office/{n}.mkv"),
+        )
+        .await;
+    }
+    let snapshot = |key: &str| ProviderMetadata {
+        title: "The Office".into(),
+        provider_id: key.into(),
+        provider: "stub".into(),
+        media_type: ProviderMediaType::Tv,
+        cast: (0..10)
+            .map(|n| ProviderCastMember {
+                name: format!("Actor {n}"),
+                provider_id: Some(format!("{key}-actor-{n}")),
+                character: Some(format!("Character {n}")),
+                image_url: None,
+                order: Some(n),
+                remote_ids: vec![],
+                translations: vec![],
+            })
+            .collect(),
+        seasons: vec![ProviderSeason {
+            season_number: 1,
+            episodes: (1..=count + 1)
+                .map(|n| ProviderEpisode {
+                    season_number: 1,
+                    episode_number: n as i64,
+                    name: Some(format!("{key}-{n}")),
+                    provider_id: Some(format!("{key}-ep-{n}")),
+                    still_url: Some(format!("https://example.test/{key}-{n}.jpg")),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // Reproduce the former manual path: refresh changed the title but
+    // retained the previous identity and both sets of stills.
+    for key in ["uk", "us"] {
+        db.handle
+            .enrich_show_full(show.id.clone(), lib.id.clone(), snapshot(key), true)
+            .await
+            .unwrap();
+    }
+    let stills = || crate::models::media_image::find_by_item_id(&db.pool, first.clone());
+    assert_eq!(stills().await.unwrap().len(), 2);
+    let old = crate::models::media_metadata::find_by_media_item_id(&db.pool, first.clone())
+        .await
+        .unwrap();
+    assert_eq!(old.title, "us-1");
+    sqlx::query(
+        "CREATE TRIGGER reject_gap BEFORE INSERT ON show_provider_episode_gaps \
+        BEGIN SELECT RAISE(ABORT, 'gap write failed'); END",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let apply = || async {
+        let (reply, result) = oneshot::channel();
+        db.handle
+            .send_low(WriteCommand::ReplaceShowMatch {
+                lease: db
+                    .handle
+                    .match_ticket(show.id.as_str())
+                    .await
+                    .commit()
+                    .await
+                    .unwrap(),
+                show_id: show.id.clone(),
+                library_id: lib.id.clone(),
+                metadata: snapshot("fixed"),
+                checked: crate::models::media_item::find_by_show_id(&db.pool, show.id.clone())
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|item| {
+                        (
+                            item.id,
+                            CheckedEpisode {
+                                path: item.path,
+                                season_id: item.season_id,
+                                number: item.episode_number,
+                                protected: false,
+                            },
+                        )
+                    })
+                    .collect(),
+                reply,
+            })
+            .await
+            .unwrap();
+        result.await.unwrap()
+    };
+    assert!(apply().await.is_err());
+    assert_eq!(stills().await.unwrap().len(), 2);
+    assert_eq!(
+        crate::models::media_metadata::find_by_media_item_id(&db.pool, first.clone())
+            .await
+            .unwrap(),
+        old
+    );
+    assert_eq!(
+        tv_show::find_by_id(&db.pool, show.id.clone())
+            .await
+            .unwrap()
+            .provider_id
+            .as_deref(),
+        Some("us")
+    );
+    sqlx::query("DROP TRIGGER reject_gap")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    let result = apply().await.unwrap();
+    eprintln!(
+        "Atomic replacement: {count} local episodes in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(result.episodes_written, count as u64);
+    assert!(
+        crate::models::media_image::materialize_stored_artwork(
+            &db.handle,
+            TableName::MediaItemImages,
+            first.as_str(),
+            "poster",
+            "https://example.test/us-1.jpg",
+        )
+        .await
+        .is_err()
+    );
+    let images = stills().await.unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].url, "https://example.test/fixed-1.jpg");
+}
+
+#[tokio::test]
 async fn failed_episode_chunk_preserves_existing_gap_rows() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
@@ -1279,6 +1697,7 @@ async fn failed_episode_chunk_preserves_existing_gap_rows() {
                 episode_index: 0,
             }],
             false,
+            None,
         )
         .await;
     assert!(failed.is_err(), "invalid chunk reference must fail");

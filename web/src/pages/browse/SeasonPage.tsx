@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Wrench } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
 import { useCurrentUser } from "@/hooks/use-auth";
-import { browseKeys, homeKeys, itemKeys, showKeys } from "@/lib/query-keys";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { DetailHero, FirstEpisodePlayButton } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
@@ -30,7 +28,6 @@ export function SeasonPage() {
   const { data: currentUser } = useCurrentUser();
   const isAdmin = currentUser?.is_admin === true;
   const [resolveOpen, setResolveOpen] = useState(false);
-  const queryClient = useQueryClient();
   // Seasons recommend shows like the show page; the current show is excluded by id so it never
   // appears in its own row.
   const { related } = useRelatedShows(showDetail?.show.library_id ?? "", showDetail?.show.id ?? "");
@@ -104,13 +101,6 @@ export function SeasonPage() {
                 {resolveOpen && (
                   <ResolveMetadataDialog
                     item={{ id: show.id, label: show.title, kind: "show" }}
-                    onApplied={() => {
-                      void queryClient.invalidateQueries({ queryKey: showKeys.detail(show.id) });
-                      void queryClient.invalidateQueries({ queryKey: showKeys.seasonsAll });
-                      void queryClient.invalidateQueries({ queryKey: itemKeys.searchAll });
-                      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
-                      void queryClient.invalidateQueries({ queryKey: browseKeys.all });
-                    }}
                     onClose={() => setResolveOpen(false)}
                   />
                 )}

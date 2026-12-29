@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mm.provider AS \"provider?: String\", mm.episode_type AS \"episode_type?: String\", mi.track_number FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE mi.id = ? AND mi.library_id = ? AND mi.path = ? AND mi.season_id IS ? AND mi.episode_number IS ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "provider?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "episode_type?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "episode_type"
+          }
+        }
+      },
+      {
+        "name": "track_number",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "track_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "32c917b93da14d2b813cc54d1fb5513326310ed9521f9c9a6ec277c2c3baedf1"
+}

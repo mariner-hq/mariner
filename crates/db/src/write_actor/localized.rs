@@ -49,6 +49,7 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
         for (language, field, value) in valid {
+            replacement::checkpoint()?;
             let normalized = mariner_types::normalize_name(&value);
             sqlx::query(
                 "INSERT INTO metadata_translations \
@@ -155,6 +156,7 @@ impl WriteActor {
         }
 
         for (language, title) in rows {
+            replacement::checkpoint()?;
             let normalized = mariner_types::normalize_name(&title);
             if normalized.is_empty() {
                 continue;
@@ -236,6 +238,7 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
         for (language, value) in valid {
+            replacement::checkpoint()?;
             let normalized = mariner_types::normalize_name(&value);
             sqlx::query(
                 "INSERT INTO person_translations \

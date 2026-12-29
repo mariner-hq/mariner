@@ -44,7 +44,7 @@ anyhow = "1"
 http-body-util = "0.1"
 mariner-core = { path = "../core", features = ["test-utils"] }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
 tracing-subscriber = { workspace = true }
 wiremock = { workspace = true }
 

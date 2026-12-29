@@ -7,6 +7,7 @@
 pub mod error;
 pub mod gateway;
 pub mod http_client;
+mod inventory;
 pub mod net_safety;
 mod nfo;
 mod pacing;

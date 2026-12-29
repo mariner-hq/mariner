@@ -10,6 +10,8 @@ import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
 import { useActivityEntries } from "@/hooks/use-activity";
+import { ArtSourceContext } from "@/components/ui/art-source";
+import { useEnrichmentCompletion } from "@/hooks/use-health";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
@@ -24,10 +26,13 @@ import { strings } from "@/lib/strings";
 /** App shell — glass top bar + collapsible left rail + mobile bottom nav.
  *  Owns the Easy Reading provider so the shell toggle and profile page share one value. */
 export function AppShell() {
+  const resolveArt = useEnrichmentCompletion();
   return (
-    <EasyReadingProvider>
-      <AppShellChrome />
-    </EasyReadingProvider>
+    <ArtSourceContext.Provider value={resolveArt}>
+      <EasyReadingProvider>
+        <AppShellChrome />
+      </EasyReadingProvider>
+    </ArtSourceContext.Provider>
   );
 }
 

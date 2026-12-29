@@ -24,6 +24,7 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 mariner-media = { path = "../media", features = ["test-utils"] }
 proptest = { workspace = true }
 # Available to the crate's own tests regardless of the `test-utils` feature.

@@ -1,6 +1,16 @@
 use super::*;
 use crate::models::provider_score::ScoreEntity;
 
+#[derive(sqlx::FromRow)]
+struct LocalEpisode {
+    season_number: i64,
+    episode_number: i64,
+    id: ItemId,
+    path: String,
+    season_id: SeasonId,
+    unbound_user_title: bool,
+}
+
 impl WriteActor {
     pub(super) async fn execute_enrich_item(
         &mut self,
@@ -116,7 +126,7 @@ impl WriteActor {
                     .await?;
             }
             LibraryType::Music => {
-                self.write_music_linkage(item_id.clone(), metadata, parsed)
+                self.write_music_linkage(item_id.clone(), metadata, parsed, parsed.track_number)
                     .await?;
             }
             _ => {}
@@ -344,6 +354,7 @@ impl WriteActor {
                 .map(|s| (s.season_number, s))
                 .collect();
         for s in &metadata.seasons {
+            replacement::checkpoint()?;
             if let Some(season) = by_number.get(&s.season_number) {
                 // TVDb ships null season names for many shows, and a NULL name
                 // left the show flagged unresolved forever — fall back to
@@ -357,6 +368,7 @@ impl WriteActor {
                 self.execute_generic_update(
                     TableName::TvSeasons,
                     &[
+                        "provider_id",
                         "poster_url",
                         "overview",
                         "name",
@@ -365,6 +377,7 @@ impl WriteActor {
                         "updated_at",
                     ],
                     &[
+                        SqlValue::opt_text(s.provider_id.as_deref()),
                         SqlValue::opt_text(s.poster_url.as_deref()),
                         SqlValue::opt_text(s.overview.as_deref()),
                         SqlValue::opt_text(Some(season_name.as_str())),
@@ -452,6 +465,7 @@ impl WriteActor {
         metadata: &ProviderMetadata,
         episodes: &[ShowEpisodeRef],
         refresh: bool,
+        checked: Option<&CheckedEpisodes>,
     ) -> Result<u64, WriteError> {
         let mut selected = Vec::with_capacity(episodes.len());
         for ep_ref in episodes {
@@ -481,84 +495,120 @@ impl WriteActor {
         for ep in selected {
             // Provider/local numbering mismatches are reported as gaps for the
             // admin, never guessed: only an exact `(season, episode)` match maps.
-            let Some(item_id) = local_episodes
-                .get(&(ep.season_number, ep.episode_number))
-                .cloned()
-            else {
+            let Some(local) = local_episodes.get(&(ep.season_number, ep.episode_number)) else {
                 continue;
             };
-            let written = Self::upsert_episode_metadata_guarded(
-                &mut self.conn,
-                item_id.as_str(),
-                &metadata.provider,
-                ep,
-                refresh,
-                metadata.needs_review,
-            )
-            .await?;
-            if written {
+            if let Some(files) = checked {
+                let Some(file) = files.get(&local.id) else {
+                    continue;
+                };
+                if file.protected
+                    || file.path != local.path
+                    || file.season_id.as_ref() != Some(&local.season_id)
+                    || file.number != Some(local.episode_number)
+                {
+                    continue;
+                }
+            }
+            let item_id = local.id.clone();
+            if !refresh && local.unbound_user_title {
+                // A verified local title can gain its first provider links
+                // without becoming a provider-owned row or a counted write.
+                self.write_episode_associations(&item_id, metadata, ep)
+                    .await?;
+            } else if self.write_episode(&item_id, metadata, ep, refresh).await? {
                 episodes_written += 1;
-            }
-            if refresh && !written {
+            } else {
                 continue;
             }
-            self.replace_translations(
-                "episode",
-                item_id.as_str(),
-                &metadata.provider,
-                &ep.translations,
-            )
-            .await?;
-
-            // Episode ratings use the episode's own vote sample, not an
-            // attention signal.
-            let episode_scores = ProviderMetadata {
-                provider: metadata.provider.clone(),
-                vote_average: ep.vote_average,
-                vote_count: ep.vote_count,
-                ..Default::default()
-            };
-            self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
-                .await?;
-
-            self.insert_entity_provider_ids(
-                "episode",
-                item_id.as_str(),
-                &metadata.provider,
-                ep.provider_id.as_deref(),
-                &ep.remote_ids,
-            )
-            .await?;
-
-            // Join tables live at the media_item_id level, so a show's
-            // genres/companies/cast/crew are duplicated onto every episode —
-            // that is how genre browse and show-detail cast/crew rollups
-            // derive show membership.
             self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
                 .await?;
             self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
                 .await?;
             self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
                 .await?;
-            self.write_crew(item_id.clone(), &metadata.provider, &metadata.crew)
+            self.write_crew(item_id, &metadata.provider, &metadata.crew)
                 .await?;
-
-            // Stills are artwork variants too — one idempotent row per
-            // (item, kind, url) so the image cache can serve Next-Up backdrops.
-            if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
-                let still_image = ProviderImage::new(still, "still");
-                self.insert_images(
-                    TableName::MediaItemImages,
-                    "media_item_id",
-                    item_id.as_str(),
-                    &metadata.provider,
-                    std::slice::from_ref(&still_image),
-                )
-                .await?;
-            }
         }
-
         Ok(episodes_written)
+    }
+
+    pub(super) async fn write_episode(
+        &mut self,
+        item_id: &ItemId,
+        metadata: &ProviderMetadata,
+        ep: &ProviderEpisode,
+        refresh: bool,
+    ) -> Result<bool, WriteError> {
+        let written = Self::upsert_episode_metadata_guarded(
+            &mut self.conn,
+            item_id.as_str(),
+            &metadata.provider,
+            ep,
+            refresh,
+            metadata.needs_review,
+        )
+        .await?;
+        if !written {
+            return Ok(false);
+        }
+        replacement::checkpoint()?;
+        self.write_episode_associations(item_id, metadata, ep)
+            .await?;
+        Ok(true)
+    }
+
+    async fn write_episode_associations(
+        &mut self,
+        item_id: &ItemId,
+        metadata: &ProviderMetadata,
+        ep: &ProviderEpisode,
+    ) -> Result<(), WriteError> {
+        self.replace_translations(
+            "episode",
+            item_id.as_str(),
+            &metadata.provider,
+            &ep.translations,
+        )
+        .await?;
+
+        // Episode ratings use the episode's own vote sample, not an
+        // attention signal.
+        replacement::checkpoint()?;
+        let episode_scores = ProviderMetadata {
+            provider: metadata.provider.clone(),
+            vote_average: ep.vote_average,
+            vote_count: ep.vote_count,
+            ..Default::default()
+        };
+        self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
+            .await?;
+        replacement::checkpoint()?;
+
+        self.insert_entity_provider_ids(
+            "episode",
+            item_id.as_str(),
+            &metadata.provider,
+            ep.provider_id.as_deref(),
+            &ep.remote_ids,
+        )
+        .await?;
+
+        // Stills are artwork variants too — one idempotent row per
+        // (item, kind, url) so the image cache can serve Next-Up backdrops.
+        replacement::checkpoint()?;
+        if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
+            let still_image = ProviderImage::new(still, "still");
+            self.insert_images(
+                TableName::MediaItemImages,
+                "media_item_id",
+                item_id.as_str(),
+                &metadata.provider,
+                std::slice::from_ref(&still_image),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// Reconcile provider-only episode gaps after every episode chunk has
@@ -577,16 +627,11 @@ impl WriteActor {
 
         // Persist the provider-only episode gaps; Media Health combines this with
         // the live count of local episodes lacking metadata.
-        let mut provider_gaps: Vec<(i64, i64, Option<String>)> = Vec::new();
+        let mut provider_gaps = Vec::new();
         for s in &metadata.seasons {
             for ep in &s.episodes {
                 if !local_episodes.contains_key(&(ep.season_number, ep.episode_number)) {
-                    provider_gaps.push((ep.season_number, ep.episode_number, ep.name.clone()));
-                    tracing::warn!(
-                        season = ep.season_number,
-                        episode = ep.episode_number,
-                        "show enrichment: no local episode file for provider episode — skipped (D3)"
-                    );
+                    provider_gaps.push(ep);
                 }
             }
         }
@@ -618,23 +663,32 @@ impl WriteActor {
             .bind(show_id.as_str())
             .execute(&mut self.conn)
             .await?;
-        for (season_number, episode_number, name) in &provider_gaps {
-            sqlx::query(
+        if !provider_gaps.is_empty() {
+            tracing::warn!(%show_id, count = provider_gaps.len(), "show enrichment: provider episodes without a local file (D3)");
+        }
+        for batch in provider_gaps.chunks(500) {
+            replacement::checkpoint()?;
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT INTO show_provider_episode_gaps \
-                     (show_id, season_number, episode_number, name, provider, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-                 ON CONFLICT(show_id, season_number, episode_number) DO UPDATE SET \
+                     (show_id, season_number, episode_number, name, provider, updated_at) ",
+            );
+            query.push_values(batch, |mut row, ep| {
+                row.push_bind(&show_id)
+                    .push_bind(ep.season_number)
+                    .push_bind(ep.episode_number)
+                    .push_bind(ep.name.as_deref())
+                    .push_bind(non_empty(metadata.provider.as_str()))
+                    .push_bind(now);
+            });
+            query
+                .push(
+                    " ON CONFLICT(show_id, season_number, episode_number) DO UPDATE SET \
                      name = excluded.name, provider = excluded.provider, \
                      updated_at = excluded.updated_at",
-            )
-            .bind(show_id.as_str())
-            .bind(*season_number)
-            .bind(*episode_number)
-            .bind(name.as_deref())
-            .bind(non_empty(metadata.provider.as_str()))
-            .bind(now)
-            .execute(&mut self.conn)
-            .await?;
+                )
+                .build()
+                .execute(&mut self.conn)
+                .await?;
         }
 
         Ok(provider_gaps.len() as u64)
@@ -645,10 +699,14 @@ impl WriteActor {
         show_id: &ShowId,
         library_id: &LibraryId,
         episodes: &[&ProviderEpisode],
-    ) -> Result<std::collections::HashMap<(i64, i64), ItemId>, WriteError> {
+    ) -> Result<std::collections::HashMap<(i64, i64), LocalEpisode>, WriteError> {
         let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "SELECT ts.season_number, mi.episode_number, mi.id \
+            "SELECT ts.season_number, mi.episode_number, mi.id, mi.path, mi.season_id, \
+             CASE WHEN mm.provider = 'user' AND mm.needs_review = 0 AND mm.provider_id IS NULL \
+             THEN NOT EXISTS (SELECT 1 FROM provider_ids p \
+                 WHERE p.entity_type = 'episode' AND p.entity_id = mi.id) ELSE 0 END AS unbound_user_title \
              FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE ts.show_id = ",
         );
         query.push_bind(show_id.as_str());
@@ -668,13 +726,11 @@ impl WriteActor {
             query.push(")");
         }
         query.push(")");
-        let rows: Vec<(i64, i64, String)> = query.build_query_as().fetch_all(conn).await?;
-        rows.into_iter()
-            .map(|(s, e, id): (i64, i64, String)| {
-                let item_id = ItemId::parse_str(&id)?;
-                Ok::<_, WriteError>(((s, e), item_id))
-            })
-            .collect()
+        let rows: Vec<LocalEpisode> = query.build_query_as().fetch_all(conn).await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ((row.season_number, row.episode_number), row))
+            .collect())
     }
 
     async fn local_show_episodes(
@@ -736,6 +792,7 @@ impl WriteActor {
                             metadata,
                             &std::mem::take(&mut chunk),
                             refresh,
+                            None,
                         )
                         .await?;
                 }
@@ -749,6 +806,7 @@ impl WriteActor {
                     metadata,
                     &chunk,
                     refresh,
+                    None,
                 )
                 .await?;
         }
@@ -785,19 +843,18 @@ impl WriteActor {
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, provider, \
                   air_date, still_url, vote_average, vote_count, absolute_number, \
-                  finale_type, production_code, episode_type, needs_review, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) \
+                  finale_type, production_code, episode_type, needs_review, created_at, updated_at, provider_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?21) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
                  title=excluded.title, year=excluded.year, runtime=excluded.runtime, \
                  overview=excluded.overview, poster_url=excluded.poster_url, \
-                 provider=excluded.provider, needs_review=excluded.needs_review, \
+                 provider=excluded.provider, provider_id=excluded.provider_id, needs_review=excluded.needs_review, \
                  air_date=excluded.air_date, \
                  still_url=excluded.still_url, vote_average=excluded.vote_average, \
                  vote_count=excluded.vote_count, absolute_number=excluded.absolute_number, \
                  finale_type=excluded.finale_type, production_code=excluded.production_code, \
                  episode_type=excluded.episode_type, updated_at=excluded.updated_at \
-                 WHERE needs_review = 1 OR provider = 'fallback' \
-                    OR (?20 AND (provider IS NULL OR provider <> 'nfo'))",
+                 WHERE provider IS NOT 'nfo' AND (needs_review = 1 OR provider = 'fallback' OR ?20)",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id)
@@ -821,6 +878,7 @@ impl WriteActor {
         .bind(now)
         .bind(now)
         .bind(refresh)
+        .bind(ep.provider_id.as_deref())
         .execute(conn)
         .await?;
         Ok(r.rows_affected() > 0)
@@ -974,7 +1032,10 @@ impl WriteActor {
         .await?;
         let rows_affected = r.rows_affected();
         result.items_written = if refresh { rows_affected } else { 1 };
-        if refresh && rows_affected == 0 {
+        // A rejected NFO takeover cannot attach its dependencies to a
+        // different verified identity. Same-provider gap filling stays additive.
+        if rows_affected == 0 && (refresh || metadata.provider == "nfo") {
+            result.items_written = 0;
             return Ok(result);
         }
 

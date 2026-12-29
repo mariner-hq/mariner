@@ -58,7 +58,7 @@ impl ItunesProvider {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_mock_base(client: HttpClient, base_url: String) -> Self {
         Self { client, base_url }
     }
@@ -191,9 +191,14 @@ impl MatchProvider for ItunesProvider {
             .next()
             .ok_or_else(|| ProviderError::NotFound(format!("iTunes album not found: {id}")))?;
 
+        // https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/UnderstandingSearchResults.html
+        super::verify_response_id(id, result.collection_id, true)?;
         let title = result
             .collection_name
-            .unwrap_or_else(|| "Unknown Album".into());
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                ProviderError::ProviderFailure("missing iTunes collection title".into())
+            })?;
 
         let poster_url = result.artwork_url.as_deref().map(Self::poster_url);
 

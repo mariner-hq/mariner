@@ -133,6 +133,7 @@ impl WriteActor {
         item_id: ItemId,
         metadata: &ProviderMetadata,
         parsed: &ParsedFilename,
+        track_number: Option<i64>,
     ) -> Result<(), WriteError> {
         let artist_name: Option<String> = metadata
             .artist_credits
@@ -236,7 +237,7 @@ impl WriteActor {
             }
         };
 
-        if let Some(track_number) = parsed.track_number {
+        if let Some(track_number) = track_number {
             let now = crate::util::now_secs()
                 .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
             // Inlined: the actor doesn't create nested transactions.
@@ -269,7 +270,16 @@ impl WriteActor {
         )
         .await?;
 
-        if genres.is_empty() {
+        self.insert_genres(&[item_id], provider, genres).await
+    }
+
+    pub(super) async fn insert_genres(
+        &mut self,
+        items: &[ItemId],
+        provider: &str,
+        genres: &[ProviderGenre],
+    ) -> Result<(), WriteError> {
+        if genres.is_empty() || items.is_empty() {
             return Ok(());
         }
 
@@ -289,18 +299,25 @@ impl WriteActor {
             .collect();
         let genre_ids = self.reconcile_genres(provider, &members).await?;
 
-        // Tag the item in a single multi-row statement.
-        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_genres \
+        for batch in items.chunks((4000 / genres.len()).max(1)) {
+            replacement::checkpoint()?;
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT OR IGNORE INTO media_item_genres \
                  (id, media_item_id, genre_id, created_at) ",
-        );
-        qb.push_values(genre_ids.iter(), |mut b, genre_id| {
-            b.push_bind(MediaItemGenreId::new())
-                .push_bind(item_id.clone())
-                .push_bind(genre_id.clone())
-                .push_bind(now);
-        });
-        qb.build().execute(&mut self.conn).await?;
+            );
+            qb.push_values(
+                batch
+                    .iter()
+                    .flat_map(|id| std::iter::repeat(id).zip(&genre_ids)),
+                |mut b, (item_id, genre_id)| {
+                    b.push_bind(MediaItemGenreId::new())
+                        .push_bind(item_id)
+                        .push_bind(genre_id)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
 
         Ok(())
     }
@@ -320,7 +337,16 @@ impl WriteActor {
         )
         .await?;
 
-        if cast.is_empty() {
+        self.insert_cast(&[item_id], provider, cast).await
+    }
+
+    pub(super) async fn insert_cast(
+        &mut self,
+        items: &[ItemId],
+        provider: &str,
+        cast: &[ProviderCastMember],
+    ) -> Result<(), WriteError> {
+        if cast.is_empty() || items.is_empty() {
             return Ok(());
         }
 
@@ -341,24 +367,30 @@ impl WriteActor {
             .collect();
         let person_ids = self.reconcile_people(provider, &members).await?;
 
-        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_cast \
+        for batch in items.chunks((4000 / cast.len()).max(1)) {
+            replacement::checkpoint()?;
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT OR IGNORE INTO media_item_cast \
                  (id, media_item_id, person_id, character_name, billing_order, created_at) ",
-        );
-        qb.push_values(
-            cast.iter().zip(&person_ids),
-            |mut b, (member, person_id)| {
-                b.push_bind(MediaItemCastId::new())
-                    .push_bind(item_id.clone())
-                    .push_bind(person_id.clone())
-                    .push_bind(member.character.clone())
-                    .push_bind(member.order)
-                    .push_bind(now);
-            },
-        );
-        qb.build().execute(&mut self.conn).await?;
+            );
+            qb.push_values(
+                batch
+                    .iter()
+                    .flat_map(|id| std::iter::repeat(id).zip(cast.iter().zip(&person_ids))),
+                |mut b, (item_id, (member, person_id))| {
+                    b.push_bind(MediaItemCastId::new())
+                        .push_bind(item_id)
+                        .push_bind(person_id)
+                        .push_bind(member.character.as_deref())
+                        .push_bind(member.order)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
 
         for (member, person_id) in cast.iter().zip(&person_ids) {
+            replacement::checkpoint()?;
             if !member.translations.is_empty() {
                 self.replace_person_translations(
                     person_id.as_str(),
@@ -385,7 +417,16 @@ impl WriteActor {
         )
         .await?;
 
-        if crew.is_empty() {
+        self.insert_crew(&[item_id], provider, crew).await
+    }
+
+    pub(super) async fn insert_crew(
+        &mut self,
+        items: &[ItemId],
+        provider: &str,
+        crew: &[ProviderCrewMember],
+    ) -> Result<(), WriteError> {
+        if crew.is_empty() || items.is_empty() {
             return Ok(());
         }
 
@@ -405,23 +446,29 @@ impl WriteActor {
             .collect();
         let person_ids = self.reconcile_people(provider, &members).await?;
 
-        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_crew \
+        for batch in items.chunks((4000 / crew.len()).max(1)) {
+            replacement::checkpoint()?;
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT OR IGNORE INTO media_item_crew \
                  (id, media_item_id, person_id, job, created_at) ",
-        );
-        qb.push_values(
-            crew.iter().zip(&person_ids),
-            |mut b, (member, person_id)| {
-                b.push_bind(MediaItemCrewId::new())
-                    .push_bind(item_id.clone())
-                    .push_bind(person_id.clone())
-                    .push_bind(member.job.clone())
-                    .push_bind(now);
-            },
-        );
-        qb.build().execute(&mut self.conn).await?;
+            );
+            qb.push_values(
+                batch
+                    .iter()
+                    .flat_map(|id| std::iter::repeat(id).zip(crew.iter().zip(&person_ids))),
+                |mut b, (item_id, (member, person_id))| {
+                    b.push_bind(MediaItemCrewId::new())
+                        .push_bind(item_id)
+                        .push_bind(person_id)
+                        .push_bind(&member.job)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
 
         for (member, person_id) in crew.iter().zip(&person_ids) {
+            replacement::checkpoint()?;
             if !member.translations.is_empty() {
                 self.replace_person_translations(
                     person_id.as_str(),
@@ -473,6 +520,7 @@ impl WriteActor {
         let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
 
         for (i, (name, pid, image, remote_ids)) in members.iter().enumerate() {
+            replacement::checkpoint()?;
             let key: String = match pid {
                 Some(p) => (*p).to_owned(),
                 // Unkeyed member: the batch index keeps the key unique here but
@@ -660,6 +708,7 @@ impl WriteActor {
         let mut new_rows: Vec<(GenreId, String, String)> = Vec::new();
 
         for (name, gid, remote_ids, canonical_key_hint) in genres {
+            replacement::checkpoint()?;
             let mut candidates: Vec<(String, String)> = Vec::new();
             if let Some(g) = gid {
                 candidates.push((provider.to_ascii_lowercase(), (*g).to_owned()));
@@ -752,6 +801,7 @@ impl WriteActor {
         let mut new_rows: Vec<(CompanyId, String, Option<String>, Option<String>)> = Vec::new();
 
         for (name, cid, slug) in companies {
+            replacement::checkpoint()?;
             let key: String = match cid {
                 Some(c) => (*c).to_owned(),
                 None => (*name).to_owned(),
@@ -830,7 +880,16 @@ impl WriteActor {
         )
         .await?;
 
-        if companies.is_empty() {
+        self.insert_companies(&[item_id], provider, companies).await
+    }
+
+    pub(super) async fn insert_companies(
+        &mut self,
+        items: &[ItemId],
+        provider: &str,
+        companies: &[ProviderCompany],
+    ) -> Result<(), WriteError> {
+        if companies.is_empty() || items.is_empty() {
             return Ok(());
         }
 
@@ -843,17 +902,25 @@ impl WriteActor {
             .collect();
         let company_ids = self.reconcile_companies(provider, &members).await?;
 
-        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "INSERT OR IGNORE INTO media_item_companies \
+        for batch in items.chunks((4000 / companies.len()).max(1)) {
+            replacement::checkpoint()?;
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT OR IGNORE INTO media_item_companies \
                  (id, media_item_id, company_id, created_at) ",
-        );
-        qb.push_values(company_ids.iter(), |mut b, company_id| {
-            b.push_bind(MediaItemCompanyId::new())
-                .push_bind(item_id.clone())
-                .push_bind(company_id.clone())
-                .push_bind(now);
-        });
-        qb.build().execute(&mut self.conn).await?;
+            );
+            qb.push_values(
+                batch
+                    .iter()
+                    .flat_map(|id| std::iter::repeat(id).zip(&company_ids)),
+                |mut b, (item_id, company_id)| {
+                    b.push_bind(MediaItemCompanyId::new())
+                        .push_bind(item_id)
+                        .push_bind(company_id)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
 
         Ok(())
     }

@@ -65,7 +65,6 @@ struct MbArtistCredit {
 /// entries with an MBID, name, and vote count).
 #[derive(Debug, Deserialize)]
 struct MbReleaseGroupDetail {
-    #[allow(dead_code)]
     id: String,
     #[serde(default)]
     title: Option<String>,
@@ -119,7 +118,7 @@ pub struct MusicBrainzProvider {
     /// Shared with the gateway through [`ProviderPacerRegistry`].
     pacer: Arc<RateLimiter>,
     /// Override API base URL — used in tests with a mock server.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     base_url: Option<String>,
 }
 
@@ -143,7 +142,7 @@ impl MusicBrainzProvider {
         Ok(Self {
             client,
             pacer: pacers.register("musicbrainz", &Self::rate_limit_config()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-utils"))]
             base_url: None,
         })
     }
@@ -152,13 +151,13 @@ impl MusicBrainzProvider {
         Self {
             client,
             pacer: pacers.register("musicbrainz", &Self::rate_limit_config()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-utils"))]
             base_url: None,
         }
     }
 
     /// Create a `MusicBrainzProvider` pointed at a mock server URL — test only.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_mock_base(
         client: HttpClient,
         base_url: String,
@@ -172,7 +171,7 @@ impl MusicBrainzProvider {
     }
 
     fn api_base(&self) -> &str {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-utils"))]
         if let Some(ref url) = self.base_url {
             return url;
         }
@@ -327,10 +326,18 @@ impl MatchProvider for MusicBrainzProvider {
                 other => other,
             })?;
 
-        let title = Self::build_title(
-            detail.title.as_deref().unwrap_or_default(),
-            &detail.artist_credit,
-        );
+        // https://musicbrainz.org/doc/MusicBrainz_API/Examples#Release_Group
+        if detail.id != mbid {
+            return Err(ProviderError::ProviderFailure(
+                "mismatched release group id".into(),
+            ));
+        }
+        let title = detail
+            .title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| ProviderError::ProviderFailure("missing release group title".into()))?;
+        let title = Self::build_title(title, &detail.artist_credit);
         let year = Self::parse_year(detail.first_release_date.as_deref());
 
         let (vote_average, vote_count) = match detail.rating {

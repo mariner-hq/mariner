@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "@/lib/utils";
+import { ArtSourceContext } from "@/components/ui/art-source";
 
 /** Stable setter so a hover re-renders the ambient layer, not every card. */
 const PosterHoverSetterContext = createContext<(src: string | null) => void>(() => {});
@@ -47,6 +48,12 @@ const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAE
 
 /** Decorative blurred, low-opacity echo of the pinned/hovered poster's colors. */
 function PosterAmbient({ src }: { src: string | null }) {
+  const resolve = useContext(ArtSourceContext);
+  const url = src ? resolve(src) : null;
+  return <AmbientImage key={url} src={url} />;
+}
+
+function AmbientImage({ src }: { src: string | null }) {
   const [errored, setErrored] = useState(false);
   // A failed art URL must not stick: a new poster tries again, or the broken
   // glyph would leak into the wash at 15% opacity.

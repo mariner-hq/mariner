@@ -174,12 +174,25 @@ pub struct ShowEpisodeRef {
     pub episode_index: usize,
 }
 
+/// File ownership inspected outside the writer. Compare the same file and
+/// coordinates inside its transaction before applying a provider snapshot.
+#[derive(Clone, Debug)]
+pub struct CheckedEpisode {
+    pub path: String,
+    pub season_id: Option<crate::SeasonId>,
+    pub number: Option<i64>,
+    pub protected: bool,
+}
+
+pub type CheckedEpisodes = std::collections::HashMap<ItemId, CheckedEpisode>;
+
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
 /// Both lanes are bounded and producers await the send, so a scan burst applies
 /// backpressure instead of growing memory without bound.
 #[derive(Clone, Debug)]
 pub struct WriteActorHandle {
+    matches: match_ticket::ActiveMatches,
     high_prio: mpsc::Sender<WriteCommand>,
     low_prio: mpsc::Sender<WriteCommand>,
     shutdown: CancellationToken,
@@ -190,6 +203,11 @@ const HIGH_PRIORITY_CAPACITY: usize = 1_024;
 const LOW_PRIORITY_CAPACITY: usize = 8_192;
 
 impl WriteActorHandle {
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn queued_low_writes(&self) -> usize {
+        self.low_prio.max_capacity() - self.low_prio.capacity()
+    }
+
     pub async fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
         tokio::select! {
             biased;
@@ -425,6 +443,19 @@ impl WriteActorHandle {
         metadata: ProviderMetadata,
         refresh: bool,
     ) -> Result<EnrichShowFullResult, WriteError> {
+        self.enrich_checked_show(show_id, library_id, metadata, refresh, None)
+            .await
+    }
+
+    pub async fn enrich_checked_show(
+        &self,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        refresh: bool,
+        checked: Option<CheckedEpisodes>,
+    ) -> Result<EnrichShowFullResult, WriteError> {
+        let checked = checked.map(Arc::new);
         let metadata = Arc::new(metadata);
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::EnrichShowStart {
@@ -454,6 +485,7 @@ impl WriteActorHandle {
                             &metadata,
                             std::mem::take(&mut chunk),
                             refresh,
+                            checked.as_ref().map(Arc::clone),
                         )
                         .await?;
                 }
@@ -461,7 +493,7 @@ impl WriteActorHandle {
         }
         if !chunk.is_empty() {
             result.episodes_written += self
-                .write_show_episode_chunk(&show_id, &library_id, &metadata, chunk, refresh)
+                .write_show_episode_chunk(&show_id, &library_id, &metadata, chunk, refresh, checked)
                 .await?;
         }
         let (tx, rx) = oneshot::channel();
@@ -483,6 +515,7 @@ impl WriteActorHandle {
         metadata: &Arc<ProviderMetadata>,
         episodes: Vec<ShowEpisodeRef>,
         refresh: bool,
+        checked: Option<Arc<CheckedEpisodes>>,
     ) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::EnrichShowEpisodes {
@@ -491,6 +524,7 @@ impl WriteActorHandle {
             metadata: Arc::clone(metadata),
             episodes,
             refresh,
+            checked,
             reply: tx,
         })
         .await?;
@@ -513,6 +547,30 @@ pub struct ResolveDuplicatesWrite {
 /// Every write intent in the application.
 #[allow(clippy::large_enum_variant)]
 pub enum WriteCommand {
+    MaterializeArtwork {
+        table: TableName,
+        subject_id: String,
+        image_id: ImageId,
+        kind: String,
+        url: String,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    ReplaceShowMatch {
+        lease: MatchLease,
+        show_id: ShowId,
+        library_id: LibraryId,
+        metadata: ProviderMetadata,
+        checked: CheckedEpisodes,
+        reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
+    },
+    ReplaceItemMatch {
+        lease: MatchLease,
+        item: crate::models::media_item::MediaItemWithLibrary,
+        metadata: ProviderMetadata,
+        parsed: Option<ParsedFilename>,
+        library_type: LibraryType,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     EnrichItem {
         item_id: ItemId,
         library_id: LibraryId,
@@ -541,6 +599,7 @@ pub enum WriteCommand {
     /// [`WriteActorHandle::enrich_show_full`] so the actor can run pending
     /// high-priority commands between chunks.
     EnrichShowEpisodes {
+        checked: Option<Arc<CheckedEpisodes>>,
         show_id: ShowId,
         library_id: LibraryId,
         metadata: Arc<ProviderMetadata>,
@@ -857,7 +916,9 @@ impl WriteCommand {
     /// the actor checks the high-priority lane after every one of them.
     fn is_exclusive_background(&self) -> bool {
         match self {
-            WriteCommand::EnrichShowStart { .. }
+            WriteCommand::ReplaceShowMatch { .. }
+            | WriteCommand::ReplaceItemMatch { .. }
+            | WriteCommand::EnrichShowStart { .. }
             | WriteCommand::EnrichShowEpisodes { .. }
             | WriteCommand::EnrichShowFinish { .. } => true,
             #[cfg(any(test, feature = "test-utils"))]
@@ -1041,6 +1102,8 @@ type ScaffoldMap = std::collections::HashMap<(String, i64), SeasonId>;
 /// episode-heavy show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnrichShowFullResult {
+    /// Captured before commit for explicit Apply only.
+    pub remaining: crate::models::ShowMetadataGaps,
     pub shows_updated: u64,
     pub seasons_updated: u64,
     pub episodes_written: u64,
@@ -1157,6 +1220,7 @@ impl WriteActor {
         let health = WriteHealth::initial();
 
         let handle = WriteActorHandle {
+            matches: Default::default(),
             high_prio: high_tx,
             low_prio: low_tx,
             shutdown: shutdown.clone(),
@@ -1367,7 +1431,15 @@ impl WriteActor {
 
         match result {
             Ok(Ok(outcomes)) => {
-                for (cmd, r) in batch.into_iter().zip(outcomes) {
+                for (mut cmd, r) in batch.into_iter().zip(outcomes) {
+                    // The actor owns the fence until commit, including when
+                    // the caller times out or drops its reply channel.
+                    if r.is_ok()
+                        && let WriteCommand::ReplaceShowMatch { lease, .. }
+                        | WriteCommand::ReplaceItemMatch { lease, .. } = &mut cmd
+                    {
+                        lease.supersede();
+                    }
                     match r {
                         Ok(CommandOutcome::Rows(rows)) => Self::reply_ok(cmd, rows),
                         Ok(CommandOutcome::Playback(state)) => {
@@ -1456,6 +1528,41 @@ impl WriteActor {
                 )
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::MaterializeArtwork {
+                table,
+                subject_id,
+                image_id,
+                kind,
+                url,
+                ..
+            } => self
+                .materialize_artwork(*table, subject_id, image_id, kind, url)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::ReplaceShowMatch {
+                show_id,
+                library_id,
+                metadata,
+                checked,
+                ..
+            } => replacement::within_budget(
+                self.command_timeout,
+                self.replace_show_match(show_id, library_id, metadata, checked),
+            )
+            .await
+            .map(CommandOutcome::EnrichShow),
+            WriteCommand::ReplaceItemMatch {
+                item,
+                metadata,
+                parsed,
+                library_type,
+                ..
+            } => replacement::within_budget(
+                self.command_timeout,
+                self.replace_item_match(item, metadata, parsed.as_ref(), library_type),
+            )
+            .await
+            .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::EnrichShow {
                 show_id, metadata, ..
             } => self
@@ -1472,6 +1579,7 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::EnrichShow),
             WriteCommand::EnrichShowEpisodes {
+                checked,
                 show_id,
                 library_id,
                 metadata,
@@ -1485,6 +1593,7 @@ impl WriteActor {
                     metadata.as_ref(),
                     episodes,
                     *refresh,
+                    checked.as_deref(),
                 )
                 .await
                 .map(CommandOutcome::Rows),
@@ -1938,11 +2047,14 @@ impl WriteActor {
     fn extract_reply(cmd: WriteCommand) -> ReplyChannel {
         match cmd {
             WriteCommand::ScaffoldTvHierarchy { reply, .. } => ReplyChannel::Scaffold(reply),
-            WriteCommand::EnrichShowStart { reply, .. } => ReplyChannel::EnrichShow(reply),
+            WriteCommand::ReplaceShowMatch { reply, .. }
+            | WriteCommand::EnrichShowStart { reply, .. } => ReplyChannel::EnrichShow(reply),
             WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
             WriteCommand::InsertBatch { reply, .. } => ReplyChannel::Inserted(reply),
             WriteCommand::UpsertPlaybackState { reply, .. } => ReplyChannel::Playback(reply),
-            WriteCommand::EnrichItem { reply, .. }
+            WriteCommand::MaterializeArtwork { reply, .. }
+            | WriteCommand::ReplaceItemMatch { reply, .. }
+            | WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::EnrichShowEpisodes { reply, .. }
             | WriteCommand::EnrichShowFinish { reply, .. }
@@ -2000,9 +2112,12 @@ mod linkage;
 mod localized;
 mod maintenance;
 mod markers;
+mod match_ticket;
+pub use match_ticket::{MatchLease, MatchTicket};
 mod playback;
 mod probe;
 mod refresh_state;
+mod replacement;
 mod scores;
 mod sessions;
 

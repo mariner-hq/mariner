@@ -475,6 +475,20 @@ pub async fn show_metadata_gaps(
     show_id: &ShowId,
     path_limit: i64,
 ) -> Result<ShowMetadataGaps, ModelError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    show_metadata_gaps_on(&mut conn, show_id, path_limit).await
+}
+
+pub const APPLY_GAPS_PATH_LIMIT: i64 = 20;
+
+pub(crate) async fn show_metadata_gaps_on(
+    conn: &mut sqlx::SqliteConnection,
+    show_id: &ShowId,
+    path_limit: i64,
+) -> Result<ShowMetadataGaps, ModelError> {
     struct ShowGapCounts {
         poster_missing: i64,
         incomplete: i64,
@@ -492,7 +506,7 @@ pub async fn show_metadata_gaps(
                          OR mm.needs_review = 1)) AS \"incomplete!: i64\"",
         show_id
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let paths: Vec<String> = sqlx::query_scalar!(
@@ -508,7 +522,7 @@ pub async fn show_metadata_gaps(
         show_id,
         path_limit
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(ShowMetadataGaps {

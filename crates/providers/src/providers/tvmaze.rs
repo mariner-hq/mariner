@@ -2,7 +2,11 @@
 //! `/shows/{id}/{seasons,episodes,cast,images}`, and `/shows/{id}/akas`;
 //! response examples and limits: <https://www.tvmaze.com/api>.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use mariner_types::LibraryType;
@@ -34,6 +38,15 @@ pub struct TvmazeProvider {
 }
 
 impl TvmazeProvider {
+    #[cfg(feature = "test-utils")]
+    pub fn for_test_server(base: String) -> Self {
+        Self {
+            base,
+            client: crate::http_client::build_test_http_client(),
+            pacer: Arc::new(RateLimiter::new(&LIMIT)),
+        }
+    }
+
     pub fn new(pacers: &ProviderPacerRegistry) -> Result<Self, ProviderError> {
         Ok(Self {
             client: build_http_client()?,
@@ -70,9 +83,11 @@ impl TvmazeProvider {
         &self,
         id: u64,
         resource: &str,
+        replacement: bool,
     ) -> Result<Vec<T>, ProviderError> {
         match self.get(&format!("/shows/{id}/{resource}")).await {
             Err(error @ ProviderError::RateLimited(_)) => Err(error),
+            Err(error) if replacement => Err(error),
             Err(error) => {
                 tracing::warn!(id, resource, %error, "TVmaze show supplement unavailable");
                 Ok(Vec::new())
@@ -157,16 +172,52 @@ impl MatchProvider for TvmazeProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, false).await
+    }
+
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        _language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.details(provider_id, true).await
+    }
+}
+
+impl TvmazeProvider {
+    async fn details(
+        &self,
+        provider_id: &str,
+        replacement: bool,
+    ) -> Result<ProviderMetadata, ProviderError> {
         let id = provider_id
             .parse::<u64>()
             .map_err(|_| ProviderError::NotFound(provider_id.into()))?;
-        let show: Show = self.get(&format!("/shows/{id}")).await?;
-        let seasons = seasons(
-            self.extras(id, "seasons").await?,
-            self.extras(id, "episodes").await?,
-        );
+        // https://www.tvmaze.com/api#embedding and
+        // https://api.tvmaze.com/shows/526?embed=seasons
+        // A second season index catches a whole season omitted from both lists.
+        let embed = if replacement { "?embed=seasons" } else { "" };
+        let show: Show = self.get(&format!("/shows/{id}{embed}")).await?;
+        if replacement && show.id != id {
+            return Err(ProviderError::ProviderFailure(
+                "mismatched TVmaze show id".into(),
+            ));
+        }
+        let rows = self.extras::<Season>(id, "seasons", replacement).await?;
+        // https://www.tvmaze.com/api#show-episode-list excludes specials by default.
+        let resource = if replacement {
+            "episodes?specials=1"
+        } else {
+            "episodes"
+        };
+        let episodes = self.extras::<Episode>(id, resource, replacement).await?;
+        if replacement {
+            self.verify_inventory(&rows, &episodes, show.embedded)
+                .await?;
+        }
+        let seasons = seasons(rows, episodes, replacement);
         let cast = self
-            .extras::<Credit>(id, "cast")
+            .extras::<Credit>(id, "cast", replacement)
             .await?
             .into_iter()
             .enumerate()
@@ -181,7 +232,7 @@ impl MatchProvider for TvmazeProvider {
                 translations: vec![],
             })
             .collect();
-        let mut artwork = self.extras::<Artwork>(id, "images").await?;
+        let mut artwork = self.extras::<Artwork>(id, "images", replacement).await?;
         artwork.sort_by_key(|image| !image.main);
         let images: Vec<_> = artwork
             .into_iter()
@@ -241,6 +292,62 @@ impl MatchProvider for TvmazeProvider {
             ..Default::default()
         })
     }
+    // https://www.tvmaze.com/api#season-episode-list includes specials.
+    // episodeOrder is an ordering hint, not an authoritative inventory.
+    async fn verify_inventory(
+        &self,
+        seasons: &[Season],
+        episodes: &[Episode],
+        embedded: Option<Embedded>,
+    ) -> Result<(), ProviderError> {
+        let invalid =
+            || ProviderError::ProviderFailure("ambiguous TVmaze episode inventory".into());
+        let mut parents = BTreeMap::new();
+        let mut inventory = crate::inventory::Inventory::new(NAME);
+        for season in seasons {
+            inventory
+                .season(season.number, Some(&season.id.to_string()), &[])
+                .map_err(|_| invalid())?;
+            parents.insert(season.number, Vec::new());
+        }
+        for ep in episodes {
+            if ep.number.is_none() && !ep.is_special() {
+                return Err(invalid());
+            }
+            inventory
+                .episode(ep.season, ep.number, Some(&ep.id.to_string()), &[])
+                .map_err(|_| invalid())?;
+            parents.get_mut(&ep.season).ok_or_else(invalid)?.push(ep);
+        }
+        let embedded = embedded.and_then(|e| e.seasons).ok_or_else(invalid)?;
+        let mut index: HashSet<_> = seasons.iter().map(|s| (s.id, s.number)).collect();
+        if embedded.len() != index.len()
+            || embedded.iter().any(|s| !index.remove(&(s.id, s.number)))
+        {
+            return Err(ProviderError::ProviderFailure(
+                "contradictory TVmaze season index".into(),
+            ));
+        }
+        // Even an exact order match can hide a truncated list. Verify every
+        // season while still in paced preparation, before writer admission.
+        for season in seasons {
+            let rows = &parents[&season.number];
+            let independent: Vec<Episode> = self
+                .get(&format!("/seasons/{}/episodes", season.id))
+                .await?;
+            let mut expected: HashSet<_> = rows.iter().map(|ep| ep.identity()).collect();
+            if independent.len() != expected.len()
+                || independent
+                    .iter()
+                    .any(|ep| !expected.remove(&ep.identity()))
+            {
+                return Err(ProviderError::ProviderFailure(
+                    "contradictory TVmaze season inventory".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn year(date: &Option<String>) -> Option<i64> {
@@ -266,16 +373,18 @@ fn overview(summary: Option<String>) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
+fn seasons(rows: Vec<Season>, episodes: Vec<Episode>, replacement: bool) -> Vec<ProviderSeason> {
     let mut by_number = BTreeMap::new();
     for row in rows {
         by_number.insert(
             row.number,
             ProviderSeason {
                 season_number: row.number,
+                // Preserve the scan hint, but do not present it as an exact
+                // count to the replacement gateway after verification.
+                episode_count: if replacement { None } else { row.episode_order },
                 provider_id: Some(row.id.to_string()),
                 name: row.name.filter(|name| !name.trim().is_empty()),
-                episode_count: row.episode_order,
                 overview: overview(row.summary),
                 poster_url: row.image.and_then(Image::url),
                 year: year(&row.premiere_date),
@@ -285,13 +394,18 @@ fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
         );
     }
     for ep in episodes {
-        let Some(number) = ep.number else { continue };
         let season = by_number
             .entry(ep.season)
             .or_insert_with(|| ProviderSeason {
                 season_number: ep.season,
                 ..Default::default()
             });
+        let Some(number) = ep.number else {
+            if ep.is_special() {
+                season.unnumbered_special_ids.push(ep.id.to_string());
+            }
+            continue;
+        };
         season.episodes.push(ProviderEpisode {
             season_number: ep.season,
             episode_number: number,
@@ -339,6 +453,8 @@ struct Hit {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Show {
+    #[serde(rename = "_embedded")]
+    embedded: Option<Embedded>,
     id: u64,
     name: String,
     premiered: Option<String>,
@@ -352,6 +468,11 @@ struct Show {
     rating: Option<Rating>,
     #[serde(default)]
     genres: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Embedded {
+    seasons: Option<Vec<Season>>,
 }
 
 #[derive(Deserialize)]
@@ -401,6 +522,20 @@ struct Episode {
     summary: Option<String>,
     rating: Option<Rating>,
     r#type: Option<String>,
+}
+
+impl Episode {
+    // https://api.tvmaze.com/shows/1292/episodes?specials=1 and
+    // https://api.tvmaze.com/shows/526/episodes?specials=1
+    fn is_special(&self) -> bool {
+        matches!(
+            self.r#type.as_deref(),
+            Some("significant_special" | "insignificant_special")
+        )
+    }
+    fn identity(&self) -> (u64, i64, Option<i64>, Option<&str>) {
+        (self.id, self.season, self.number, self.r#type.as_deref())
+    }
 }
 
 #[derive(Deserialize)]
@@ -602,6 +737,104 @@ mod tests {
             Some("Hello & bye")
         );
         assert_eq!(overview(Some("   ".into())), None);
+    }
+
+    #[tokio::test]
+    async fn replacement_includes_numbered_specials_without_inflating_regular_order() {
+        for number in [Some(2), None] {
+            let (server, provider, _) = setup().await;
+            for (resource, body) in [
+                (
+                    "/shows/1",
+                    json!({"id":1,"name":"Title","_embedded":{"seasons":[{"id":10,"number":1}]}}),
+                ),
+                (
+                    "/shows/1/seasons",
+                    json!([{"id":10,"number":1,"episodeOrder":1}]),
+                ),
+                ("/shows/1/cast", json!([])),
+                ("/shows/1/images", json!([])),
+            ] {
+                Mock::given(path(resource))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            let rows = json!([
+                {"id":1,"season":1,"number":1,"type":"regular"},
+                {"id":2,"season":1,"number":number,"type":"insignificant_special"}
+            ]);
+            Mock::given(path("/seasons/10/episodes"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&rows))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(path("/shows/1/episodes"))
+                .and(query_param("specials", "1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(rows))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let metadata = provider.fetch_replacement("1", "en").await.unwrap();
+            if number.is_none() {
+                assert_eq!(metadata.seasons[0].unnumbered_special_ids, ["2"]);
+                assert_eq!(metadata.seasons[0].episodes.len(), 1);
+            } else {
+                assert_eq!(metadata.seasons[0].episodes.len(), 2);
+                assert_eq!(
+                    metadata.seasons[0].episodes[1].provider_id.as_deref(),
+                    Some("2")
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn replacement_checks_raw_coordinates_before_grouping() {
+        for (seasons, episodes) in [
+            (
+                json!([{"id":10,"number":1},{"id":11,"number":1}]),
+                json!([]),
+            ),
+            (
+                json!([{"id":10,"number":1}]),
+                json!([{"id":2,"season":1,"number":null}]),
+            ),
+            (json!([]), json!([{"id":2,"season":1,"number":1}])),
+        ] {
+            let (server, provider, _) = setup().await;
+            for (resource, body) in [
+                ("/shows/1", json!({"id":1,"name":"Title"})),
+                ("/shows/1/seasons", seasons),
+                ("/shows/1/episodes", episodes),
+            ] {
+                Mock::given(path(resource))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            let error = provider.fetch_replacement("1", "en").await.unwrap_err();
+            assert!(error.to_string().contains("ambiguous TVmaze"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn replacement_rejects_an_unavailable_episode_list() {
+        let (server, provider, _) = setup().await;
+        Mock::given(path("/shows/1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":1,"name":"Title"})))
+            .mount(&server)
+            .await;
+        Mock::given(path("/shows/1/seasons"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(path("/shows/1/episodes"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        assert!(provider.fetch_replacement("1", "en").await.is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
     }
 
     #[tokio::test]

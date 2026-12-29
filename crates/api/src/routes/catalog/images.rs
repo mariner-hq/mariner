@@ -294,12 +294,14 @@ pub(crate) async fn respond(
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, content_type)
-                .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                // Kind routes retain their URL across provider corrections.
+                .header(header::CACHE_CONTROL, "private, no-cache")
                 .body(axum::body::Body::from(bytes))
                 .map_err(|e| ApiError::Internal(format!("image response failed to build: {e}")))
         }
         ImageResolution::Redirect(url) => Response::builder()
             .status(StatusCode::FOUND)
+            .header(header::CACHE_CONTROL, "private, no-cache")
             .header(header::LOCATION, url)
             .body(axum::body::Body::empty())
             .map_err(|e| ApiError::Internal(format!("redirect response failed to build: {e}"))),
@@ -568,6 +570,7 @@ mod tests {
 
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-cache");
         assert_eq!(
             res.headers()
                 .get(header::CONTENT_TYPE)

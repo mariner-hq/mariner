@@ -225,6 +225,9 @@ pub struct ProviderCrewMember {
 /// A TV season returned by a provider's series details.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProviderSeason {
+    /// Provider identities with no episode coordinate. Evidence for Apply's
+    /// local-special guard only; never included in the numbered slot map.
+    pub unnumbered_special_ids: Vec<String>,
     /// Season number (1-based).
     pub season_number: i64,
     pub episode_count: Option<i64>,

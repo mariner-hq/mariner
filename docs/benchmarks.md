@@ -627,3 +627,38 @@ never be served.
 - **Memory is healthy and explained:** ~43 MiB anon + reclaimable page cache; the
   "1 GB after playback" readings were remux-cache page cache + dashboard
   `rate[5m]` decay artifacts (resolved).
+
+## Atomic show Apply (2026-12-26)
+
+One local macOS arm64 debug run with 400 files, 5,000 provider episodes,
+translated titles and 15 cast members committed in 133.03 ms. Eight high-lane
+playback updates queued behind the selected replacement completed in
+133.41–133.42 ms from release of the test lock. The transaction inserted
+4,600 gaps in batches of at most 500. These timings exclude provider fetch
+and filesystem inspection. High-priority writes cannot interrupt the transaction.
+
+Reproduce with `cargo test -p mariner-db replacement_fences_file_drift -- --nocapture`.
+The separate 25 ms lock-contention case times out at `BEGIN IMMEDIATE`,
+before replacement executes. It verifies actor shutdown and preservation
+of the prior target, not rollback during commit.
+
+### Dense local inventory
+
+On the same local debug setup, inspecting the database rows and sidecar
+paths of 5,000 dotted files took 152.47 ms. Fifty exact NFO sidecars were
+protected. Replacing the other 4,950 episodes with translated titles, stills,
+scores and 15 cast members and reading back the gaps took 1.515 s. Eight
+queued playback updates completed by 1.516 s from lock release. File
+creation, fixture seeding and provider latency are excluded. A repeat with
+an explicit `BEGIN IMMEDIATE` test lock measured 127.38 ms inspection,
+1.393 s commit and 1.394 s through the last checkpoint. Both observations
+exceed a one-second command timeout; neither is an upper bound.
+
+With cooperative checkpoints enabled, the default-budget run measured
+128.70 ms inspection, 1.499 s commit and 1.500 s through the last queued
+checkpoint. The one-second regression uses a separate 400-file dense
+inventory and advances virtual time to 850 ms after 200 registry inserts.
+It verifies savepoint rollback, unchanged generation and a successful
+subsequent playback write. This is a correctness test, not a latency sample.
+
+Reproduce with `cargo test -p mariner-core dense_replacement_inspection -- --ignored --nocapture`.

@@ -114,9 +114,10 @@ struct TmdbCollection {
     id: Option<i64>,
 }
 
-/// Response for `/3/movie/{movie_id}`; the id is known from the URL path.
+/// Response for `/3/movie/{movie_id}`; verify the returned id on Apply.
 #[derive(Debug, Deserialize)]
 struct TmdbMovieDetail {
+    id: Option<i64>,
     belongs_to_collection: Option<TmdbCollection>,
     #[serde(default)]
     title: Option<String>,
@@ -171,9 +172,13 @@ struct TmdbMovieDetail {
     alternative_titles: Option<TmdbAlternativeTitles>,
 }
 
-/// Response for `/3/tv/{series_id}`; the id is known from the URL path.
+/// Response for `/3/tv/{series_id}`; verify the returned id on Apply.
 #[derive(Debug, Deserialize)]
 struct TmdbTvDetail {
+    // https://developer.themoviedb.org/reference/tv-series-details
+    id: Option<i64>,
+    number_of_seasons: Option<usize>,
+    number_of_episodes: Option<usize>,
     #[serde(default)]
     name: Option<String>,
     #[serde(rename = "original_name", default)]
@@ -203,7 +208,7 @@ struct TmdbTvDetail {
     #[serde(default)]
     genres: Vec<TmdbGenre>,
     #[serde(default)]
-    seasons: Vec<TmdbSeason>,
+    seasons: Option<Vec<TmdbSeason>>,
     #[serde(default)]
     credits: Option<TmdbCredits>,
     #[serde(default)]
@@ -423,12 +428,13 @@ struct TmdbEpisode {
 /// [`ProviderSeason::episodes`] and [`ProviderSeason::trailers`] is captured.
 #[derive(Debug, Deserialize)]
 struct TmdbSeasonDetail {
+    id: Option<i64>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     overview: Option<String>,
     #[serde(default)]
-    episodes: Vec<TmdbEpisode>,
+    episodes: Option<Vec<TmdbEpisode>>,
     /// `append_to_response=videos` — season-level trailers/clips.
     #[serde(default)]
     videos: Option<TmdbVideos>,
@@ -958,7 +964,11 @@ impl TmdbProvider {
         tmdb_id: &str,
         out: &mut Vec<ProviderTranslation>,
         base: TmdbBaseText<'_>,
-    ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
+        replacement: bool,
+    ) -> Result<
+        std::collections::HashMap<String, std::collections::HashMap<i64, String>>,
+        ProviderError,
+    > {
         let base_language = base.language.to_owned();
         sanitize_translations(
             out,
@@ -989,9 +999,11 @@ impl TmdbProvider {
                         ("append_to_response", "credits"),
                     ],
                 )
-                .await
-                .ok();
-            let Some(detail) = detail else { continue };
+                .await;
+            let Some(detail) = super::supplement(detail, replacement)? else {
+                continue;
+            };
+            super::verify_response_id(tmdb_id, detail.id, replacement)?;
             let original_language = base
                 .original_language
                 .and_then(mariner_types::normalize_language);
@@ -1031,7 +1043,7 @@ impl TmdbProvider {
                 }
             }
         }
-        people_names
+        Ok(people_names)
     }
 
     async fn fill_tv_translations_and_people(
@@ -1039,7 +1051,11 @@ impl TmdbProvider {
         tmdb_id: &str,
         out: &mut Vec<ProviderTranslation>,
         base: TmdbBaseText<'_>,
-    ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
+        replacement: bool,
+    ) -> Result<
+        std::collections::HashMap<String, std::collections::HashMap<i64, String>>,
+        ProviderError,
+    > {
         let base_language = base.language.to_owned();
         sanitize_translations(
             out,
@@ -1070,9 +1086,11 @@ impl TmdbProvider {
                         ("append_to_response", "credits"),
                     ],
                 )
-                .await
-                .ok();
-            let Some(detail) = detail else { continue };
+                .await;
+            let Some(detail) = super::supplement(detail, replacement)? else {
+                continue;
+            };
+            super::verify_response_id(tmdb_id, detail.id, replacement)?;
             let original_language = base
                 .original_language
                 .and_then(mariner_types::normalize_language);
@@ -1112,7 +1130,7 @@ impl TmdbProvider {
                 }
             }
         }
-        people_names
+        Ok(people_names)
     }
 
     /// Pick the best content rating: the US certification, else the first
@@ -1163,17 +1181,21 @@ impl TmdbProvider {
     }
 
     /// Fetch the movie's content rating from the release-dates endpoint.
-    /// Lenient: any failure yields `None` rather than failing the details fetch.
-    async fn fetch_movie_content_rating(&self, rating_path: &str) -> Option<String> {
-        let body: TmdbReleaseDatesResponse = self.get_json(rating_path, &[]).await.ok()?;
-        Self::pick_certification(&body.results)
+    async fn fetch_movie_content_rating(
+        &self,
+        rating_path: &str,
+    ) -> Result<Option<String>, ProviderError> {
+        let body: TmdbReleaseDatesResponse = self.get_json(rating_path, &[]).await?;
+        Ok(Self::pick_certification(&body.results))
     }
 
-    /// Fetch the series' content rating — lenient, like the movie variant.
-    async fn fetch_tv_content_rating(&self, content_ratings_path: &str) -> Option<String> {
-        let body: TmdbContentRatingsResponse =
-            self.get_json(content_ratings_path, &[]).await.ok()?;
-        Self::pick_tv_rating(&body.results)
+    /// Fetch the series' content rating.
+    async fn fetch_tv_content_rating(
+        &self,
+        content_ratings_path: &str,
+    ) -> Result<Option<String>, ProviderError> {
+        let body: TmdbContentRatingsResponse = self.get_json(content_ratings_path, &[]).await?;
+        Ok(Self::pick_tv_rating(&body.results))
     }
 
     /// Startup credential probe — one authenticated request so a bad read
@@ -1336,6 +1358,18 @@ impl TmdbProvider {
         }
         ids_by_person
     }
+    async fn base_season(&self, path: &str, lang: &str) -> Result<TmdbSeasonDetail, ProviderError> {
+        self.pacer.acquire().await;
+        self.get_json(
+            path,
+            &[
+                ("language", lang),
+                ("append_to_response", "videos,translations"),
+            ],
+        )
+        .await
+    }
+
     /// Fetch details with a specific request language tag. The detail request,
     /// base-language translation set, and per-language fallback fan-out all use
     /// this language context.
@@ -1343,6 +1377,7 @@ impl TmdbProvider {
         &self,
         provider_id: &str,
         request_language: &str,
+        replacement: bool,
     ) -> Result<ProviderMetadata, ProviderError> {
         let (tmdb_id, media_type) =
             if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
@@ -1373,7 +1408,7 @@ impl TmdbProvider {
                 ];
                 let (detail, content_rating): (
                     Result<TmdbMovieDetail, ProviderError>,
-                    Option<String>,
+                    Result<Option<String>, ProviderError>,
                 ) = tokio::join!(
                     self.get_json(&details_path, movie_params),
                     self.fetch_movie_content_rating(&rating_path),
@@ -1384,6 +1419,8 @@ impl TmdbProvider {
                     other => other,
                 })?;
 
+                super::verify_response_id(tmdb_id, detail.id, replacement)?;
+                let content_rating = super::supplement(content_rating, replacement)?.flatten();
                 let year = detail
                     .release_date
                     .as_ref()
@@ -1502,8 +1539,9 @@ impl TmdbProvider {
                                 original_title: detail.original_title.as_deref(),
                                 original_language: detail.original_language.as_deref(),
                             },
+                            replacement,
                         )
-                        .await;
+                        .await?;
                     apply_person_name_translations(&mut cast, &mut crew, &localized_people);
                 }
                 let poster_url = Self::poster_url(detail.poster_path.as_deref());
@@ -1570,7 +1608,7 @@ impl TmdbProvider {
                 ];
                 let (detail, content_rating): (
                     Result<TmdbTvDetail, ProviderError>,
-                    Option<String>,
+                    Result<Option<String>, ProviderError>,
                 ) = tokio::join!(
                     self.get_json(&details_path, tv_params),
                     self.fetch_tv_content_rating(&rating_path),
@@ -1581,6 +1619,8 @@ impl TmdbProvider {
                     other => other,
                 })?;
 
+                super::verify_response_id(tmdb_id, detail.id, replacement)?;
+                let content_rating = super::supplement(content_rating, replacement)?.flatten();
                 let year = detail
                     .first_air_date
                     .as_ref()
@@ -1603,10 +1643,16 @@ impl TmdbProvider {
 
                 let seasons: Vec<ProviderSeason> = {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
-                    for s in detail.seasons {
-                        // Skip the "Specials" season (0) for episode backfill,
-                        // matching the TVDb mapper, but still surface its own
-                        // metadata in the list.
+                    if replacement && detail.seasons.is_none() {
+                        return Err(ProviderError::ProviderFailure(
+                            "missing season inventory".into(),
+                        ));
+                    }
+                    let mut inventory = crate::inventory::Inventory::new("tmdb");
+                    for s in detail.seasons.unwrap_or_default() {
+                        if replacement {
+                            inventory.season(s.season_number, Some(&s.id.to_string()), &[])?;
+                        }
                         let mut provider_season = ProviderSeason {
                             season_number: s.season_number,
                             episode_count: s.episode_count,
@@ -1617,25 +1663,45 @@ impl TmdbProvider {
                             air_date: s.air_date,
                             ..Default::default()
                         };
-                        if s.season_number != 0 {
+                        if replacement || s.season_number != 0 {
                             // TMDb has no all-episodes endpoint, so one
                             // `tv/{id}/season/{n}` call per season. Failures are
                             // WARNed so an episode-less season stays
                             // distinguishable from a failed one.
                             let path = format!("tv/{tmdb_id}/season/{}", s.season_number);
-                            match self
-                                .get_json::<TmdbSeasonDetail>(
-                                    &path,
-                                    &[
-                                        ("language", lang),
-                                        ("append_to_response", "videos,translations"),
-                                    ],
-                                )
-                                .await
-                            {
+                            match self.base_season(&path, lang).await {
                                 Ok(season_detail) => {
+                                    super::verify_response_id(
+                                        &s.id.to_string(),
+                                        season_detail.id,
+                                        replacement,
+                                    )?;
+                                    if replacement && season_detail.episodes.is_none() {
+                                        return Err(ProviderError::ProviderFailure(
+                                            "missing episode inventory".into(),
+                                        ));
+                                    }
+                                    if replacement {
+                                        for ep in season_detail.episodes.iter().flatten() {
+                                            if ep
+                                                .season_number
+                                                .is_some_and(|n| n != s.season_number)
+                                            {
+                                                return Err(ProviderError::ProviderFailure(
+                                                    "mismatched TMDb episode season".into(),
+                                                ));
+                                            }
+                                            inventory.episode(
+                                                s.season_number,
+                                                Some(ep.episode_number),
+                                                Some(&ep.id.to_string()),
+                                                &[],
+                                            )?;
+                                        }
+                                    }
                                     provider_season.episodes = season_detail
                                         .episodes
+                                        .unwrap_or_default()
                                         .into_iter()
                                         .map(|e| ProviderEpisode {
                                             season_number: e
@@ -1745,15 +1811,22 @@ impl TmdbProvider {
                                     {
                                         let tag = tmdb_language_tag(language);
                                         self.pacer.acquire().await;
-                                        let Ok(lang_detail) = self
-                                            .get_json::<TmdbSeasonDetail>(
+                                        let Some(lang_detail) = super::supplement(
+                                            self.get_json::<TmdbSeasonDetail>(
                                                 &path,
                                                 &[("language", tag.as_str())],
                                             )
-                                            .await
+                                            .await,
+                                            replacement,
+                                        )?
                                         else {
                                             continue;
                                         };
+                                        super::verify_response_id(
+                                            &s.id.to_string(),
+                                            lang_detail.id,
+                                            replacement,
+                                        )?;
                                         let name = lang_detail.name.as_deref().filter(|value| {
                                             !is_base_fallback(
                                                 value,
@@ -1783,14 +1856,36 @@ impl TmdbProvider {
                                             "overview",
                                             overview,
                                         );
-                                        for lang_ep in lang_detail.episodes {
+                                        let mut localized_ids = std::collections::HashSet::new();
+                                        for lang_ep in lang_detail.episodes.unwrap_or_default() {
+                                            if replacement && !localized_ids.insert(lang_ep.id) {
+                                                return Err(ProviderError::ProviderFailure(
+                                                    "duplicate localized episode identity".into(),
+                                                ));
+                                            }
                                             let Some(ep) =
                                                 provider_season.episodes.iter_mut().find(|ep| {
                                                     ep.episode_number == lang_ep.episode_number
                                                 })
                                             else {
+                                                if replacement {
+                                                    return Err(ProviderError::ProviderFailure(
+                                                        "unknown localized episode slot".into(),
+                                                    ));
+                                                }
                                                 continue;
                                             };
+                                            if replacement
+                                                && (lang_ep
+                                                    .season_number
+                                                    .is_some_and(|n| n != ep.season_number)
+                                                    || ep.provider_id.as_deref()
+                                                        != Some(lang_ep.id.to_string().as_str()))
+                                            {
+                                                return Err(ProviderError::ProviderFailure(
+                                                    "mismatched localized episode identity".into(),
+                                                ));
+                                            }
                                             let (base_name, base_overview) = base_episodes
                                                 .get(&lang_ep.episode_number)
                                                 .cloned()
@@ -1827,6 +1922,7 @@ impl TmdbProvider {
                                         }
                                     }
                                 }
+                                Err(e) if replacement => return Err(e),
                                 Err(e) => {
                                     tracing::warn!(
                                         season = s.season_number,
@@ -1837,6 +1933,21 @@ impl TmdbProvider {
                             }
                         }
                         seasons.push(provider_season);
+                    }
+                    // Specials (season 0) cannot make up a short ordinary inventory.
+                    if replacement {
+                        let regular = seasons.iter().filter(|s| s.season_number > 0);
+                        if detail
+                            .number_of_seasons
+                            .is_some_and(|count| regular.clone().count() < count)
+                            || detail.number_of_episodes.is_some_and(|count| {
+                                regular.map(|s| s.episodes.len()).sum::<usize>() < count
+                            })
+                        {
+                            return Err(ProviderError::ProviderFailure(
+                                "incomplete TMDb season inventory".into(),
+                            ));
+                        }
                     }
                     seasons
                 };
@@ -1954,8 +2065,9 @@ impl TmdbProvider {
                                 original_title: detail.original_name.as_deref(),
                                 original_language: detail.original_language.as_deref(),
                             },
+                            replacement,
                         )
-                        .await;
+                        .await?;
                     apply_person_name_translations(&mut cast, &mut crew, &localized_people);
                 }
                 let poster_url = Self::poster_url(detail.poster_path.as_deref());
@@ -2195,7 +2307,7 @@ impl MatchProvider for TmdbProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
-        self.fetch_details_for_language(provider_id, &self.language)
+        self.fetch_details_for_language(provider_id, &self.language, false)
             .await
     }
 
@@ -2207,7 +2319,20 @@ impl MatchProvider for TmdbProvider {
         let tag = mariner_types::normalize_language(language)
             .map(|base| tmdb_language_tag(&base))
             .unwrap_or_else(|| self.language.clone());
-        self.fetch_details_for_language(provider_id, &tag).await
+        self.fetch_details_for_language(provider_id, &tag, false)
+            .await
+    }
+
+    async fn fetch_replacement(
+        &self,
+        provider_id: &str,
+        language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        let tag = mariner_types::normalize_language(language)
+            .map(|base| tmdb_language_tag(&base))
+            .unwrap_or_else(|| self.language.clone());
+        self.fetch_details_for_language(provider_id, &tag, true)
+            .await
     }
 
     fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
@@ -2487,6 +2612,58 @@ mod tests {
             &pacers,
         );
         (server, provider)
+    }
+
+    #[tokio::test]
+    async fn base_seasons_including_zero_share_one_sliding_window() {
+        use futures_util::poll;
+        let server = MockServer::start().await;
+        let pacers = ProviderPacerRegistry::new();
+        let window = Duration::from_secs(1);
+        let shared = pacers.register(
+            "tmdb",
+            &RateLimit {
+                requests: 1,
+                window,
+                source: "test",
+            },
+        );
+        let provider = TmdbProvider::with_mock_base(
+            MockBaseConfig {
+                access_token: "test".into(),
+                client: crate::http_client::build_test_http_client(),
+                base_url: format!("{}/3", server.uri()),
+                language: "en".into(),
+            },
+            &pacers,
+        );
+        for n in [0, 1] {
+            Mock::given(path(format!("/3/tv/1/season/{n}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"id":n+10,"episodes":[]})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let specials = provider.base_season("tv/1/season/0", "en");
+        let regular = provider.base_season("tv/1/season/1", "en");
+        tokio::pin!(specials, regular);
+        tokio::time::pause();
+        assert!(poll!(&mut specials).is_pending());
+        assert!(poll!(Box::pin(shared.acquire())).is_pending());
+        assert!(poll!(&mut regular).is_pending());
+        // Move beyond Tokio's millisecond timer granularity. The second
+        // request consumes the new window before polling its HTTP response.
+        tokio::time::advance(window + Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert!(poll!(&mut regular).is_pending());
+        assert!(poll!(Box::pin(shared.acquire())).is_pending());
+        tokio::time::resume();
+        let (zero, one) = tokio::join!(specials, regular);
+        assert_eq!(zero.unwrap().id, Some(10));
+        assert_eq!(one.unwrap().id, Some(11));
     }
 
     #[tokio::test]
@@ -3068,6 +3245,94 @@ mod tests {
         assert_eq!(
             meta.content_rating, None,
             "failed ratings call maps to None"
+        );
+    }
+
+    #[tokio::test]
+    async fn replacement_rejects_mismatched_response_identity() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(path("/3/movie/42"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_movie_detail_body()))
+            .mount(&server)
+            .await;
+        let error = provider
+            .fetch_replacement("tmdb-movie-42", "en")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("mismatched response id"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn replacement_rejects_wrong_localized_episode_identity() {
+        let (server, provider) = mock_setup().await;
+        let mut season = example_title_season1_body();
+        season["id"] = serde_json::json!(3572);
+        for (resource, body) in [
+            ("/3/tv/1396", example_tv_detail_body()),
+            (
+                "/3/tv/1396/content_ratings",
+                example_title_content_ratings_body(),
+            ),
+        ] {
+            Mock::given(path(resource))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/3/tv/1396/season/1"))
+            .and(query_param("append_to_response", "videos,translations"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&season))
+            .mount(&server)
+            .await;
+        season["episodes"][0]["id"] = serde_json::json!(999);
+        Mock::given(path("/3/tv/1396/season/1"))
+            .and(query_param_is_missing("append_to_response"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(season))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let error = provider
+            .fetch_replacement("tmdb-tv-1396", "en")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("mismatched localized episode"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn replacement_rejects_failed_season_fetch_that_a_scan_tolerates() {
+        let (server, provider) = mock_setup().await;
+        let mut detail = example_tv_detail_body();
+        detail["number_of_seasons"] = serde_json::json!(1);
+        detail["number_of_episodes"] = serde_json::json!(7);
+        Mock::given(path("/3/tv/1396/content_ratings"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(example_title_content_ratings_body()),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/3/tv/1396/season/1"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/tv/1396"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(detail))
+            .mount(&server)
+            .await;
+        let scan = provider.fetch_details("tmdb-tv-1396").await.unwrap();
+        assert!(scan.seasons.iter().any(|s| s.episodes.is_empty()));
+        assert!(
+            provider
+                .fetch_replacement("tmdb-tv-1396", "en")
+                .await
+                .is_err()
         );
     }
 

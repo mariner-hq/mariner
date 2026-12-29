@@ -67,7 +67,7 @@ mariner-media = { path = "../media", features = ["test-utils"] }
 proptest = { workspace = true }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "test-util"] }
 wiremock = { workspace = true }
 
 [lints]
