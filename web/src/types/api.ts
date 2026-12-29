@@ -4243,6 +4243,13 @@ export interface components {
             id: string;
             name: string;
         };
+        /**
+         * Format: binary
+         * @description Encoded image bytes in the response media type.
+         */
+        ArtworkBytes: string;
+        /** @enum {string} */
+        ArtworkSize: "thumb";
         /** @description One probed audio stream as exposed over the API. */
         AudioTrackResponse: {
             /** Format: int64 */
@@ -12704,7 +12711,10 @@ export interface operations {
     };
     get_item_image: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (still/backdrop), no upscale or redirect. Omit for original. */
+                size?: components["schemas"]["ArtworkSize"];
+            };
             header?: never;
             path: {
                 /** @description Media item id */
@@ -12716,12 +12726,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -12729,6 +12742,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid size or kind */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Unauthorized */
             401: {
@@ -12741,6 +12763,15 @@ export interface operations {
             };
             /** @description No artwork of this kind */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cache unavailable or thumbnail queue full */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16029,7 +16060,10 @@ export interface operations {
     };
     get_person_image: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description thumb: JPEG from JPEG/PNG, fit within 192x288, no upscale or redirect. Omit for original. */
+                size?: components["schemas"]["ArtworkSize"];
+            };
             header?: never;
             path: {
                 /** @description Person id */
@@ -16041,12 +16075,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -16054,6 +16091,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid size or kind */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Unauthorized */
             401: {
@@ -16066,6 +16112,15 @@ export interface operations {
             };
             /** @description No headshot for this person */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cache unavailable or thumbnail queue full */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16282,7 +16337,10 @@ export interface operations {
     };
     get_season_image: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (backdrop), no upscale or redirect. Omit for original. */
+                size?: components["schemas"]["ArtworkSize"];
+            };
             header?: never;
             path: {
                 /** @description Season id */
@@ -16294,12 +16352,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -16307,6 +16368,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid size or kind */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Unauthorized */
             401: {
@@ -16319,6 +16389,15 @@ export interface operations {
             };
             /** @description No artwork of this kind */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cache unavailable or thumbnail queue full */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17863,7 +17942,10 @@ export interface operations {
     };
     get_show_image: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description thumb: JPEG from JPEG/PNG, fit within 320x480 (poster) or 640x360 (backdrop), no upscale or redirect. Omit for original. */
+                size?: components["schemas"]["ArtworkSize"];
+            };
             header?: never;
             path: {
                 /** @description Show id */
@@ -17875,12 +17957,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Image bytes (cached or freshly fetched) */
+            /** @description JPEG thumbnail or original image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "image/jpeg": components["schemas"]["ArtworkBytes"];
+                    "image/*": components["schemas"]["ArtworkBytes"];
+                };
             };
             /** @description Redirect to the origin URL (no cached copy yet) */
             302: {
@@ -17888,6 +17973,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid size or kind */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Unauthorized */
             401: {
@@ -17900,6 +17994,15 @@ export interface operations {
             };
             /** @description No artwork of this kind */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cache unavailable or thumbnail queue full */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1058,6 +1058,7 @@ loses the old provider fields and remains reviewable. File ids, user state,
 overrides and NFO-owned episodes survive; NFO-owned roots reject Apply.
 Deleted image ids cannot serve old bytes; normal image maintenance sweeps the
 orphan files. Mutable artwork routes require browser revalidation.
+Authenticated thumbnails use two blocking workers and a bounded in-memory JPEG cache keyed by source digest and fit box after authorization and original resolution; they never redirect.
 
 The writer's `replacement/ownership.rs` policy generates the cleanup SQL.
 It runs only for explicit Apply, **even if the provider and key are unchanged**.

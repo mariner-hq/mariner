@@ -1,5 +1,16 @@
 use super::*;
 
+/// Encoded image bytes in the response media type.
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct ArtworkBytes(pub Vec<u8>);
+
+#[derive(serde::Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtworkSize {
+    Thumb,
+}
+
 /// One artwork variant of an item — the art picker's grid.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImageVariantResponse {

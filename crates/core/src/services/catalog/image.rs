@@ -12,6 +12,9 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::Semaphore;
 
+mod thumbnail;
+pub use thumbnail::{ThumbnailBusy, ThumbnailSlot};
+
 /// Hard cap on an origin body: 10 MiB is far above any legitimate poster or
 /// backdrop and stops an origin (or a redirect) streaming unbounded bytes.
 const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -61,6 +64,7 @@ pub struct ImageService {
     ssrf_guard: bool,
     client: HttpClient,
     semaphore: Arc<Semaphore>,
+    thumbnails: Arc<thumbnail::Thumbnails>,
     write_actor: Option<WriteActorHandle>,
 }
 
@@ -81,6 +85,7 @@ impl ImageService {
             ssrf_guard: true,
             client,
             semaphore: Arc::new(Semaphore::new(max_concurrent_downloads.max(1))),
+            thumbnails: Arc::default(),
             write_actor: None,
         })
     }
@@ -107,6 +112,7 @@ impl ImageService {
             ssrf_guard: false,
             client,
             semaphore: Arc::new(Semaphore::new(4)),
+            thumbnails: Arc::default(),
             write_actor: None,
         }
     }
