@@ -8,8 +8,9 @@ use crate::services::ValidatedSession;
 use crate::{ContentRestriction, DownloadId, ItemId, SessionId, UserId};
 use manifest::{Index, Manifest};
 use mariner_db::{TokenHash, models::session};
-use std::collections::HashMap;
-use std::sync::Arc;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -56,8 +57,17 @@ struct Grant {
     resource: Resource,
     manifest: Arc<Manifest>,
     revoked: CancellationToken,
-    etag: Option<String>,
+    etag: OnceLock<String>,
     expires_at: i64,
+}
+
+impl Grant {
+    fn check(&self) -> Result<(), TransferError> {
+        if self.revoked.is_cancelled() || self.expires_at <= DownloadService::now() {
+            return Err(TransferError::Unauthorized);
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Transfers {
@@ -65,6 +75,12 @@ pub(super) struct Transfers {
     index: Index,
     readers: Arc<Semaphore>,
     waiters: Semaphore,
+    nonce: uuid::Uuid,
+    per_user: usize,
+    owner_blocks: usize,
+    poll_timeout: Duration,
+    recheck: Duration,
+    cleanup: OnceLock<()>,
 }
 
 impl Default for Transfers {
@@ -74,11 +90,44 @@ impl Default for Transfers {
             index: Index::default(),
             readers: Arc::new(Semaphore::new(32)),
             waiters: Semaphore::new(64),
+            nonce: uuid::Uuid::new_v4(),
+            per_user: PER_USER,
+            owner_blocks: manifest::MAX_BLOCKS / 4,
+            poll_timeout: Duration::from_secs(240),
+            recheck: Duration::from_secs(5),
+            cleanup: OnceLock::new(),
         }
     }
 }
 
 impl DownloadService {
+    /// Exercise slow disks, short polling and small owner quotas through the
+    /// real router without changing global state or the production limits.
+    #[cfg(feature = "test-utils")]
+    pub fn with_transfer_test_limits(
+        mut self,
+        before_io: impl Fn() + Send + Sync + 'static,
+        poll_timeout: Duration,
+        per_user: usize,
+        owner_blocks: usize,
+    ) -> Self {
+        let mut registry = Transfers {
+            per_user,
+            owner_blocks,
+            poll_timeout,
+            recheck: Duration::ZERO,
+            ..Transfers::default()
+        };
+        registry.index.before_io = Arc::new(before_io);
+        self.transfers = Arc::new(registry);
+        self
+    }
+
+    #[cfg(feature = "test-utils")]
+    pub async fn sweep_transfer_test_sessions(&self) {
+        self.transfers.sweep(&self.pool).await;
+    }
+
     async fn resolve_transfer(
         &self,
         parent: &TokenHash,
@@ -133,7 +182,7 @@ impl DownloadService {
     ) -> Result<Ticket, TransferError> {
         let session = TokenHash::from_raw(session_token);
         let (viewer, attachment) = self.resolve_transfer(&session, &resource).await?;
-        drop(self.transfers.check_capacity(&viewer.user.id).await?);
+        drop(self.transfers.check_capacity(&viewer.user.id, None).await?);
         let (manifest, etag) = self.transfers.index.lookup(&attachment).await?;
         self.transfers
             .insert(
@@ -144,11 +193,11 @@ impl DownloadService {
                     resource,
                     manifest,
                     revoked: CancellationToken::new(),
-                    etag,
+                    etag: etag.map(OnceLock::from).unwrap_or_default(),
                     expires_at: Self::now() + LIFETIME,
                 },
                 attachment.file_size,
-                None,
+                &self.pool,
             )
             .await
     }
@@ -164,11 +213,11 @@ impl DownloadService {
             .waiters
             .try_acquire()
             .map_err(|_| TransferError::Busy)?;
-        let remaining = (grant.expires_at - Self::now()).clamp(0, 240) as u64;
+        let remaining = Duration::from_secs((grant.expires_at - Self::now()).max(0) as u64);
         let etag = tokio::select! {
             biased;
             _ = grant.revoked.cancelled() => return Err(TransferError::Unauthorized),
-            result = grant.manifest.wait(Duration::from_secs(remaining)) => result?,
+            result = grant.manifest.wait(remaining.min(self.transfers.poll_timeout)) => result?,
         };
         // Never delegate from the pre-wait authorization snapshot.
         let (viewer, attachment) = self.resolve_transfer(&grant.session, resource).await?;
@@ -176,25 +225,19 @@ impl DownloadService {
             return Err(TransferError::Unauthorized);
         }
         grant.manifest.open(&attachment).await?;
-        if etag.is_none() {
-            self.transfers.find(token, resource, false).await?;
-            return Ok(Ticket {
-                token: token.to_owned(),
-                etag,
-                file_size: attachment.file_size,
-                expires_at: grant.expires_at,
-            });
-        }
-        self.transfers
-            .insert(
-                Grant {
-                    etag,
-                    ..(*grant).clone()
-                },
-                attachment.file_size,
-                Some(token),
-            )
-            .await
+        grant.check()?;
+        let token = if let Some(tag) = &etag {
+            grant.etag.get_or_init(|| tag.to_owned());
+            self.transfers.child(token)
+        } else {
+            token.to_owned()
+        };
+        Ok(Ticket {
+            token,
+            etag,
+            file_size: attachment.file_size,
+            expires_at: grant.expires_at,
+        })
     }
 
     pub async fn revoke_tickets(&self, session_id: &SessionId, resource: &Resource) {
@@ -221,7 +264,11 @@ impl DownloadService {
             return Err(TransferError::Unauthorized);
         }
         let file = grant.manifest.open(&attachment).await?;
+        grant.check()?;
         Ok(VerifiedTransfer {
+            // The body outlives the request; retain the service for live authorization.
+            service: self.clone(),
+            last_checked: std::time::Instant::now(),
             grant,
             attachment,
             file,
@@ -231,38 +278,109 @@ impl DownloadService {
 }
 
 impl Transfers {
+    // A cold grant reserves its transfer key from the outset. Replaying a
+    // lost readiness response returns the same credential, never another slot.
+    // Only the hash of the transfer key survives in the registry.
+    fn child(&self, readiness: &str) -> String {
+        let digest = Sha256::new()
+            .chain_update(self.nonce.as_bytes())
+            .chain_update(readiness)
+            .finalize();
+        format!("{digest:x}")
+    }
+
+    async fn sweep(&self, pool: &sqlx::SqlitePool) {
+        let snapshot: HashSet<_> = self
+            .grants
+            .lock()
+            .await
+            .values()
+            .map(|g| g.session_id.clone())
+            .collect();
+        if snapshot.is_empty() {
+            return;
+        }
+        let active = session::active_subset(pool, &snapshot).await.ok();
+        self.grants.lock().await.retain(|_, grant| {
+            if grant.check().is_err()
+                || grant.manifest.invalid()
+                || (snapshot.contains(&grant.session_id)
+                    && active
+                        .as_ref()
+                        .is_some_and(|ids| !ids.contains(&grant.session_id)))
+            {
+                grant.revoked.cancel();
+                return false;
+            }
+            true
+        });
+    }
+
     async fn check_capacity(
         &self,
         owner: &UserId,
+        incoming: Option<&Arc<Manifest>>,
     ) -> Result<tokio::sync::MutexGuard<'_, HashMap<TokenHash, Arc<Grant>>>, TransferError> {
         let mut grants = self.grants.lock().await;
         let now = DownloadService::now();
-        grants.retain(|_, grant| grant.expires_at > now);
+        grants.retain(|_, grant| grant.expires_at > now && !grant.manifest.invalid());
         if grants.len() >= MAX_GRANTS
-            || grants.values().filter(|g| &g.owner == owner).count() >= PER_USER
+            || grants.values().filter(|g| &g.owner == owner).count() >= self.per_user
         {
             return Err(TransferError::Busy);
+        }
+        if let Some(incoming) = incoming {
+            let mut seen = HashSet::new();
+            let blocks: usize = grants
+                .values()
+                .filter(|g| &g.owner == owner)
+                .map(|g| &g.manifest)
+                .chain(std::iter::once(incoming))
+                .filter(|m| seen.insert(Arc::as_ptr(m)))
+                .map(|m| m.blocks())
+                .sum();
+            if blocks > self.owner_blocks || seen.len() > manifest::MAX_INDEXES / 4 {
+                return Err(TransferError::Busy);
+            }
         }
         Ok(grants)
     }
 
     async fn insert(
-        &self,
+        self: &Arc<Self>,
         grant: Grant,
         file_size: i64,
-        parent: Option<&str>,
+        pool: &sqlx::SqlitePool,
     ) -> Result<Ticket, TransferError> {
-        let mut grants = self.check_capacity(&grant.owner).await?;
-        if parent.is_some_and(|token| !grants.contains_key(&TokenHash::from_raw(token))) {
-            return Err(TransferError::Unauthorized);
-        }
+        let mut grants = self
+            .check_capacity(&grant.owner, Some(&grant.manifest))
+            .await?;
+        self.cleanup.get_or_init(|| {
+            let registry = Arc::downgrade(self);
+            // A weak registry lets shutdown release scans and the session pool.
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    let Some(registry) = registry.upgrade() else {
+                        break;
+                    };
+                    registry.sweep(&pool).await;
+                }
+            });
+        });
         let ticket = Ticket {
             token: uuid::Uuid::new_v4().to_string(),
-            etag: grant.etag.to_owned(),
+            etag: grant.etag.get().cloned(),
             file_size,
             expires_at: grant.expires_at,
         };
-        grants.insert(TokenHash::from_raw(&ticket.token), Arc::new(grant));
+        let key = if ticket.etag.is_some() {
+            TokenHash::from_raw(&ticket.token)
+        } else {
+            TokenHash::from_raw(&self.child(&ticket.token))
+        };
+        grants.insert(key, Arc::new(grant));
         Ok(ticket)
     }
 
@@ -272,14 +390,19 @@ impl Transfers {
         resource: &Resource,
         ready: bool,
     ) -> Result<Arc<Grant>, TransferError> {
+        let key = if ready {
+            TokenHash::from_raw(token)
+        } else {
+            TokenHash::from_raw(&self.child(token))
+        };
         self.grants
             .lock()
             .await
-            .get(&TokenHash::from_raw(token))
+            .get(&key)
             .filter(|grant| {
-                grant.expires_at > DownloadService::now()
+                grant.check().is_ok()
                     && &grant.resource == resource
-                    && grant.etag.is_some() == ready
+                    && (!ready || grant.etag.get().is_some())
             })
             .cloned()
             .ok_or(TransferError::Unauthorized)
@@ -287,6 +410,8 @@ impl Transfers {
 }
 
 pub struct VerifiedTransfer {
+    service: DownloadService,
+    last_checked: std::time::Instant,
     grant: Arc<Grant>,
     attachment: ServedDownload,
     file: std::fs::File,
@@ -299,17 +424,37 @@ impl VerifiedTransfer {
     }
 
     pub fn etag(&self) -> &str {
-        self.grant.etag.as_deref().unwrap_or_default()
+        self.grant
+            .etag
+            .get()
+            .map(String::as_str)
+            .unwrap_or_default()
     }
 
     /// Buffer and authenticate a complete aligned block before yielding any
     /// slice of it. A concurrent rewrite terminates the stream, never splices.
     pub async fn read_block(mut self, offset: u64) -> Result<(Self, Vec<u8>), TransferError> {
-        tokio::task::spawn_blocking(move || {
+        self.grant.check()?;
+        let (mut reader, bytes) = tokio::task::spawn_blocking(move || {
             let bytes = self.grant.manifest.read(&mut self.file, offset)?;
-            Ok((self, bytes))
+            Ok::<_, TransferError>((self, bytes))
         })
         .await
-        .map_err(|_| TransferError::Failed)?
+        .map_err(|_| TransferError::Failed)??;
+        let grant = &reader.grant;
+        grant.check()?;
+        if reader.last_checked.elapsed() >= reader.service.transfers.recheck {
+            let (viewer, attachment) = reader
+                .service
+                .resolve_transfer(&grant.session, &grant.resource)
+                .await?;
+            if viewer.session_id != grant.session_id || viewer.user.id != grant.owner {
+                return Err(TransferError::Unauthorized);
+            }
+            grant.manifest.open(&attachment).await?;
+            reader.last_checked = std::time::Instant::now();
+            grant.check()?;
+        }
+        Ok((reader, bytes))
     }
 }

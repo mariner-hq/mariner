@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch};
 
 const BLOCK: usize = 1024 * 1024;
-const MAX_INDEXES: usize = 256;
-const MAX_BLOCKS: usize = 2 * 1024 * 1024; // 64 MiB total, including live readers.
+pub(super) const MAX_INDEXES: usize = 256;
+pub(super) const MAX_BLOCKS: usize = 2 * 1024 * 1024; // 64 MiB total, including live readers.
 type Hash = [u8; 32];
 
 #[derive(PartialEq, Eq)]
@@ -61,19 +61,23 @@ impl Generation {
 }
 
 pub(super) struct Index {
-    entries: Mutex<VecDeque<Arc<Manifest>>>,
+    entries: Arc<Mutex<VecDeque<Arc<Manifest>>>>,
     scans: Arc<Semaphore>,
     budget: Arc<Semaphore>,
     lifetime: Arc<()>,
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(super) before_io: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Default for Index {
     fn default() -> Self {
         Self {
-            entries: Mutex::default(),
+            entries: Arc::default(),
             scans: Arc::new(Semaphore::new(2)),
             budget: Arc::new(Semaphore::new(MAX_BLOCKS)),
             lifetime: Arc::new(()),
+            #[cfg(any(test, feature = "test-utils"))]
+            before_io: Arc::new(|| {}),
         }
     }
 }
@@ -120,6 +124,8 @@ impl Index {
             .map_err(|_| TransferError::Busy)?;
         let (sender, hashes) = watch::channel(None);
         let entry = Arc::new(Manifest {
+            #[cfg(any(test, feature = "test-utils"))]
+            before_io: Arc::clone(&self.before_io),
             generation,
             invalid: AtomicBool::new(false),
             hashes,
@@ -127,10 +133,11 @@ impl Index {
         });
         entries.push_back(Arc::clone(&entry));
         let scan = Arc::clone(&entry);
+        let cache = Arc::clone(&self.entries);
         let lifetime = Arc::downgrade(&self.lifetime);
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            match scan.build(file, count, lifetime) {
+            match scan.build(file, count, lifetime, &cache) {
                 Ok(hashes) => {
                     sender.send_replace(Some(hashes));
                 }
@@ -142,6 +149,8 @@ impl Index {
 }
 
 pub(super) struct Manifest {
+    #[cfg(any(test, feature = "test-utils"))]
+    before_io: Arc<dyn Fn() + Send + Sync>,
     generation: Generation,
     invalid: AtomicBool,
     hashes: watch::Receiver<Option<Content>>,
@@ -154,6 +163,14 @@ struct Content {
 }
 
 impl Manifest {
+    pub(super) fn blocks(&self) -> usize {
+        self._budget.num_permits()
+    }
+
+    pub(super) fn invalid(&self) -> bool {
+        self.invalid.load(Ordering::Acquire)
+    }
+
     pub(super) async fn wait(&self, timeout: Duration) -> Result<Option<String>, TransferError> {
         let mut hashes = self.hashes.clone();
         match tokio::time::timeout(timeout, hashes.wait_for(Option::is_some)).await {
@@ -164,11 +181,14 @@ impl Manifest {
     }
 
     fn build(
-        &self,
+        self: &Arc<Self>,
         mut file: File,
         count: u32,
         lifetime: std::sync::Weak<()>,
+        cache: &Mutex<VecDeque<Arc<Manifest>>>,
     ) -> Result<Content, TransferError> {
+        #[cfg(any(test, feature = "test-utils"))]
+        (self.before_io)();
         let mut hashes = Vec::with_capacity(count as usize);
         let mut digest = Sha256::new();
         let mut buffer = vec![0; BLOCK];
@@ -176,6 +196,15 @@ impl Manifest {
             // Blocking work cannot be aborted; stop at the next block on shutdown.
             if lifetime.strong_count() == 0 {
                 return Err(TransferError::Failed);
+            }
+            // Only index + worker remain. Serialize the final interest check
+            // with lookup so a concurrent mint cannot adopt an abandoned scan.
+            if Arc::strong_count(self) == 2 {
+                let mut entries = cache.blocking_lock();
+                if Arc::strong_count(self) == 2 {
+                    entries.retain(|entry| !Arc::ptr_eq(entry, self));
+                    return Err(TransferError::Failed);
+                }
             }
             let remaining = self.generation.size - u64::from(i) * BLOCK as u64;
             let bytes = &mut buffer[..remaining.min(BLOCK as u64) as usize];
@@ -205,6 +234,8 @@ impl Manifest {
     }
 
     pub(super) fn read(&self, file: &mut File, offset: u64) -> Result<Vec<u8>, TransferError> {
+        #[cfg(any(test, feature = "test-utils"))]
+        (self.before_io)();
         let index = offset / BLOCK as u64;
         let expected = self
             .hashes
@@ -282,6 +313,7 @@ mod tests {
         // Hold the sender open to model a slow disk without wall-clock sleeps.
         let (_sender, hashes) = watch::channel(None);
         let manifest = Arc::new(Manifest {
+            before_io: Arc::new(|| {}),
             generation: Generation::new(file.path().to_owned(), &file.path().metadata().unwrap())
                 .unwrap(),
             invalid: AtomicBool::new(false),
@@ -296,13 +328,13 @@ mod tests {
             owner: UserId::new(),
             resource: resource.clone(),
             manifest,
-            etag: None,
+            etag: Default::default(),
             revoked: CancellationToken::new(),
             expires_at: DownloadService::now() + 60,
         };
         let token = service
             .transfers
-            .insert(grant.clone(), 0, None)
+            .insert(grant.clone(), 0, &db.pool)
             .await
             .unwrap()
             .token;
@@ -319,12 +351,12 @@ mod tests {
         assert!(matches!(waiting.await, Err(TransferError::Unauthorized)));
         let expired = Grant {
             expires_at: DownloadService::now(),
-            etag: Some("\"old\"".into()),
+            etag: std::sync::OnceLock::from(String::from("\"old\"")),
             ..grant
         };
         let token = service
             .transfers
-            .insert(expired, 0, None)
+            .insert(expired, 0, &db.pool)
             .await
             .unwrap()
             .token;
