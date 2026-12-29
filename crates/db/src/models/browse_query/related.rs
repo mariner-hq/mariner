@@ -130,8 +130,14 @@ fn push_genres(b: &mut QueryBuilder<Sqlite>, seed: &MovieSignals) {
                 .push_bind(country.to_owned())
                 .push(" COLLATE NOCASE");
         } else if let Some(language) = &language {
-            b.push(" AND lower(substr(trim(v.language), 1, 2)) = ")
-                .push_bind(language.to_owned());
+            // Compare the full base subtag against the same vocabulary as
+            // ranking (e.g. Spanish, spa, es-MX), before the lane limit.
+            b.push(" AND lower(substr(trim(v.language),1,instr(replace(trim(v.language),'_','-') || '-', '-') - 1)) IN (");
+            let mut list = b.separated(", ");
+            for alias in mariner_types::language_aliases(language) {
+                list.push_bind(alias.to_owned());
+            }
+            b.push(")");
         }
         b.push(" ORDER BY g.media_item_id DESC LIMIT 32)");
     }

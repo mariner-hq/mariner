@@ -7,7 +7,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.4.3"
+    "version": "0.5.0"
   },
   "paths": {
     "/api/v1/activity-feed": {
@@ -3680,6 +3680,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -3731,7 +3743,7 @@
             }
           },
           "409": {
-            "description": "Preparation incomplete",
+            "description": "Preparation incomplete or attempt retired",
             "content": {
               "application/json": {
                 "schema": {
@@ -3796,7 +3808,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Revoke all readiness and transfer tickets for this session and attachment.",
+        "summary": "Revoke one attempt, or all tickets for this session and attachment when omitted.",
         "operationId": "revoke_prepared_ticket",
         "parameters": [
           {
@@ -3805,6 +3817,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -3824,6 +3848,16 @@
           },
           "422": {
             "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Cancellation record capacity reached; retry with backoff",
             "content": {
               "application/json": {
                 "schema": {
@@ -5190,6 +5224,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -5241,7 +5287,7 @@
             }
           },
           "409": {
-            "description": "Preparation incomplete",
+            "description": "Preparation incomplete or attempt retired",
             "content": {
               "application/json": {
                 "schema": {
@@ -5306,7 +5352,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "Revoke all readiness and transfer tickets for this session and attachment.",
+        "summary": "Revoke one attempt, or all tickets for this session and attachment when omitted.",
         "operationId": "revoke_original_ticket",
         "parameters": [
           {
@@ -5315,6 +5361,18 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "X-Mariner-Download-Attempt",
+            "in": "header",
+            "description": "UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -5334,6 +5392,16 @@
           },
           "422": {
             "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Cancellation record capacity reached; retry with backoff",
             "content": {
               "application/json": {
                 "schema": {

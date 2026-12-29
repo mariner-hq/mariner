@@ -1278,7 +1278,7 @@ export interface paths {
          *     X-Mariner-Download-Tickets: 1 distinguishes handled responses from unknown routes.
          */
         post: operations["issue_prepared_ticket"];
-        /** Revoke all readiness and transfer tickets for this session and attachment. */
+        /** Revoke one attempt, or all tickets for this session and attachment when omitted. */
         delete: operations["revoke_prepared_ticket"];
         options?: never;
         head?: never;
@@ -1687,7 +1687,7 @@ export interface paths {
          *     X-Mariner-Download-Tickets: 1 distinguishes handled responses from unknown routes.
          */
         post: operations["issue_original_ticket"];
-        /** Revoke all readiness and transfer tickets for this session and attachment. */
+        /** Revoke one attempt, or all tickets for this session and attachment when omitted. */
         delete: operations["revoke_original_ticket"];
         options?: never;
         head?: never;
@@ -10844,7 +10844,10 @@ export interface operations {
     issue_prepared_ticket: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ. */
+                "X-Mariner-Download-Attempt"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -10889,7 +10892,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Preparation incomplete */
+            /** @description Preparation incomplete or attempt retired */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10948,7 +10951,10 @@ export interface operations {
     revoke_prepared_ticket: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first. */
+                "X-Mariner-Download-Attempt"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -10974,6 +10980,15 @@ export interface operations {
             };
             /** @description Invalid id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cancellation record capacity reached; retry with backoff */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12026,7 +12041,10 @@ export interface operations {
     issue_original_ticket: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ. */
+                "X-Mariner-Download-Attempt"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -12071,7 +12089,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Preparation incomplete */
+            /** @description Preparation incomplete or attempt retired */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12130,7 +12148,10 @@ export interface operations {
     revoke_original_ticket: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first. */
+                "X-Mariner-Download-Attempt"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -12156,6 +12177,15 @@ export interface operations {
             };
             /** @description Invalid id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Cancellation record capacity reached; retry with backoff */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

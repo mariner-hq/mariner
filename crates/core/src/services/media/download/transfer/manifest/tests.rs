@@ -66,6 +66,7 @@ async fn owner_budget_counts_distinct_generations_and_releases_failed_scans() {
             .unwrap()
             .unwrap();
         Grant {
+            attempt: None,
             session: TokenHash::from_raw("session"),
             session_id: SessionId::new(),
             owner: user.clone(),
@@ -130,6 +131,7 @@ async fn only_the_last_revocation_abandons_a_shared_scan() {
             let (manifest, etag) = service.transfers.index.lookup(&source).await.unwrap();
             assert!(etag.is_none());
             let grant = Grant {
+                attempt: None,
                 session: TokenHash::from_raw(id.as_str()),
                 session_id: id.clone(),
                 owner: UserId::new(),
@@ -185,6 +187,7 @@ async fn pending_wait_disconnect_revocation_and_expiry_release_capacity() {
     assert!(manifest.wait(Duration::ZERO).await.unwrap().is_none());
     let resource = Resource::Original(ItemId::new());
     let grant = Grant {
+        attempt: None,
         session: TokenHash::from_raw("parent"),
         session_id: SessionId::new(),
         owner: UserId::new(),

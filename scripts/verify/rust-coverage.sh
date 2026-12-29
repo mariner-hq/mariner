@@ -59,11 +59,10 @@ if [ -z "$total" ]; then
   exit 1
 fi
 
-# TOTAL <lines total> <lines missed> <lines %> <funcs total> <funcs missed>
-#       <funcs %> <regions total> <regions missed> <regions %> ...
+# LLVM prints regions, functions, then lines (three fields per metric).
 # shellcheck disable=SC2034
-read -r _ lines_total lines_missed lines_pct funcs_total funcs_missed funcs_pct \
-  regions_total regions_missed regions_pct _rest <<<"$total"
+read -r _ regions_total regions_missed regions_pct funcs_total funcs_missed funcs_pct \
+  lines_total lines_missed lines_pct _rest <<<"$total"
 
 # A report with no measured units means nothing was instrumented or the
 # exclusion pattern swallowed the workspace: fail loudly instead of printing a

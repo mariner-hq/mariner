@@ -13,6 +13,25 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.5.0]
+
+### Added
+
+- Movie pages suggest related titles using franchise, cast, genre and regional context. Equivalent editions share one place in the results.
+- Playback progress syncs across devices. Resetting progress keeps lifetime plays, and finishing a rewatch counts again.
+- Downloads can resume after a server restart. Clients can retry or cancel an individual attempt and verify the file before appending bytes.
+
+### Changed
+
+- Applying a new metadata match clears obsolete provider details together while keeping local edits, favorites and playback history. Incomplete show replacements leave the previous match intact.
+- Development images use commit tags. Stable releases update `latest`.
+
+### Upgrade notes
+
+Back up the database and configuration before starting 0.5.0. Startup applies migrations automatically. Monthly playback totals reconstructed from older history are approximate. A restart expires temporary download tickets and playback ownership. Clients must authorize downloads again and discard partial bytes if the file validator changes.
+
+For rollback, stop the server, restore the pre-upgrade data and configuration together, then start the previous binary. Changes after the backup will be lost. Keep the upgraded database separate.
+
 ## [0.4.3]: 2026-12-21
 
 Patch release: listing payloads shrink to summary cards, genres consolidate into a canonical localized taxonomy, and the release SBOM upload avoids filename collisions.

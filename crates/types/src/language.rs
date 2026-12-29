@@ -30,6 +30,17 @@ pub fn normalize_language(input: &str) -> Option<String> {
     None
 }
 
+/// Base spellings accepted by `normalize_language` for a canonical code.
+/// Indexed candidate queries can match legacy metadata before limiting rows.
+pub fn language_aliases(code: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(code).chain(
+        THREE_TO_TWO
+            .iter()
+            .chain(LANGUAGE_NAMES)
+            .filter_map(move |&(alias, canonical)| (canonical == code).then_some(alias)),
+    )
+}
+
 /// Languages Mariner ships UI strings for and stores localized metadata in.
 /// Aliases/translations outside this set are not persisted.
 pub const SUPPORTED_METADATA_LANGUAGES: &[&str] = &["en", "ar", "de", "es", "fr", "pt"];

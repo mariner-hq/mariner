@@ -1,11 +1,12 @@
 //! Short-lived delegation for a single attachment. Neither the session nor
 //! the transfer bearer is retained in plaintext. Restart drops all grants.
 
+mod attempts;
 mod manifest;
 
 use super::{DownloadActor, DownloadService, DownloadServiceError, ServedDownload};
 use crate::services::ValidatedSession;
-use crate::{ContentRestriction, DownloadId, ItemId, SessionId, UserId};
+use crate::{ContentRestriction, DownloadAttemptId, DownloadId, ItemId, SessionId, UserId};
 use manifest::{Index, Manifest};
 use mariner_db::{TokenHash, models::session};
 use sha2::{Digest, Sha256};
@@ -23,7 +24,7 @@ const LIVE_RECHECK: Duration = Duration::from_secs(5);
 #[cfg(feature = "test-utils")]
 type OpenRelease = tokio::sync::oneshot::Sender<()>;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Resource {
     Original(ItemId),
     Prepared(DownloadId),
@@ -31,6 +32,8 @@ pub enum Resource {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
+    #[error("download attempt retired; start a new attempt")]
+    Retired,
     #[error("invalid download ticket or session")]
     Unauthorized,
     #[error("download changed")]
@@ -57,6 +60,7 @@ pub struct Ticket {
 
 #[derive(Clone)]
 struct Grant {
+    attempt: Option<DownloadAttemptId>,
     session: TokenHash,
     session_id: SessionId,
     owner: UserId,
@@ -80,7 +84,7 @@ impl Grant {
 }
 
 pub(super) struct Transfers {
-    admission: Mutex<()>,
+    admission: Mutex<attempts::Retirements>,
     grants: Mutex<HashMap<TokenHash, Arc<Grant>>>,
     index: Index,
     readers: Arc<Semaphore>,
@@ -97,7 +101,7 @@ pub(super) struct Transfers {
 impl Default for Transfers {
     fn default() -> Self {
         Self {
-            admission: Mutex::new(()),
+            admission: Mutex::default(),
             grants: Mutex::default(),
             index: Index::default(),
             readers: Arc::new(Semaphore::new(32)),
@@ -218,17 +222,42 @@ impl DownloadService {
         session_token: &str,
         resource: Resource,
     ) -> Result<Ticket, TransferError> {
+        self.issue_attempt(session_token, resource, None).await
+    }
+
+    pub async fn issue_attempt(
+        &self,
+        session_token: &str,
+        resource: Resource,
+        attempt: Option<DownloadAttemptId>,
+    ) -> Result<Ticket, TransferError> {
         let session = TokenHash::from_raw(session_token);
         let (viewer, attachment) = self.resolve_transfer(&session, &resource).await?;
         manifest::check_size(attachment.file_size, self.transfers.owner_blocks)?;
         let source = manifest::Generation::open_source(&attachment).await?;
         // Serialize only admission, outside the file open and hashing. No other
         // mint can spend this owner's remaining capacity before insertion.
-        let _admission = self.transfers.admission.lock().await;
+        let mut retired = self.transfers.admission.lock().await;
+        if let Some(id) = &attempt {
+            retired.check(&viewer.session_id, &resource, id)?;
+        }
         if let Resource::Prepared(id) = &resource {
             mariner_db::models::download::find_by_id(&self.pool, id.clone())
                 .await
                 .map_err(DownloadServiceError::from)?;
+        }
+        if let Some(ticket) = self
+            .transfers
+            .reconcile_generation(
+                &viewer.session_id,
+                &resource,
+                attempt.as_ref(),
+                &source.0,
+                attachment.file_size,
+            )
+            .await?
+        {
+            return Ok(ticket);
         }
         self.transfers
             .admit(&viewer.user.id, &source.0, &self.pool)
@@ -244,6 +273,7 @@ impl DownloadService {
         self.transfers
             .insert(
                 Grant {
+                    attempt,
                     session,
                     session_id: viewer.session_id,
                     owner: viewer.user.id,
@@ -297,6 +327,7 @@ impl DownloadService {
     }
 
     pub async fn revoke_tickets(&self, session_id: &SessionId, resource: &Resource) {
+        let _admission = self.transfers.admission.lock().await;
         self.transfers
             .retire(|grant| &grant.session_id == session_id && &grant.resource == resource)
             .await;
@@ -409,7 +440,7 @@ impl Transfers {
 
     fn retire_locked(
         grants: &mut HashMap<TokenHash, Arc<Grant>>,
-        predicate: impl Fn(&Grant) -> bool,
+        mut predicate: impl FnMut(&Grant) -> bool,
     ) {
         grants.retain(|_, grant| {
             if predicate(grant) {
@@ -454,8 +485,15 @@ impl Transfers {
     ) -> Result<tokio::sync::MutexGuard<'_, HashMap<TokenHash, Arc<Grant>>>, TransferError> {
         let mut grants = self.grants.lock().await;
         Self::retire_locked(&mut grants, |g| g.check().is_err());
-        if grants.len() >= MAX_GRANTS
-            || grants.values().filter(|g| &g.owner == owner).count() >= self.per_user
+        let mut distinct = HashSet::new();
+        let credentials = grants
+            .values()
+            .filter(|g| &g.owner == owner)
+            .inspect(|g| {
+                distinct.insert(Arc::as_ptr(g));
+            })
+            .count();
+        if grants.len() >= MAX_GRANTS || credentials >= PER_USER || distinct.len() >= self.per_user
         {
             return Err(TransferError::Busy);
         }
@@ -502,6 +540,15 @@ impl Transfers {
         if grant.manifest.invalid() {
             return Err(grant.manifest.failure());
         }
+        Ok(self.delegate(&mut grants, Arc::new(grant), file_size))
+    }
+
+    fn delegate(
+        &self,
+        grants: &mut HashMap<TokenHash, Arc<Grant>>,
+        grant: Arc<Grant>,
+        file_size: i64,
+    ) -> Ticket {
         let ticket = Ticket {
             token: uuid::Uuid::new_v4().to_string(),
             etag: grant.etag.get().cloned(),
@@ -513,8 +560,8 @@ impl Transfers {
         } else {
             TokenHash::from_raw(&self.child(&ticket.token))
         };
-        grants.insert(key, Arc::new(grant));
-        Ok(ticket)
+        grants.insert(key, grant);
+        ticket
     }
 
     async fn find(

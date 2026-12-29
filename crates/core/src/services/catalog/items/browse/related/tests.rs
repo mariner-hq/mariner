@@ -228,6 +228,41 @@ async fn related_movies_protect_nfo_and_replace_unverified_evidence_automaticall
 }
 
 #[tokio::test]
+async fn related_movies_keep_aliases_in_a_saturated_language_lane() {
+    let c = Catalog::new().await;
+    let make =
+        |name: &str, language: &str| film(name, 2001, ("", language), &["Drama"], None, None);
+    let id = c.add(make("Seed", "es-MX")).await;
+    c.add(make("Older", "spa")).await;
+    for i in 0..70 {
+        c.add(make(&format!("Other {i}"), "English")).await;
+    }
+    assert_eq!(c.rail(&id).await, ["Older"]);
+}
+
+#[tokio::test]
+async fn related_movies_consider_the_second_shared_lead_when_genres_are_missing() {
+    let c = Catalog::new().await;
+    let movie = |name, rank| {
+        let mut m = film(name, 2001, ("", ""), &[], None, Some(("1", "First")));
+        m.cast[0].order = Some(rank);
+        m.cast.push(ProviderCastMember {
+            name: "Second".into(),
+            provider_id: Some("2".into()),
+            order: Some(1),
+            character: None,
+            image_url: None,
+            remote_ids: vec![],
+            translations: vec![],
+        });
+        m
+    };
+    let id = c.add(movie("Source", 0)).await;
+    c.add(movie("Other", 4)).await;
+    assert_eq!(c.rail(&id).await, ["Other"]);
+}
+
+#[tokio::test]
 async fn related_movies_recover_regional_matches_when_both_genres_are_saturated() {
     let c = Catalog::new().await;
     let genres = ["Action", "Drama"];

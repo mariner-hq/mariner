@@ -11,8 +11,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mariner_core::services::DownloadServiceError;
 use mariner_core::services::download::transfer::{Resource, Ticket, TransferError};
+use mariner_core::{DownloadAttemptId, services::DownloadServiceError};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 pub fn router() -> Router<crate::AppState> {
@@ -54,6 +54,7 @@ pub fn router() -> Router<crate::AppState> {
 impl From<TransferError> for ApiError {
     fn from(error: TransferError) -> Self {
         match error {
+            TransferError::Retired => Self::Conflict(error.to_string()),
             TransferError::Unauthorized => Self::InvalidTicket,
             TransferError::Changed => Self::RepresentationChanged,
             TransferError::Missing
@@ -66,6 +67,22 @@ impl From<TransferError> for ApiError {
             TransferError::Download(error) => error.into(),
         }
     }
+}
+
+fn attempt(headers: &HeaderMap) -> Result<Option<DownloadAttemptId>, ApiError> {
+    let mut values = headers.get_all("x-mariner-download-attempt").iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(ApiError::UnprocessableEntity(
+            "expected one download attempt".into(),
+        ));
+    }
+    let id = value
+        .to_str()
+        .map_err(|_| ApiError::UnprocessableEntity("invalid download attempt".into()))?;
+    Ok(Some(DownloadAttemptId::parse_str(id)?))
 }
 
 fn bearer(headers: &HeaderMap) -> Result<String, ApiError> {
@@ -95,13 +112,14 @@ macro_rules! attachment_routes {
         /// A 202 starts one shared scan; schedule the readiness GET with its bearer.
         /// X-Mariner-Download-Tickets: 1 distinguishes handled responses from unknown routes.
         #[utoipa::path(post, path = $ticket_path, tag = "downloads",
-            params(("id" = String, Path)),
+            params(("id" = String, Path), ("X-Mariner-Download-Attempt" = Option<String>, Header,
+                description = "Fresh client UUID for one attempt. Reuse on POST retries and targeted DELETE. Retries share the grant and expiry; credentials may differ.")),
             responses(
                 (status = 200, description = "Transfer ticket", body = DownloadTicketResponse),
                 (status = 202, description = "Indexing; Retry-After: 2", body = DownloadReadinessResponse, headers(("Retry-After" = String))),
                 (status = 401, description = "Session required", body = ErrorBody),
                 (status = 404, description = "Missing, expired, deleted or inaccessible; do not automatically recreate", body = ErrorBody),
-                (status = 409, description = "Preparation incomplete", body = ErrorBody),
+                (status = 409, description = "Preparation incomplete or attempt retired", body = ErrorBody),
                 (status = 412, description = "Representation changed", body = ErrorBody),
                 (status = 413, description = "Attachment exceeds the 512 GiB verification limit; do not retry this representation", body = ErrorBody),
                 (status = 422, description = "Invalid id", body = ErrorBody),
@@ -109,23 +127,30 @@ macro_rules! attachment_routes {
                 (status = 500, description = "Verification failed", body = ErrorBody)
             )
         )]
-        async fn $issue(State(service): State<DownloadService>, auth: AuthUser, Path(id): Path<String>) -> Result<Response, ApiError> {
+        async fn $issue(State(service): State<DownloadService>, auth: AuthUser, Path(id): Path<String>, headers: HeaderMap) -> Result<Response, ApiError> {
             let resource = Resource::$variant($id::parse_str(&id)?);
-            Ok(ticket_response(service.issue_ticket(&auth.session_token, resource).await?))
+            Ok(ticket_response(service.issue_attempt(&auth.session_token, resource, attempt(&headers)?).await?))
         }
 
-        /// Revoke all readiness and transfer tickets for this session and attachment.
+        /// Revoke one attempt, or all tickets for this session and attachment when omitted.
         #[utoipa::path(delete, path = $ticket_path, tag = "downloads",
-            params(("id" = String, Path)),
+            params(("id" = String, Path), ("X-Mariner-Download-Attempt" = Option<String>, Header,
+                description = "UUID from POST. Blocks late mints for 24 hours or until restart, even if DELETE arrives first.")),
             responses(
                 (status = 204, description = "Revoked or already absent"),
+                (status = 429, description = "Cancellation record capacity reached; retry with backoff", body = ErrorBody),
                 (status = 401, description = "Session required", body = ErrorBody),
                 (status = 422, description = "Invalid id", body = ErrorBody),
                 (status = 500, description = "Session lookup failed", body = ErrorBody)
             )
         )]
-        async fn $revoke(State(service): State<DownloadService>, auth: AuthUser, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-            service.revoke_tickets(&auth.session_id, &Resource::$variant($id::parse_str(&id)?)).await;
+        async fn $revoke(State(service): State<DownloadService>, auth: AuthUser, Path(id): Path<String>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+            let resource = Resource::$variant($id::parse_str(&id)?);
+            if let Some(id) = attempt(&headers)? {
+                service.revoke_attempt(&auth.session_id, resource, id).await?;
+            } else {
+                service.revoke_tickets(&auth.session_id, &resource).await;
+            }
             Ok(StatusCode::NO_CONTENT)
         }
 

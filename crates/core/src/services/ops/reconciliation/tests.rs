@@ -303,9 +303,10 @@ async fn protects_a_stale_dir_held_by_a_process_it_cannot_attribute() {
     let root = cache.path().join("hls");
     let stale = root.join(fresh_uuid());
     make_stale_dir(&stale);
-    let mut child = std::process::Command::new("/bin/sh")
+    let mut child = std::process::Command::new("/bin/bash")
         .arg("-c")
-        .arg("sleep 30")
+        .arg("read -r -t 30 line")
+        .stdin(std::process::Stdio::piped())
         .arg("mariner-test")
         .arg(&stale)
         .spawn()
@@ -408,10 +409,13 @@ async fn does_not_kill_an_ffmpeg_that_only_reads_an_app_path() {
     make_stale_dir(&stale);
     // `ffmpeg` argv[0], but the app path is an input and the output is
     // elsewhere — not our orphan producer, so it is protected.
-    let mut child = std::process::Command::new("/bin/sh")
+    let mut child = std::process::Command::new("/bin/bash")
         .arg0("ffmpeg")
         .arg("-c")
-        .arg("trap 'kill $! 2>/dev/null; exit 0' TERM; sleep 30 & wait")
+        // A shell builtin keeps the original argv without orphaning a sleep
+        // process when the test kills the shell. Parent exit closes stdin.
+        .arg("read -r -t 30 line")
+        .stdin(std::process::Stdio::piped())
         .arg(&stale)
         .arg(cache.path().join("elsewhere.mp4"))
         .spawn()
