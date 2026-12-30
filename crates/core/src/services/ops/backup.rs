@@ -6,6 +6,7 @@
 
 use crate::services::ServiceError;
 use crate::{BackupId, UserId};
+use mariner_db::maintenance::valid_snapshot as backup_is_valid;
 use mariner_db::models::backup::{self, Backup};
 use mariner_db::models::error::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
@@ -14,6 +15,13 @@ use std::path::{Path, PathBuf};
 
 use super::backup_scrub::scrub_backup_secrets;
 use thiserror::Error;
+
+mod restore;
+#[cfg(test)]
+pub(crate) use restore::seed_interrupted_restore;
+pub use restore::{
+    RestoreCleanup, RestoreError, RestoreOutcome, apply_pending_restore, try_apply_pending_restore,
+};
 
 #[derive(Error, Debug)]
 #[non_exhaustive]
@@ -235,11 +243,12 @@ impl BackupService {
         self.contained_path(&backup.file_path).await
     }
 
-    /// Verify the backup and write a `restore.pending` marker; the boot hook applies it.
+    /// Validate the snapshot before publishing a one-use request beside the live DB.
     pub async fn restore(&self, id: BackupId) -> Result<RestoreAccepted, BackupError> {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
         let path = self.contained_path(&backup.file_path).await?;
-        let marker = self.backups_dir.join("restore.pending");
+        // The blocking publisher owns its target after the handler returns.
+        let db_path = self.db_path.clone();
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
             if !path.is_file() {
                 return Err(BackupError::RestoreFailed(format!(
@@ -247,18 +256,7 @@ impl BackupService {
                     path.display()
                 )));
             }
-            if !backup_is_valid(&path) {
-                return Err(BackupError::RestoreFailed(format!(
-                    "backup file is not a readable SQLite database: {}",
-                    path.display()
-                )));
-            }
-            let _ = std::fs::remove_file(&marker);
-            // Marker holds the path then the id, needed for `backup.restored`.
-            write_private_file(
-                &marker,
-                format!("{}\n{}\n", path.display(), backup.id).as_bytes(),
-            )?;
+            restore::authorize(&db_path, &path, &backup.id)?;
             Ok(())
         })
         .await
@@ -296,28 +294,6 @@ fn set_private_file_permissions(path: &Path) -> Result<(), BackupError> {
     #[cfg(not(unix))]
     {
         let _ = path;
-    }
-    Ok(())
-}
-
-/// Write a small private state file (the restore marker) with owner-only access.
-fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), BackupError> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(contents)?;
-        set_private_file_permissions(path)?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, contents)?;
     }
     Ok(())
 }
@@ -372,215 +348,6 @@ fn backup_db_to(db_path: &Path, dest: &Path) -> Result<(), BackupError> {
     let backup = rusqlite::backup::Backup::new(&src, &mut dst)?;
     backup.run_to_completion(5, std::time::Duration::from_millis(100), None)?;
     Ok(())
-}
-
-/// True when `path` opens read-only, passes `PRAGMA quick_check`, and carries
-/// Mariner's marker tables. A corrupt or foreign DB must never replace the live
-/// one.
-fn backup_is_valid(path: &Path) -> bool {
-    use rusqlite::OpenFlags;
-    let conn = match rusqlite::Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-    if !matches!(
-        conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)),
-        Ok(ref result) if result == "ok"
-    ) {
-        return false;
-    }
-    // The users table and migration ledger must exist, or this is a valid but
-    // foreign database.
-    let has_users: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .unwrap_or(false);
-    let has_migrations: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .unwrap_or(false);
-    has_users && has_migrations
-}
-
-/// Temporary sibling used by the atomic restore swap. It lives next to the
-/// live database so the final rename is on the same filesystem.
-fn restore_temp_path(db_path: &Path) -> PathBuf {
-    let mut temp = db_path.as_os_str().to_os_string();
-    temp.push(".restore.tmp");
-    PathBuf::from(temp)
-}
-
-/// Move the live database's WAL/SHM sidecars aside before the atomic rename,
-/// returning the moved pairs so a failed rename can put them back.
-fn stage_sidecars_aside(db_path: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
-    let mut moved = Vec::new();
-    for suffix in ["-wal", "-shm"] {
-        let live_sidecar = snapshot_sidecar(db_path, suffix);
-        let aside_sidecar = snapshot_sidecar(db_path, &format!("{suffix}.restore-old"));
-        let _ = std::fs::remove_file(&aside_sidecar);
-        match std::fs::rename(&live_sidecar, &aside_sidecar) {
-            Ok(()) => moved.push((live_sidecar, aside_sidecar)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                for (live, aside) in moved.into_iter().rev() {
-                    let _ = std::fs::rename(aside, live);
-                }
-                return Err(e);
-            }
-        }
-    }
-    Ok(moved)
-}
-
-/// Recover sidecars moved aside by an interrupted restore. Called only while a
-/// pending marker exists, so a crash after staging cannot leave the existing DB
-/// without its WAL/SHM if the backup later fails validation.
-fn recover_staged_sidecars(db_path: &Path) {
-    for suffix in ["-wal", "-shm"] {
-        let live_sidecar = snapshot_sidecar(db_path, suffix);
-        let aside_sidecar = snapshot_sidecar(db_path, &format!("{suffix}.restore-old"));
-        if live_sidecar.exists() || !aside_sidecar.exists() {
-            continue;
-        }
-        if let Err(e) = std::fs::rename(&aside_sidecar, &live_sidecar) {
-            tracing::error!(
-                "failed to recover staged SQLite sidecar {}: {e}",
-                live_sidecar.display()
-            );
-        }
-    }
-}
-
-fn restore_staged_sidecars(staged: Vec<(PathBuf, PathBuf)>) {
-    for (live, aside) in staged.into_iter().rev() {
-        if let Err(e) = std::fs::rename(&aside, &live) {
-            tracing::error!(
-                "failed to restore pre-restore SQLite sidecar {}: {e}",
-                live.display()
-            );
-        }
-    }
-}
-
-fn remove_staged_sidecars(staged: Vec<(PathBuf, PathBuf)>) {
-    for (_live, aside) in staged {
-        if let Err(e) = std::fs::remove_file(&aside)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                "could not remove old SQLite sidecar {}: {e}",
-                aside.display()
-            );
-        }
-    }
-}
-
-/// Apply a pending restore at boot and return the restored backup's id. Any
-/// failure keeps the existing DB; only the marker is removed on a bad path.
-pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<String> {
-    apply_pending_restore_with(db_path, backups_dir, |backup_path, temp_path| {
-        std::fs::copy(backup_path, temp_path).map(|_| ())
-    })
-}
-
-/// Inner restore path with an injectable copy step so tests can interrupt the
-/// copy or rename deterministically. The live database is only replaced by an
-/// atomic rename of the completed, synced temporary copy.
-fn apply_pending_restore_with(
-    db_path: &Path,
-    backups_dir: &Path,
-    copy_to_temp: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-) -> Option<String> {
-    let marker = backups_dir.join("restore.pending");
-    let contents = std::fs::read_to_string(&marker).ok()?; // no marker — nothing to do
-    recover_staged_sidecars(db_path);
-    // Path then optional backup id; a path-only marker still restores, without
-    // the event.
-    let mut lines = contents.lines();
-    let backup_path = PathBuf::from(lines.next()?.trim());
-    let backup_id = lines
-        .next()
-        .map(|line| line.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    // A tampered marker must never point the boot-time copy outside the backups
-    // directory; canonicalizing the parent keeps a missing file reported as
-    // missing rather than as an escape.
-    let contained = backups_dir
-        .canonicalize()
-        .ok()
-        .zip(backup_path.parent().and_then(|p| p.canonicalize().ok()))
-        .is_some_and(|(base, parent)| parent.starts_with(&base));
-    if !contained {
-        tracing::error!(
-            "pending restore references a path outside the backups directory; ignoring"
-        );
-        let _ = std::fs::remove_file(&marker);
-        return None;
-    }
-    if !backup_path.is_file() {
-        tracing::error!(
-            "pending restore references a missing backup file ({}); booting with the existing database",
-            backup_path.display()
-        );
-        let _ = std::fs::remove_file(&marker);
-        return None;
-    }
-    if !backup_is_valid(&backup_path) {
-        tracing::error!(
-            "pending restore references a corrupt backup file ({}); booting with the existing database (marker kept — delete {} to cancel)",
-            backup_path.display(),
-            marker.display()
-        );
-        return None;
-    }
-    let temp_path = restore_temp_path(db_path);
-    let staged = (|| -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
-        copy_to_temp(&backup_path, &temp_path)?;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&temp_path)?
-            .sync_all()?;
-        stage_sidecars_aside(db_path)
-    })();
-    let staged_sidecars = match staged {
-        Ok(sidecars) => sidecars,
-        Err(e) => {
-            let _ = std::fs::remove_file(&temp_path);
-            tracing::error!(
-                "restore failed ({e}); booting with the existing database (marker kept — delete {} to cancel)",
-                marker.display()
-            );
-            return None;
-        }
-    };
-    match std::fs::rename(&temp_path, db_path) {
-        Ok(()) => {
-            remove_staged_sidecars(staged_sidecars);
-            let _ = std::fs::remove_file(&marker);
-            tracing::warn!(
-                "database restored from backup {} — restarting services against the restored DB",
-                backup_path.display()
-            );
-            backup_id
-        }
-        Err(e) => {
-            restore_staged_sidecars(staged_sidecars);
-            let _ = std::fs::remove_file(&temp_path);
-            tracing::error!(
-                "restore failed ({e}); booting with the existing database (marker kept — delete {} to cancel)",
-                marker.display()
-            );
-            None
-        }
-    }
 }
 
 #[cfg(test)]
@@ -918,7 +685,7 @@ mod tests {
         svc.restore(backup.id.clone())
             .await
             .expect("restore accepted");
-        let marker = backups_dir.join("restore.pending");
+        let marker = restore::state_dir(&db.db_path()).join("pending");
         assert!(marker.is_file());
         #[cfg(unix)]
         {
@@ -1005,7 +772,8 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("backups");
-        let svc = BackupService::new(
+        let target = dir.path().join("restored.db");
+        let mut svc = BackupService::new(
             db.pool.clone(),
             db.db_path(),
             backups_dir.clone(),
@@ -1017,16 +785,16 @@ mod tests {
 
         seed_user(&db.handle, "latecomer", false).await;
 
+        svc.db_path = target.clone();
         let accepted = svc
             .restore(backup.id.clone())
             .await
             .expect("restore accepted");
         assert!(accepted.restart_required);
-        assert!(backups_dir.join("restore.pending").is_file());
+        assert!(restore::state_dir(&target).join("pending").is_file());
 
         // Apply the hook against a fresh target path, as a real restart would; a
         // stale -wal is planted first and must be removed.
-        let target = dir.path().join("restored.db");
         std::fs::write(format!("{}-wal", target.display()), b"stale").expect("stale wal");
         std::fs::write(format!("{}-shm", target.display()), b"stale").expect("stale shm");
         let expected_id = backup.id.to_string();
@@ -1036,7 +804,7 @@ mod tests {
             "restore applied and returns the backup id"
         );
         assert!(
-            !backups_dir.join("restore.pending").exists(),
+            !restore::state_dir(&target).join("pending").exists(),
             "marker consumed"
         );
         assert!(
@@ -1099,16 +867,22 @@ mod tests {
             .expect_err("corrupt backup rejected");
         assert!(matches!(err, BackupError::RestoreFailed(_)));
         assert!(
-            !backups_dir.join("restore.pending").exists(),
+            !restore::state_dir(&db.db_path()).join("pending").exists(),
             "no marker for a rejected restore"
         );
 
         // A hand-placed marker leaves the DB intact and is kept for investigation.
         std::fs::write(backups_dir.join("restore.pending"), &backup.file_path).expect("marker");
         assert!(apply_pending_restore(&db.db_path(), &backups_dir).is_none());
+        assert!(!backups_dir.join("restore.pending").exists());
         assert!(
-            backups_dir.join("restore.pending").exists(),
-            "marker kept so the admin can cancel or fix the backup"
+            std::fs::read_dir(&backups_dir)
+                .unwrap()
+                .flatten()
+                .any(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("restore.quarantined."))
         );
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
             .fetch_one(&db.pool)
@@ -1117,173 +891,170 @@ mod tests {
         assert_eq!(count, 1, "existing DB untouched");
     }
 
-    /// An interrupted/failed copy never touches the live database: the old DB
-    /// remains intact and the marker stays retryable on the next boot.
     #[tokio::test]
-    async fn failed_restore_copy_keeps_live_db_intact_and_marker_retryable() {
+    async fn restore_attempts_never_replay_after_progress_resumes() {
+        use crate::test_support::{seed_media_item, seed_movie_library, seed_playback_state};
+        use mariner_db::write_actor::WriteActor;
+        use std::{fs, io};
         let mut db = test_db().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let backups_dir = dir.path().join("backups");
-        let live_path = db.db_path();
+        let admin = seed_user(&db.handle, "admin", true).await.id;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let library = seed_movie_library(&db.handle, "Movies", &root).await;
+        let movie = seed_media_item(&db.handle, &library.id, "/media/movie.mkv").await;
+        seed_playback_state(&db.handle, &db.pool, &admin, &movie.id, 42.5, 500.0).await;
+        let live = db.db_path();
         let svc = BackupService::new(
             db.pool.clone(),
-            live_path.clone(),
-            backups_dir.clone(),
-            "Mariner".to_owned(),
+            live.clone(),
+            dir.to_owned(),
+            "Mariner".into(),
         )
         .with_write_actor(db.handle.clone());
-        let admin = seed_user(&db.handle, "admin", true).await;
-        let backup = svc.create(admin.id).await.expect("create");
-        seed_user(&db.handle, "latecomer", false).await;
-        let expected_id = backup.id.to_string();
-        svc.restore(backup.id).await.expect("restore accepted");
+        let first = svc.create(admin.clone()).await.unwrap();
+        svc.restore(first.id).await.unwrap();
+        let latest = svc.create(admin.clone()).await.unwrap();
+        svc.restore(latest.id.clone()).await.unwrap();
+        let marker = restore::state_dir(&live).join("pending");
+        let accepted = fs::read(&marker).unwrap();
+        assert!(svc.restore(BackupId::new()).await.is_err());
+        assert_eq!(fs::read(&marker).unwrap(), accepted);
         db.shutdown().await;
-
-        let temp = restore_temp_path(&live_path);
-        let failed = apply_pending_restore_with(&live_path, &backups_dir, |_src, dst| {
-            std::fs::write(dst, b"partial restore copy").expect("write partial");
-            Err(std::io::Error::other("injected copy failure"))
-        });
-        assert!(failed.is_none(), "failed restore reports no applied id");
-        assert!(
-            !temp.exists(),
-            "a failed restore removes its partial temp file"
-        );
-        assert!(
-            backups_dir.join("restore.pending").is_file(),
-            "the marker stays so the next boot can retry"
-        );
-
-        let pool = open_pool(&live_path).await;
-        mariner_db::maintenance::quick_check(&pool)
-            .await
-            .expect("original DB still passes quick_check");
-        let late_users: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = 'latecomer'")
-                .fetch_one(&pool)
-                .await
-                .expect("count late users");
-        assert_eq!(late_users, 1, "failed restore leaves the live DB untouched");
-        pool.close().await;
-
-        assert_eq!(
-            apply_pending_restore(&live_path, &backups_dir).as_deref(),
-            Some(expected_id.as_str()),
-            "retry after the failure succeeds"
-        );
-        assert!(
-            !backups_dir.join("restore.pending").exists(),
-            "successful retry consumes the marker"
-        );
-        assert!(!temp.exists(), "successful restore leaves no temp file");
-
-        let pool = open_pool(&live_path).await;
-        mariner_db::maintenance::quick_check(&pool)
-            .await
-            .expect("restored DB passes quick_check");
-        let late_users: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = 'latecomer'")
-                .fetch_one(&pool)
-                .await
-                .expect("count late users");
-        assert_eq!(late_users, 0, "retry restored the backup point");
-        pool.close().await;
+        let write_progress = async |position: f64| {
+            let pool = open_pool(&live).await;
+            let (writer, handle) = WriteActor::new(&live).await.unwrap();
+            let actor = writer.spawn();
+            seed_playback_state(&handle, &pool, &admin, &movie.id, position, 500.0).await;
+            handle.shutdown();
+            pool.close().await;
+            actor.await.unwrap();
+        };
+        let progress = || {
+            rusqlite::Connection::open(&live)
+                .unwrap()
+                .query_row("SELECT position_seconds FROM playback_state", [], |row| {
+                    row.get::<_, f64>(0)
+                })
+                .unwrap()
+        };
+        for fault in [
+            "copy",
+            "substitution",
+            "rename",
+            "cleanup",
+            "none",
+            "offline",
+            "claim_sync",
+            "swap_sync",
+        ] {
+            if fault != "copy" {
+                restore::authorize(&live, Path::new(&latest.file_path), &latest.id).unwrap();
+            }
+            write_progress(75.0).await;
+            let offline = dir.with_extension("offline");
+            if fault == "offline" {
+                fs::rename(dir, &offline).unwrap();
+            }
+            let result = restore::apply_with(
+                &live,
+                dir,
+                |src, dst| {
+                    assert!(!marker.exists());
+                    if fault == "copy" {
+                        fs::write(dst, "partial")?;
+                        return Err(io::Error::other("copy failed"));
+                    }
+                    if fault == "substitution" {
+                        // A different, valid Mariner snapshot reaches staging.
+                        return fs::copy(&first.file_path, dst).map(|_| ());
+                    }
+                    fs::copy(src, dst).map(|_| ())
+                },
+                |src, dst| {
+                    if fault == "rename" {
+                        return Err(io::Error::other("rename failed"));
+                    }
+                    fs::rename(src, dst)
+                },
+                |db, claim, token| {
+                    if fault == "cleanup" {
+                        return Err(io::Error::other("cleanup failed"));
+                    }
+                    restore::cleanup_claim(db, claim, token)
+                },
+                |path| {
+                    if (fault == "claim_sync" && path == marker)
+                        || (fault == "swap_sync" && path == live)
+                    {
+                        Err(io::Error::other("sync failed"))
+                    } else {
+                        restore::sync_parent(path)
+                    }
+                },
+            );
+            let applied = matches!(fault, "cleanup" | "none" | "swap_sync");
+            match fault {
+                "claim_sync" => assert!(matches!(result, Err(RestoreError::State(_)))),
+                "swap_sync" => assert!(matches!(result, Err(RestoreError::SwapSync(_)))),
+                _ if applied => {
+                    assert_eq!(result.unwrap(), RestoreOutcome::Applied(latest.id.clone()))
+                }
+                _ => assert_eq!(result.unwrap(), RestoreOutcome::Rejected(latest.id.clone())),
+            }
+            if fault.ends_with("_sync") {
+                assert_eq!(
+                    try_apply_pending_restore(&live, dir).unwrap(),
+                    RestoreOutcome::NoRequest
+                );
+            }
+            assert_eq!(progress(), if applied { 42.5 } else { 75.0 });
+            write_progress(99.0).await;
+            if fault == "offline" {
+                fs::rename(&offline, dir).unwrap();
+            }
+            for _ in 0..2 {
+                assert_eq!(
+                    try_apply_pending_restore(&live, dir).unwrap(),
+                    RestoreOutcome::NoRequest
+                );
+                assert_eq!(progress(), 99.0);
+            }
+            assert_eq!(
+                RestoreCleanup::new(live.clone()).run().await.unwrap(),
+                usize::from(fault == "cleanup" || fault.ends_with("_sync"))
+            );
+            if !applied {
+                restore::authorize(&live, Path::new(&latest.file_path), &latest.id).unwrap();
+                assert_eq!(
+                    try_apply_pending_restore(&live, dir).unwrap(),
+                    RestoreOutcome::Applied(latest.id.clone())
+                );
+                assert_eq!(progress(), 42.5);
+            }
+            assert!(Path::new(&latest.file_path).is_file());
+        }
     }
 
-    /// A failure at the final atomic rename keeps the old DB intact and the
-    /// marker preserved for retry.
     #[tokio::test]
-    async fn failed_restore_rename_keeps_live_db_and_marker() {
-        let mut db = test_db().await;
-        let dir = tempfile::tempdir().expect("tempdir");
-        let backups_dir = dir.path().join("backups");
-        let live_path = db.db_path();
-        let svc = BackupService::new(
-            db.pool.clone(),
-            live_path.clone(),
-            backups_dir.clone(),
-            "Mariner".to_owned(),
-        )
-        .with_write_actor(db.handle.clone());
-        let admin = seed_user(&db.handle, "admin", true).await;
-        let backup = svc.create(admin.id).await.expect("create");
-        seed_user(&db.handle, "latecomer", false).await;
-        svc.restore(backup.id).await.expect("restore accepted");
-        db.shutdown().await;
-
-        // The copy step stages a directory at the temp path. File::open and
-        // sync_all succeed on it, then std::fs::rename(temp, live) really
-        // fails with ENOTDIR before the live DB is replaced.
-        let failed = apply_pending_restore_with(&live_path, &backups_dir, |_src, dst| {
-            std::fs::create_dir(dst)?;
-            Ok(())
-        });
-        assert!(failed.is_none());
-        assert!(
-            backups_dir.join("restore.pending").is_file(),
-            "marker kept for retry"
-        );
-
-        let pool = open_pool(&live_path).await;
-        let late_users: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = 'latecomer'")
-                .fetch_one(&pool)
-                .await
-                .expect("count late users");
+    async fn interrupted_attempt_is_inert_and_legacy_sidecars_are_never_guessed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut live = test_db().await;
+        live.shutdown().await;
+        let db = live.db_path();
+        let wal = snapshot_sidecar(&db, "-wal.restore-old");
+        std::fs::write(&wal, "committed").unwrap();
+        assert!(try_apply_pending_restore(&db, dir.path()).is_err());
+        assert_eq!(std::fs::read(&wal).unwrap(), b"committed");
+        std::fs::remove_file(wal).unwrap();
+        let (claim, temp) = seed_interrupted_restore(&db);
+        std::fs::write(&temp, "partial").unwrap();
         assert_eq!(
-            late_users, 1,
-            "failed rename leaves the original live DB intact"
+            try_apply_pending_restore(&db, dir.path()).unwrap(),
+            RestoreOutcome::NoRequest
         );
-        pool.close().await;
-    }
-
-    #[test]
-    fn crash_left_staged_sidecars_are_recovered_before_invalid_backup_boot() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let db_path = dir.path().join("live.db");
-        let backups_dir = dir.path().join("backups");
-        std::fs::create_dir_all(&backups_dir).expect("backups dir");
-        std::fs::write(&db_path, b"old-db").expect("old db");
-        let wal = snapshot_sidecar(&db_path, "-wal");
-        let shm = snapshot_sidecar(&db_path, "-shm");
-        let aside_wal = snapshot_sidecar(&db_path, "-wal.restore-old");
-        let aside_shm = snapshot_sidecar(&db_path, "-shm.restore-old");
-        std::fs::write(&aside_wal, b"old-wal").expect("aside wal");
-        std::fs::write(&aside_shm, b"old-shm").expect("aside shm");
-        let missing_backup = backups_dir.join("missing.db");
-        std::fs::write(
-            backups_dir.join("restore.pending"),
-            format!("{}\n", missing_backup.display()),
-        )
-        .expect("marker");
-
-        assert!(apply_pending_restore(&db_path, &backups_dir).is_none());
-        assert_eq!(std::fs::read(&wal).expect("recovered wal"), b"old-wal");
-        assert_eq!(std::fs::read(&shm).expect("recovered shm"), b"old-shm");
-        assert!(!aside_wal.exists(), "recovered aside WAL is moved");
-        assert!(!aside_shm.exists(), "recovered aside SHM is moved");
-    }
-
-    #[test]
-    fn staging_sidecars_aside_round_trips_on_failure() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let db_path = dir.path().join("live.db");
-        let wal = snapshot_sidecar(&db_path, "-wal");
-        let shm = snapshot_sidecar(&db_path, "-shm");
-        std::fs::write(&wal, b"old-wal").expect("plant wal");
-        std::fs::write(&shm, b"old-shm").expect("plant shm");
-
-        let staged = stage_sidecars_aside(&db_path).expect("stage sidecars");
-        assert!(!wal.exists(), "WAL moved aside");
-        assert!(!shm.exists(), "SHM moved aside");
-        assert_eq!(staged.len(), 2);
-        restore_staged_sidecars(staged);
-        assert_eq!(std::fs::read(&wal).expect("wal restored"), b"old-wal");
-        assert_eq!(std::fs::read(&shm).expect("shm restored"), b"old-shm");
-        assert!(
-            !snapshot_sidecar(&db_path, "-wal.restore-old").exists(),
-            "aside WAL name is gone after restore"
-        );
+        assert_eq!(RestoreCleanup::new(db.clone()).run().await.unwrap(), 1);
+        assert!(!temp.exists() && !claim.exists());
+        assert!(backup_is_valid(&db));
     }
 
     /// Seed a DB, back it up, wipe it and its sidecars, restore, then assert
@@ -1352,7 +1123,7 @@ mod tests {
             .await
             .expect("restore accepted");
         assert!(accepted.restart_required);
-        let marker = backups_dir.join("restore.pending");
+        let marker = restore::state_dir(&live_path).join("pending");
         assert!(marker.is_file(), "restore marker written");
 
         // Simulate the operator wiping the DB then booting with the marker:

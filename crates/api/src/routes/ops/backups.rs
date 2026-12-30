@@ -248,7 +248,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_list_delete_restore_download_cycle() {
-        let (state, token, _db, backups_dir) = state_with_backups().await;
+        let (state, token, db, backups_dir) = state_with_backups().await;
+        let marker = db.db_path().with_added_extension("restore").join("pending");
         let app = router().with_state(state);
 
         // The body is captured first so a failure reports the server's error
@@ -276,7 +277,7 @@ mod tests {
         let created: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let id = created["id"].as_str().unwrap().to_owned();
         assert!(created["size_bytes"].as_i64().unwrap() > 0);
-        assert!(!backups_dir.join("restore.pending").exists());
+        assert!(!marker.exists());
         assert!(
             backups_dir
                 .read_dir()
@@ -337,10 +338,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::ACCEPTED);
         let restore = body_json(res).await;
         assert_eq!(restore["restart_required"], true);
-        assert!(
-            backups_dir.join("restore.pending").is_file(),
-            "marker written"
-        );
+        assert!(marker.is_file(), "marker written");
 
         let res = app
             .clone()

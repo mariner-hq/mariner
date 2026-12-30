@@ -1,9 +1,10 @@
 //! Scheduler + job-catalog tests.
 
-use super::builtins::{db_maintenance_job, session_cleanup_job};
+use super::builtins::{db_maintenance_job, restore_cleanup_job, session_cleanup_job};
 use super::engine::{next_daily, validate_schedule};
 use super::{SchedulerService, next_run_after};
 use crate::ScheduledTaskId;
+use crate::services::backup::RestoreCleanup;
 use crate::services::ops::jobs::{
     CancelToken, ExecutorRegistry, Job, JobContext, JobError, JobExecutor, JobOrigin, JobOutcome,
     ProgressReporter,
@@ -17,6 +18,64 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+
+#[tokio::test]
+async fn restore_cleanup_leaves_authorizations_and_recovery_evidence_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (claim, stage) = crate::services::backup::seed_interrupted_restore(&dir.join("movie.db"));
+    let unrelated = format!("movie.db.restore/restore.consumed.{}", uuid::Uuid::new_v4());
+    let keep = [
+        "movie.db.restore/pending",
+        "movie.db.restore/request",
+        "restore.quarantined.legacy",
+        "movie.db",
+        "movie.db-wal",
+        "movie.db-wal.restore-old",
+        "movie.db.restore/restore.consumed.unknown",
+        &unrelated,
+    ];
+    for file in keep {
+        std::fs::write(dir.join(file), "keep").unwrap();
+    }
+    let task = restore_cleanup_job(RestoreCleanup::new(dir.join("movie.db")));
+    std::fs::create_dir(&stage).unwrap();
+    assert!(task.run(ctx(0)).await.is_err());
+    assert!(claim.exists());
+    std::fs::remove_dir(&stage).unwrap();
+    task.run(ctx(0)).await.unwrap();
+    task.run(ctx(1)).await.unwrap();
+    assert!(!claim.exists());
+    for file in keep {
+        assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"keep");
+    }
+}
+
+#[tokio::test]
+async fn restore_cleanup_is_seeded_once_and_stays_disabled_after_restart() {
+    let db = test_db().await;
+    let scheduler = || {
+        let job = restore_cleanup_job(RestoreCleanup::new(db.db_path()));
+        SchedulerService::new(db.pool.clone(), ExecutorRegistry::from_jobs(vec![job]))
+            .with_write_actor(db.handle.clone())
+    };
+    let service = scheduler();
+    service.ensure_seeded().await.unwrap();
+    let task = service.list().await.unwrap().pop().unwrap();
+    assert_eq!(task.kind, "cleanup_restore");
+    assert_eq!(
+        serde_json::from_str::<ScheduleSpec>(&task.schedule).unwrap(),
+        ScheduleSpec::Interval { seconds: 1800 }
+    );
+    scheduled_task::update_schedule(&db.handle, &task.id, &task.schedule, false, 0, now_secs())
+        .await
+        .unwrap();
+    let restarted = scheduler();
+    restarted.ensure_seeded().await.unwrap();
+    let tasks = restarted.list().await.unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert!(!tasks[0].enabled);
+}
 
 fn ctx(now: i64) -> JobContext {
     JobContext {
