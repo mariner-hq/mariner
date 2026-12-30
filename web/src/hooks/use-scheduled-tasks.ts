@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { scheduledTaskKeys } from "@/lib/query-keys";
 import { useSseEvents } from "@/hooks/use-event-source";
@@ -56,7 +56,7 @@ export function useCreateScheduledTask() {
   return useMutation({
     mutationFn: async (body: components["schemas"]["CreateScheduledTaskRequest"]) => {
       const result = await client.scheduled_tasks.admin.list.post(body);
-      if (result.error) throw result.error;
+      assertSuccess(result);
       return result.data;
     },
     onSuccess: () => invalidate(queryClient),
@@ -76,7 +76,7 @@ export function useUpdateScheduledTask() {
       enabled: boolean;
     }) => {
       const result = await client.scheduled_tasks.admin.patch.patch(id, { schedule, enabled });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => invalidate(queryClient),
   });
@@ -87,7 +87,7 @@ export function useRunScheduledTask() {
   return useMutation({
     mutationFn: async (id: string) => {
       const result = await client.scheduled_tasks.admin.run.post(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => invalidate(queryClient),
   });
@@ -98,7 +98,7 @@ export function useDeleteScheduledTask() {
   return useMutation({
     mutationFn: async (id: string) => {
       const result = await client.scheduled_tasks.admin.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => invalidate(queryClient),
   });

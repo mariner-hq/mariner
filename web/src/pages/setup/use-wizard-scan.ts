@@ -12,13 +12,15 @@ import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
+type ScanFailure = { id: string; name: string; message: string };
 
 export interface UseWizardScanResult {
   scanState: AggregateScanProgress;
-  startFailureMessages: string[];
+  startFailures: ScanFailure[];
   cancelling: boolean;
+  cancelError: string | null;
   /** Record the ids and start a pipeline for each not-yet-started library. */
-  addScans: (ids: string[]) => void;
+  addScans: (created: Pick<LibraryResponse, "id" | "name">[]) => void;
   /** Cancel only libraries still scanning; false when nothing was left, so the caller advances. */
   cancelScans: () => boolean;
 }
@@ -30,15 +32,16 @@ export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult
   const startScan = useStartScan();
   const cancelScan = useCancelScan();
   const [scanIds, setScanIds] = useState<string[]>([]);
-  const [scanStartErrors, setScanStartErrors] = useState<Partial<Record<string, string>>>({});
+  const [scanStartErrors, setScanStartErrors] = useState<Record<string, ScanFailure>>({});
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   // A ref avoids closure staleness when addScans runs after uncommitted state updates.
   const startedScanIds = useRef<Set<string>>(new Set());
 
   const byId = useScansProgress(scanIds);
 
   const statesForScan: ScanProgressState[] = scanIds.map((id) => {
-    if (scanStartErrors[id] !== undefined) return { ...INITIAL_SCAN_STATE, phase: "complete" };
+    if (Object.hasOwn(scanStartErrors, id)) return { ...INITIAL_SCAN_STATE, phase: "complete" };
     const ticker = byId[id] ?? INITIAL_SCAN_STATE;
     const library = libraries.find((candidate) => candidate.id === id);
     // Combine live/persisted ticker state with the persisted library snapshot
@@ -46,23 +49,20 @@ export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult
     return library ? resolveScanProgress(ticker, library) : ticker;
   });
   const scanState = aggregateScanProgress(statesForScan);
-  const startFailureMessages = scanIds
-    .map((id) => scanStartErrors[id])
-    .filter((message): message is string => message !== undefined);
+  const startFailures = Object.values(scanStartErrors);
 
   const addScans = useCallback(
-    (ids: string[]) => {
-      setScanIds((current) => Array.from(new Set([...current, ...ids])));
-      for (const id of ids) {
+    (created: Pick<LibraryResponse, "id" | "name">[]) => {
+      setScanIds((current) => Array.from(new Set([...current, ...created.map(({ id }) => id)])));
+      for (const { id, name } of created) {
         if (startedScanIds.current.has(id)) continue;
         startedScanIds.current.add(id);
-        startScan.mutate(id, {
-          onError: (error) => {
-            setScanStartErrors((currentErrors) => ({
-              ...currentErrors,
-              [id]: isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError,
-            }));
-          },
+        // Per-call mutate callbacks only observe the last concurrent request.
+        void startScan.mutateAsync(id).catch((error: unknown) => {
+          setScanStartErrors((currentErrors) => ({
+            ...currentErrors,
+            [id]: { id, name, message: isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError },
+          }));
         });
       }
     },
@@ -80,9 +80,15 @@ export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult
     });
     if (stillScanning.length === 0) return false;
     setCancelling(true);
-    stillScanning.forEach((id) => cancelScan.mutate(id));
+    setCancelError(null);
+    void Promise.allSettled(stillScanning.map((id) => cancelScan.mutateAsync(id))).then((results) => {
+      if (results.some((result) => result.status === "rejected")) {
+        setCancelError(strings.error.generic);
+        setCancelling(false);
+      }
+    });
     return true;
   }, [scanIds, libraries, byId, cancelScan]);
 
-  return { scanState, startFailureMessages, cancelling, addScans, cancelScans };
+  return { scanState, startFailures, cancelling, cancelError, addScans, cancelScans };
 }

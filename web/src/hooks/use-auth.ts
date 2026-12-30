@@ -1,12 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@/types/api";
 import { client } from "@/lib/client";
-import { assertOk, isApiError, type ApiErrorBody } from "@/lib/api";
+import { assertOk, assertSuccess, isApiError, type ApiErrorBody } from "@/lib/api";
 import { authKeys } from "@/lib/query-keys";
 
 type UserResponse = components["schemas"]["UserResponse"];
 type LoginRequest = components["schemas"]["LoginRequest"];
 type RegisterRequest = components["schemas"]["RegisterRequest"];
+
+export class SessionRequired extends Error {
+  constructor(readonly expired: boolean) {
+    super("Session required");
+  }
+}
 
 /** The authenticated user from the session cookie; 401 when logged out, which is what AuthGuard redirects on. */
 export function useCurrentUser() {
@@ -14,9 +20,18 @@ export function useCurrentUser() {
   return useQuery({
     queryKey: authKeys.me,
     queryFn: async ({ signal }) => {
-      const current = assertOk(await client.auth.me.get());
+      const result = await client.auth.me.get();
       signal.throwIfAborted();
       const previous = cache.getQueryData<UserResponse>(authKeys.me);
+      if (result.response?.status === 401) {
+        // A later outage must never revive a previously rejected viewer.
+        if (previous) {
+          cache.setQueryData(authKeys.me, null);
+          cache.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== authKeys.me[0] });
+        }
+        throw new SessionRequired(Boolean(previous));
+      }
+      const current = assertOk(result);
       if (previous && previous.id !== current.id) {
         // A cookie change in another tab can bypass this tab's logout.
         // Discard viewer-scoped results before the new player's first render.
@@ -26,6 +41,8 @@ export function useCurrentUser() {
     },
     // 401 (no session) is expected, not transient — never retry it.
     retry: false,
+    networkMode: "always",
+    refetchOnReconnect: true,
   });
 }
 
@@ -40,15 +57,21 @@ export function useLogin() {
   });
 }
 
-export function useLogout() {
+export function useLogout(onSignedOut: (outcome: "expired" | "signed-out") => void) {
   const queryClient = useQueryClient();
-  return useMutation<void, ApiErrorBody>({
+  return useMutation<"expired" | "signed-out", unknown, void>({
+    networkMode: "always",
     mutationFn: async () => {
-      await client.auth.logout.post();
+      const result = await client.auth.logout.post();
+      if (result.response?.status === 401) return "expired";
+      assertSuccess(result);
+      return "signed-out";
     },
-    onSuccess: () => {
+    onSuccess: (outcome) => {
       queryClient.setQueryData(authKeys.me, null);
       queryClient.clear();
+      // Mutation-level callbacks survive navigation away from the initiating shell.
+      onSignedOut(outcome);
     },
   });
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -14,13 +14,17 @@ import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
+import type * as AuthHooks from "@/hooks/use-auth";
+import { client } from "@/lib/client";
+import { assignDocument } from "@/lib/navigation";
 import { authSession } from "@/test/mocks/auth";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { FakeLocalStorage } from "@/test/mocks";
 
-vi.mock("@/hooks/use-auth", () => ({
+vi.mock("@/lib/navigation", () => ({ assignDocument: vi.fn() }));
+vi.mock("@/hooks/use-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof AuthHooks>(),
   useCurrentUser: vi.fn(),
-  useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 function renderAppShell(initialEntry = "/", rail = false) {
@@ -60,6 +64,7 @@ function renderAppShell(initialEntry = "/", rail = false) {
 
 describe("AppShell", () => {
   beforeEach(() => {
+    vi.mocked(assignDocument).mockClear();
     // Rail preference persists to localStorage — reset so a collapse can't
     // leak between tests.
     FakeLocalStorage.reset();
@@ -72,7 +77,40 @@ describe("AppShell", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each([200, 401])("finishes sign-out after the initiating shell unmounts (%i)", async (status) => {
+    let finish: () => void = () => { throw new Error("Sign-out did not start"); };
+    const logout = vi.spyOn(client.auth.logout, "post").mockImplementationOnce(() =>
+      new Promise((resolve) => {
+        finish = () => resolve({ response: new Response(null, { status }), data: undefined });
+      }),
+    );
+    const view = renderAppShell();
+    fireEvent.click(await screen.findByRole("button", { name: strings.shell.profile.menuLabel }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.shell.profile.signOut }));
+    await waitFor(() => expect(logout).toHaveBeenCalledOnce());
+    view.unmount();
+    expect(assignDocument).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(assignDocument).toHaveBeenCalledWith(status === 401 ? "/login?reason=expired" : "/login"));
+    expect(assignDocument).toHaveBeenCalledOnce();
+  });
+
+  it("offers a sign-out retry without navigating until the server confirms", async () => {
+    const logout = vi.spyOn(client.auth.logout, "post")
+      .mockResolvedValueOnce({ response: new Response(null, { status: 500 }), error: undefined })
+      .mockResolvedValueOnce({ response: new Response(), data: undefined });
+    renderAppShell();
+    fireEvent.click(await screen.findByRole("button", { name: strings.shell.profile.menuLabel }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.shell.profile.signOut }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(strings.auth.logoutUnconfirmed);
+    expect(assignDocument).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    await waitFor(() => expect(assignDocument).toHaveBeenCalledWith("/login"));
+    expect(logout).toHaveBeenCalledTimes(2);
   });
 
   it("renders the rail navigation and profile", async () => {

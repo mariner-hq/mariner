@@ -166,6 +166,8 @@ export const esStrings: LocaleBundle = {
     pinSubmit: "Desbloquear",
     pinError: "Ese PIN no coincide. Inténtalo de nuevo.",
     sessionExpired: "Tu sesión ha caducado: vuelve a iniciar sesión para continuar.",
+    sessionUnavailable: "No pudimos verificar tu sesión. Comprueba tu conexión e inténtalo de nuevo.",
+    logoutUnconfirmed: "No pudimos confirmar el cierre de sesión. Es posible que siga abierta.",
     invalidCredentials: "Usuario o contraseña incorrectos.",
     registrationUnconfirmed: "No se pudo confirmar la creación de la cuenta. Comprueba tu conexión antes de volver a intentarlo.",
     registrationClosed: "Este servidor ya tiene administrador.",
@@ -810,6 +812,7 @@ export const esStrings: LocaleBundle = {
     buffering: "Cargando…",
     startingStream: "Iniciando transmisión…",
     syncOverflow: "Demasiadas reproducciones sin guardar. Vuelve a abrir el reproductor con conexión para seguir guardando el progreso.",
+    syncFailed: "No pudimos confirmar que se guardara el progreso de reproducción.",
     syncPending: "El progreso anterior aún no se ha guardado. Comprueba tu conexión y vuelve a intentarlo.",
     streamTimeout:
       "Esta transmisión tarda demasiado en iniciar. Inténtalo de nuevo en un momento.",

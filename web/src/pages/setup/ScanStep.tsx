@@ -7,17 +7,20 @@ import {
   phasesElapsed,
 } from "@/hooks/scan-state";
 import { strings } from "@/lib/strings";
+import type { UseWizardScanResult } from "@/pages/setup/use-wizard-scan";
 
 export function ScanStep({
   state,
   startFailures,
   cancelling,
+  cancelError,
   onCancel,
   onContinue,
 }: {
   state: AggregateScanProgress;
-  startFailures: string[];
+  startFailures: UseWizardScanResult["startFailures"];
   cancelling: boolean;
+  cancelError?: string | null;
   onCancel: () => void;
   onContinue: () => void;
 }) {
@@ -68,6 +71,7 @@ export function ScanStep({
 
   return (
     <div className="mt-8 space-y-4">
+      {cancelError && <p role="alert" className="text-error">{cancelError}</p>}
       <h1 className="text-headline-md font-headline-md text-on-surface">
         {heading}
       </h1>
@@ -166,9 +170,10 @@ export function ScanStep({
               )}
             </li>
           )}
-          {startFailures.map((message) => (
-            <li key={message} className="flex items-center gap-2">
+          {startFailures.map(({ id, name, message }) => (
+            <li key={id} className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-error" aria-hidden="true" />
+              <strong>{name}</strong>
               {strings.setup.scanStartFailed(message)}
             </li>
           ))}

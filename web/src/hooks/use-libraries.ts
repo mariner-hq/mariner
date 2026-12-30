@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@/types/api";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { homeKeys, libraryKeys, systemKeys } from "@/lib/query-keys";
 
@@ -85,7 +85,7 @@ export function useDeleteLibrary() {
   const queryClient = useQueryClient();
   return useMutation<void, unknown, string>({
     mutationFn: async (id) => {
-      await client.libraries.deleteById.delete(id);
+      assertSuccess(await client.libraries.deleteById.delete(id));
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });

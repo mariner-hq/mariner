@@ -8,6 +8,8 @@ import { ShellNavStrip } from "@/components/shell/ShellNavStrip";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
+import { Banner } from "@/components/ui/Banner";
+import { Button } from "@/components/ui/Button";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { ArtSourceContext } from "@/components/ui/art-source";
@@ -40,7 +42,10 @@ function AppShellChrome() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
   const profile = useCurrentProfile();
-  const logout = useLogout();
+  const logout = useLogout((outcome) => {
+    // Full load: the boot payload must resolve the anonymous theme.
+    assignDocument(outcome === "expired" ? "/login?reason=expired" : "/login");
+  });
   // Party presence events drive room discovery/removal on the nav indicator;
   // the SSE feed is mounted here so every shell page observes it.
   usePartyPresenceSync();
@@ -97,12 +102,7 @@ function AppShellChrome() {
   );
 
   const onSignOut = useCallback(() => {
-    logout.mutate(undefined, {
-      onSuccess: () => {
-        // Full load: the boot payload must resolve the anonymous theme.
-        assignDocument("/login");
-      },
-    });
+    if (!logout.isPending) logout.mutate();
   }, [logout]);
 
   const onMarkAllRead = useCallback(() => markAllRead(), [markAllRead]);
@@ -171,6 +171,12 @@ function AppShellChrome() {
               </nav>
             )}
             <div className="min-w-0">
+              {logout.isError && (
+                <Banner variant="error" role="alert">
+                  {strings.auth.logoutUnconfirmed}{" "}
+                  <Button variant="ghost" onClick={onSignOut}>{strings.error.retry}</Button>
+                </Banner>
+              )}
               {/* Keep the navigation mounted while a lazy page loads. */}
               <Suspense fallback={<RouteFallback />}>
                 <Outlet />

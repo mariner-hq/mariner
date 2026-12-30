@@ -12,6 +12,20 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("reports an outage once while keeping the original command for retry", async () => {
+    const send = vi.fn().mockRejectedValue(new TypeError("offline"));
+    const events = { failed: vi.fn(), settled: vi.fn(), overflow: vi.fn() };
+    const writer = playbackWriter(snapshot(), send, vi.fn(), events);
+    writer.mutate(sample(30));
+    await writer.retry();
+    await writer.retry();
+    expect(events.failed).toHaveBeenCalledOnce();
+    expect(writer.outstanding()).toBe(true);
+    send.mockResolvedValue(accepted(30, 1));
+    await writer.retry();
+    expect(writer.outstanding()).toBe(false);
+  });
+
   it("preserves a rewatch finish when discovery confirms its original completed revision", async () => {
     const send = vi.fn().mockResolvedValueOnce(accepted(96, 2)).mockResolvedValueOnce(accepted(6, 3));
     const initial = snapshot(accepted(100, 1).state, 1);

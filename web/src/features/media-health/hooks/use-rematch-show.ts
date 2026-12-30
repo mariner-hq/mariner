@@ -1,3 +1,4 @@
+import { assertSuccess } from "@/lib/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import { healthKeys } from "@/lib/query-keys";
@@ -8,7 +9,7 @@ export function useRematchShow() {
   return useMutation({
     mutationFn: async (showId: string) => {
       const result = await client.shows.enrich.post(showId);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: healthKeys.all });

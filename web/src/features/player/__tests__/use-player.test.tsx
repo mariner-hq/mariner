@@ -1,5 +1,8 @@
 import { snapshot } from "./playback-snapshot";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { authSession } from "@/test/mocks/auth";
+import { authKeys } from "@/lib/query-keys";
 import { useEffect, useRef } from "react";
 import {
   createMemoryHistory,
@@ -13,6 +16,9 @@ import { describe, expect, it, vi, afterEach, beforeEach, type MockInstance } fr
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
+import { AuthGuard } from "@/pages/auth/AuthGuard";
+import { PlayerPage } from "@/features/player/PlayerPage";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { strings } from "@/lib/strings";
 import { usePlayer, usePlayerPosition, type PlayerContextValue, type PlayerPositionContextValue } from "@/features/player/hooks/use-player";
@@ -319,6 +325,49 @@ describe("PlayerProvider", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("keeps the active HLS stage through session recovery and tears it down on 401", async () => {
+    const api = setupApi();
+    const me = api("auth.me.get");
+    me.mockResolvedValue(apiOk(authSession({ id: "viewer" }).data));
+    const root = createRootRoute({ component: Outlet });
+    const guard = createRoute({ getParentRoute: () => root, id: "auth-guard", component: AuthGuard });
+    const player = createRoute({ getParentRoute: () => guard, path: "/player/$id", component: PlayerPage });
+    const login = createRoute({ getParentRoute: () => root, path: "/login", component: () => null });
+    const router = createRouter({
+      routeTree: root.addChildren([guard.addChildren([player]), login]),
+      history: createMemoryHistory({ initialEntries: ["/player/item-1"] }),
+    });
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    render(
+      <QueryClientProvider client={cache}>
+        <ThemeProvider><RouterProvider router={router} /></ThemeProvider>
+      </QueryClientProvider>,
+    );
+    const stage = await screen.findByTestId("player-stage");
+    const video = videoEl();
+    await waitFor(() => expect(hlsMockRef.current?.attachMedia).toHaveBeenCalledWith(video));
+    const hls = hlsMockRef.current;
+    setMediaState(2590, 42);
+    me.mockResolvedValueOnce({ response: new Response(null, { status: 503 }) });
+    await act(() => cache.invalidateQueries({ queryKey: authKeys.me }));
+    const retry = await within(stage).findByRole("button", { name: strings.error.retry });
+    expect(videoEl()).toBe(video);
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(videoEl()).toBe(video);
+    expect(video.currentTime).toBe(42);
+    expect(hlsMockRef.current).toBe(hls);
+    expect(hls?.destroy).not.toHaveBeenCalled();
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledOnce();
+
+    me.mockResolvedValue({ response: new Response(null, { status: 401 }) });
+    await act(() => cache.invalidateQueries({ queryKey: authKeys.me }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(router.state.location.search).toMatchObject({ reason: "expired", redirect: "/player/item-1" });
+    expect(video).not.toBeInTheDocument();
+    expect(hls?.destroy).toHaveBeenCalled();
   });
 
   it("fetches item, HLS session, subtitles, trickplay, next-up and playback state on mount", async () => {

@@ -864,6 +864,30 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(strings.scan.bgMetadataComplete(10, 10, 0))).toBeInTheDocument();
   });
 
+  it("scans both libraries after a partial creation retry and identifies identical failures", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([
+      makeDetectedFolder(),
+      makeDetectedFolder({ path: "/media/tv", type: "tv" }),
+    ]));
+    mocks("libraries.list.post")
+      .mockResolvedValueOnce(apiOk(LIBRARY))
+      .mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
+      .mockResolvedValueOnce(apiOk(makeLibrary({ id: "lib-2", name: "tv", type: "tv", path: "/media/tv" })));
+    mocks("libraries.scan.post").mockResolvedValue({ response: new Response(null, { status: 503 }) });
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToFolders();
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    const message = strings.setup.scanStartFailed(strings.error.generic);
+    await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(2));
+    expect(screen.getByText("movies")).toBeVisible();
+    expect(screen.getByText("tv")).toBeVisible();
+    expect(mocks("libraries.list.post")).toHaveBeenCalledTimes(3);
+    expect(mocks("libraries.scan.post")).toHaveBeenCalledWith("lib-1");
+    expect(mocks("libraries.scan.post")).toHaveBeenCalledWith("lib-2");
+  });
+
   it("aggregates two libraries into one bar and waits for both to finish", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(
       apiOk([
@@ -904,11 +928,13 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(`${strings.setup.phaseComplete} · 142 items found`)).toBeInTheDocument();
   });
 
-  it("cancels the running scans", async () => {
+  it("allows retry when scan cancellation returns an empty 500", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
     mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
     mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
-    mocks("libraries.scan.cancel.post").mockResolvedValue(apiOk(undefined));
+    mocks("libraries.scan.cancel.post")
+      .mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
+      .mockResolvedValue(apiOk(undefined));
 
     view = renderWithProvider(<SetupWizardPage />);
     await goToScan();
@@ -916,7 +942,9 @@ describe("SetupWizardPage", () => {
     emitScan("scan.started", { library_id: "lib-1" });
     fireEvent.click(screen.getByRole("button", { name: strings.setup.cancelScan }));
 
-    await waitFor(() => expect(mocks("libraries.scan.cancel.post")).toHaveBeenCalledWith("lib-1"));
+    expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.cancelScan }));
+    await waitFor(() => expect(mocks("libraries.scan.cancel.post")).toHaveBeenNthCalledWith(2, "lib-1"));
   });
 
   it("continues home once the scan completes", async () => {

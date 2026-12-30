@@ -88,6 +88,7 @@ describe("useCurrentUser", () => {
 
   it("surfaces a 401 as an error instead of retrying", async () => {
     meGetMock.mockResolvedValue({
+      response: new Response(null, { status: 401 }),
       data: undefined,
       error: { code: "unauthorized", message: "no session" },
     });
@@ -115,10 +116,30 @@ describe("useLogin", () => {
 });
 
 describe("useLogout", () => {
+  it.each([403, 500, 0])("keeps viewer data on unconfirmed sign-out (%i)", async (status) => {
+    const cache = new QueryClient();
+    cache.setQueryData(authKeys.me, USER);
+    cache.setQueryData(homeKeys.feed, ["private"]);
+    if (status) logoutPostMock.mockResolvedValue({ response: new Response(null, { status }) });
+    else logoutPostMock.mockRejectedValue(new TypeError("offline"));
+    const onSignedOut = vi.fn();
+    const { result } = renderHook(() => useLogout(onSignedOut), {
+      wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+    });
+    await expect(result.current.mutateAsync()).rejects.toThrow();
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(cache.getQueryData(authKeys.me)).toEqual(USER);
+    expect(cache.getQueryData(homeKeys.feed)).toEqual(["private"]);
+    logoutPostMock.mockResolvedValue({ response: new Response(null, { status: 401 }) });
+    await expect(result.current.mutateAsync()).resolves.toBe("expired");
+    expect(onSignedOut).toHaveBeenCalledWith("expired");
+    expect(cache.getQueryData(homeKeys.feed)).toBeUndefined();
+  });
+
   it("posts the logout endpoint", async () => {
     logoutPostMock.mockResolvedValue({ data: undefined, error: undefined });
 
-    const { result } = renderHook(() => useLogout(), { wrapper });
+    const { result } = renderHook(() => useLogout(vi.fn()), { wrapper });
     act(() => result.current.mutate());
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));

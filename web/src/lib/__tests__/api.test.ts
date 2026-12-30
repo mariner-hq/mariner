@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, isApiError, assertOk, isSafeRedirectPath, sessionExpiryMiddleware } from "@/lib/api";
+import { api, isApiError, assertOk, assertSuccess, isSafeRedirectPath, sessionExpiryMiddleware } from "@/lib/api";
 
 describe("api client", () => {
+  it("checks status independently of an empty or malformed error body", () => {
+    const response = new Response(null, { status: 500 });
+    for (const error of [undefined, "", null, "gateway error"]) {
+      expect(() => assertSuccess({ response, error })).toThrow();
+    }
+    expect(() => assertOk({ data: "untrusted", response })).toThrow();
+    expect(() => assertSuccess({ response: new Response(null, { status: 204 }) })).not.toThrow();
+  });
+
   it("provides a typed openapi-fetch client", () => {
     expect(api).toBeDefined();
     expect(typeof api.GET).toBe("function");
