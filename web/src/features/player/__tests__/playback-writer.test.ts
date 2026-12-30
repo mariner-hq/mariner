@@ -48,6 +48,30 @@ describe("playbackWriter", () => {
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 1 }));
   });
 
+  it.each([70, 96])("keeps a finish queued behind %i% in its original viewing during renewal", async (position) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(position, 1);
+    });
+    if (position === 70) send.mockResolvedValueOnce(accepted(97, 2));
+    send.mockResolvedValueOnce(accepted(6, position === 70 ? 3 : 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(position));
+    writer.mutate(sample(97));
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(position === 70 ? 3 : 2);
+    if (position === 70) expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ position_seconds: 97 }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6 }));
+  });
+
   it.each([1, 2])("keeps an offline checkpoint exact when renewal returns revision %i", async (revision) => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     try {

@@ -30,7 +30,8 @@ export function playbackWriter(
   let exactOnly = false;
   let retired = false;
   let renewal: Promise<void> | undefined;
-  let resumedSample: PositionSample | undefined;
+  type Checkpoint = { sample: PositionSample; generation: number };
+  let resumedSample: Checkpoint | undefined;
   let resumedOffline = false;
   let replay = initial.state?.completed === true;
   let completed = false;
@@ -45,18 +46,19 @@ export function playbackWriter(
   let commandGeneration = 0;
   // Only coalesce within a viewing. Preserve each prior viewing's final
   // sample until its acknowledgement decides the next command's intent.
-  const boundaries: { sample: PositionSample; generation: number }[] = [];
+  const boundaries: Checkpoint[] = [];
   // Keep new viewings separate while the preceding pause is still draining.
   const resumedBoundaries: typeof boundaries = [];
-  let pending: PositionSample | undefined;
+  let pending: Checkpoint | undefined;
   let uncertain: Command | undefined;
   const hasQueuedWork = () => !fenced && Boolean(uncertain || pending || boundaries.length);
 
   function nextCommand(): Command | undefined {
     if (uncertain) return uncertain;
     const boundary = boundaries.shift();
-    const sample = boundary?.sample ?? pending;
-    if (!sample) return;
+    const checkpoint = boundary ?? pending;
+    if (!checkpoint) return;
+    const { sample } = checkpoint;
     const body: Command = {
       intent: replay ? "replay" : "progress",
       mutation_id: mutationId(),
@@ -65,7 +67,7 @@ export function playbackWriter(
       position_seconds: sample.positionSeconds,
       duration_seconds: sample.durationSeconds,
     };
-    commandGeneration = boundary?.generation ?? generation;
+    commandGeneration = checkpoint.generation;
     if (!boundary) pending = undefined;
     uncertain = body;
     return body;
@@ -114,6 +116,8 @@ export function playbackWriter(
         ) {
           revision = ack.revision;
           if (ack.state.completed) {
+            if (pending?.generation === commandGeneration) pending = undefined;
+            if (resumedSample?.generation === commandGeneration) resumedSample = undefined;
             for (const queue of [boundaries, resumedBoundaries]) {
               if (queue[0]?.generation === commandGeneration) queue.shift();
             }
@@ -122,7 +126,6 @@ export function playbackWriter(
           // sample. Only the finishing generation's own tail is obsolete.
           replay = ack.state.completed && commandGeneration !== generation;
           completed = ack.state.completed && !replay;
-          if (completed) pending = resumedSample = undefined;
         } else {
           fenced = true;
         }
@@ -189,9 +192,9 @@ export function playbackWriter(
     outstanding: () => Boolean(renewal) || hasQueuedWork(),
     restart: (playing: boolean) => {
       if (saturated || (fenced && !renewal)) return;
-      const sample = renewal ? resumedSample : pending;
-      if (!completed && !uncertain && !sample) return;
-      if (sample) {
+      const checkpoint = renewal ? resumedSample : pending;
+      if (!completed && !uncertain && !checkpoint) return;
+      if (checkpoint) {
         if (boundaries.length + resumedBoundaries.length === MAX_BOUNDARIES) {
           // Finish the accepted prefix, but never mix a later viewing into it.
           saturated = true;
@@ -199,7 +202,7 @@ export function playbackWriter(
           return;
         }
         const queue = renewal ? resumedBoundaries : boundaries;
-        queue.push({ sample, generation });
+        queue.push(checkpoint);
       }
       generation++;
       if (renewal) resumedSample = undefined;
@@ -216,11 +219,11 @@ export function playbackWriter(
           !(sample.durationSeconds > 0) || !(sample.positionSeconds > 0)) return;
       if (renewal) {
         if (!navigator.onLine) resumedOffline = true;
-        resumedSample = sample;
+        resumedSample = { sample, generation };
         return;
       }
       if (fenced) return;
-      pending = sample;
+      pending = { sample, generation };
       void retry();
     },
   };
