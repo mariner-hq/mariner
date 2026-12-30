@@ -12,6 +12,87 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("keeps every deliberate replay after the remote completion during overlapping renewals", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(100, 3)).mockResolvedValueOnce(accepted(6, 4));
+    const writer = playbackWriter({ ...snapshot(null, 1), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.resume(async () => ({ ...accepted(99, 2), launch_id: "second" }));
+    writer.mutate(sample(98));
+    writer.restart(true);
+    writer.mutate(sample(100));
+    writer.resume(async () => ({ ...accepted(99, 2), launch_id: "third" }));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      intent: "replay", position_seconds: 100, base_revision: 2, launch_id: "third",
+    }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 3 }));
+  });
+
+  it("drops both old tails when an ambiguous finish is confirmed after renewal", async () => {
+    const send = vi.fn()
+      .mockRejectedValueOnce(new TypeError("lost"))
+      .mockRejectedValueOnce(new TypeError("lost"))
+      .mockResolvedValueOnce({ ...accepted(96, 2), outcome: "duplicate" })
+      .mockResolvedValueOnce(accepted(6, 3));
+    const writer = playbackWriter({ ...snapshot(null, 1), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(96));
+    writer.mutate(sample(97));
+    writer.resume(async () => ({ ...snapshot(null, 1), launch_id: "renewed" }));
+    writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 2 }));
+    expect(writer.outstanding()).toBe(false);
+  });
+
+  it.each([false, true])("honors restart during discovery of a remote completion (prior tail: %s)", async (tail) => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(6, 3)).mockResolvedValueOnce(accepted(96, 4));
+    const writer = playbackWriter({ ...snapshot(null, 1), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.resume(async () => ({ ...accepted(99, 2), launch_id: "renewed" }));
+    if (tail) writer.mutate(sample(98));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    await writer.retry();
+    writer.mutate(sample(96));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      intent: "replay", position_seconds: 6, base_revision: 2, launch_id: "renewed",
+    }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "progress", position_seconds: 96 }));
+    expect(writer.outstanding()).toBe(false);
+  });
+
+  it.each([false, true])("keeps a queued finish behind an ambiguous save through renewal (extra tail: %s)", async (tail) => {
+    const send = vi.fn()
+      .mockRejectedValueOnce(new TypeError("lost"))
+      .mockRejectedValueOnce(new TypeError("lost"))
+      .mockResolvedValueOnce({ ...accepted(70, 2), outcome: "duplicate" })
+      .mockResolvedValueOnce(accepted(97, 3))
+      .mockResolvedValueOnce(accepted(6, 4));
+    const writer = playbackWriter({ ...snapshot(null, 1), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(70));
+    writer.mutate(sample(97));
+    writer.resume(async () => ({ ...snapshot(null, 1), launch_id: "renewed" }));
+    if (tail) writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(5);
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
+    expect(send).toHaveBeenNthCalledWith(4, expect.objectContaining({ intent: "progress", position_seconds: 97, base_revision: 2 }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 3 }));
+    expect(writer.outstanding()).toBe(false);
+  });
+
   it("drains a finish even if the restarted viewing has no checkpoint yet", async () => {
     const send = vi.fn().mockResolvedValueOnce(accepted(100, 1)).mockResolvedValueOnce(accepted(12, 2));
     const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
