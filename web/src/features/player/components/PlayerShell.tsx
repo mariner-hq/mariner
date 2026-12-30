@@ -271,6 +271,17 @@ export const PlayerShell = memo(function PlayerShell() {
 
       {overlay}
 
+      {party?.retrySync && !party.failureMessage && (
+        <div className="absolute inset-x-0 top-20 z-20 flex justify-center">
+          <div role="status" className="pointer-events-auto rounded-lg bg-black/75 px-3 py-2 text-sm text-white">
+            {strings.party.syncWarning}{" "}
+            <button type="button" className="underline" onClick={party.retrySync}>
+              {strings.party.retry}
+            </button>
+          </div>
+        </div>
+      )}
+
       <PlayerTopBar
         title={topBarTitle}
         episodeLabel={topBarEpisodeLabel}

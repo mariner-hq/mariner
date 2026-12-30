@@ -109,6 +109,13 @@ for 90 days.
 
 ### Container scan
 
+For version tags, Buildx also names the candidate by workflow run and attempt.
+The merge step takes the index digest directly from Buildx metadata. Both
+platform scans, signing and SBOM attestation use this digest. Only after these
+jobs and the six binary builds, checksum checks and artifact signatures succeed
+does the release job copy the same index by digest to the version tag and,
+for stable releases, `latest`. No rebuild or tag lookup intervenes.
+
 After the image push, trivy scans the pushed digest and fails the publish on
 critical or high findings that have an upstream fix. `--ignore-unfixed` is
 deliberate: an advisory the base image cannot patch yet is not something a

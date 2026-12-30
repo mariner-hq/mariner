@@ -60,4 +60,15 @@ done
 grep -q 'expected 6 binary tarballs' "$PUBLISH" || fail "release must require all six binary tarballs"
 grep -q 'cosign sign-blob --yes --bundle "$file.bundle" "$file"' "$PUBLISH" || fail "binary tarballs and checksums must be signed"
 
+# Promotion consumes the merge output only after the release gates.
+grep -Fq 'needs: [build-and-push, image-scan, sbom, sign-image, binaries]' "$PUBLISH" || fail "release prerequisites missing"
+grep -Fq 'create --metadata-file index.json' "$PUBLISH" || fail "capture the manifest digest at creation"
+awk '
+  /^  release:$/ { release = 1 }
+  release && /cosign sign-blob .*file.bundle/ { signed = 1 }
+  /:latest|\$IMAGE:\$version/ && !/^#/ && !signed { exit 1 }
+  signed && index($0, "\"${tags[@]}\" \"$IMAGE@$DIGEST\"") { promoted = 1 }
+  END { if (!promoted) exit 1 }
+' "$PUBLISH" || fail "promote by digest only after verifying and signing release artifacts"
+
 ok "SBOM, CVE gate, keyless signing, secret/SAST scans, six-target binaries wired; multi-arch amd64 + native arm64"

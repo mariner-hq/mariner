@@ -1014,11 +1014,15 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
   const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
-    // Element zero on a reminted stream is the window start, not a replay.
-    if (video?.paused && (video.ended || video.currentTime + liveRef.current.startSeconds === 0)) {
-      savePosition.restart(false);
+    if (video?.paused) {
+      // Capture the previous viewing before marking a restart, so even a
+      // fenced writer can carry replay intent through late discovery.
+      savePosition.resume();
+      // Element zero on a reminted stream is the window start, not a replay.
+      if (video.ended || video.currentTime + liveRef.current.startSeconds === 0) {
+        savePosition.restart(false);
+      }
     }
-    if (video?.paused) savePosition.resume();
     toggleMedia();
   }, [savePosition, toggleMedia]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
@@ -1154,6 +1158,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
   const partyPausedBy = party.pausedBy;
   const partyPlaying = party.transport?.playing ?? false;
   const partyFailureMessage = party.failureMessage;
+  const retryPartySync = party.retrySync;
   const partyItemTitle = party.itemTitle;
   const partyControlPending = party.controlPending;
 
@@ -1216,6 +1221,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
             pausedBy: partyPausedBy,
             playing: partyPlaying,
             failureMessage: partyFailureMessage,
+            retrySync: retryPartySync,
             itemTitle: partyItemTitle,
             controlPending: partyControlPending,
             burnedSubtitleTrackId: partyBurnTrackId,
@@ -1293,7 +1299,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
       // Discrete party-slice values, NOT the controller object (per-render identity).
       partyId,
       partyActive, partyState, partySeats, partyPausedBy, partyPlaying,
-      partyFailureMessage, partyItemTitle, partyControlPending,
+      partyFailureMessage, retryPartySync, partyItemTitle, partyControlPending,
       partyBurnTrackId, clearPartyBurn,
     ],
   );

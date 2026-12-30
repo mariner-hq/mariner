@@ -1194,6 +1194,57 @@ describe("PlayerProvider", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["ended", "zero", "credits"])("handles a remote completion on Play at %s", async (at) => {
+    const api = setupApi();
+    const put = api("playback.items.playback_sync.put");
+    const remote = snapshot({ ...mockPlaybackState, completed: true, position_seconds: 2590 }, 2);
+    let resolveRenewal = () => {};
+    const renewal = new Promise<void>((resolve) => { resolveRenewal = resolve; });
+    api("playback.items.playback_sync.post")
+      .mockResolvedValueOnce({ data: { ...snapshot(), launch_id: "first" } })
+      .mockImplementationOnce(async () => {
+        await renewal;
+        return { data: { ...remote, launch_id: "next" } };
+      });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    const video = videoEl();
+    if (at === "ended") {
+      put.mockResolvedValueOnce({ response: new Response(null, { status: 409 }) });
+      setMediaState(2590, 2450);
+      await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+      expect(put).toHaveBeenCalledOnce();
+      put.mockClear();
+    }
+    setMediaState(2590, at === "zero" ? 0 : at === "ended" ? 2590 : 2480);
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    Object.defineProperty(video, "ended", { configurable: true, value: at === "ended" });
+    act(() => resultRef.current?.actions.togglePlay());
+    fireEvent.play(video);
+    await act(async () => { resolveRenewal(); });
+    put.mockResolvedValueOnce({
+      response: new Response(),
+      data: { ...snapshot({ ...mockPlaybackState, position_seconds: 160 }, 3), outcome: "applied" },
+    }).mockResolvedValue({
+      response: new Response(),
+      data: { ...remote, revision: 4, outcome: "applied" },
+    });
+    setMediaState(2590, at === "credits" ? 2500 : 160);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    if (at === "credits") {
+      expect(put).not.toHaveBeenCalled();
+      return;
+    }
+    expect(put).toHaveBeenCalledWith("item-1", expect.objectContaining({
+      intent: "replay", base_revision: 2, launch_id: "next", position_seconds: 160,
+    }), { keepalive: true });
+    setMediaState(2590, 2500);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    expect(put).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      intent: "progress", base_revision: 3, position_seconds: 2500,
+    }), { keepalive: true });
+  });
+
   it("renews only on manual Play without reminting the stream or seeking", async () => {
     const api = setupApi();
     const launch = api("playback.items.playback_sync.post");

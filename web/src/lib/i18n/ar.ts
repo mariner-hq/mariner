@@ -2576,6 +2576,7 @@ export const arStrings: LocaleBundle = {
     actionFailed: "حدث خطأ ما. حاول مرة أخرى",
     waitingForOthers: "بانتظار انضمام أحدهم",
     back: "رجوع",
+    syncWarning: "قد لا يتزامن التشغيل مع الجلسة.",
     streamFailed: "فشل البث وانتهت الجلسة",
     backToItem: "العودة إلى العنوان",
     startParty: "المشاهدة معًا",

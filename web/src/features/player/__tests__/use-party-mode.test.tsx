@@ -277,6 +277,38 @@ describe("player party mode", () => {
     );
   });
 
+  it("keeps playing through exhausted recovery and applies a missed pause on manual retry", async () => {
+    const api = setupApi();
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    const video = videoEl();
+    setReady(video, 4);
+    fireEvent.play(video);
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+    pause.mockClear();
+    vi.useFakeTimers();
+    const read = api("party.parties.getById.get");
+    read.mockClear().mockRejectedValue(new TypeError("offline"));
+    await act(async () => {
+      FakeEventSource.instances[0].open();
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(pause).not.toHaveBeenCalled();
+    expect(screen.getByText(strings.party.syncWarning)).toBeVisible();
+    read.mockResolvedValue(apiOk(partyDetail({
+      transport: transport({ playing: false, position_seconds: 45 }),
+    })));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: strings.party.retry }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(read).toHaveBeenCalledTimes(6);
+    expect(screen.queryByText(strings.party.syncWarning)).toBeNull();
+    expect(resultRef.current?.party?.playing).toBe(false);
+    expect(pause).toHaveBeenCalled();
+  });
+
   it("keeps a pause received before manifest readiness through attachment", async () => {
     setupApi();
     let ready = () => {};

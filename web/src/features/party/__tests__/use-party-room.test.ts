@@ -296,6 +296,14 @@ describe("usePartyRoom", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(read).toHaveBeenCalledTimes(5);
     expect(result.current.status).toBe("connected");
+    const retry = result.current.retrySync;
+    expect(retry).toBeTypeOf("function");
+    read.mockResolvedValue(apiOk(partyDetail()));
+    await act(async () => { retry?.(); });
+    expect(read).toHaveBeenCalledTimes(6);
+    expect(result.current.retrySync).toBeNull();
+    await act(async () => { retry?.(); await vi.advanceTimersByTimeAsync(60_000); });
+    expect(read).toHaveBeenCalledTimes(6);
   });
 
   it.each(["unmount", "ended", "evicted", "reopened"])("cancels a pending retry when %s", async (reason) => {
