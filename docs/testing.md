@@ -87,7 +87,10 @@ migration ledger and schema object counts match the checked-in snapshot, core
 table counts match the backup, and the post-backup mutation was rolled back.
 The drill removes the ownership file and checks that startup stops with the
 pending request intact. It then takes snapshot storage offline for a restart, verifies a newer
-write survives its return, and explicitly reschedules the restore. A separate
+write survives its return, and explicitly reschedules the restore. It also
+substitutes a different valid snapshot at the authorized path, verifies that
+newer writes survive both the substitution and the original file's return,
+then explicitly requests the original snapshot again. A separate
 restart preserves operator files in an unowned restore directory. Three more
 boots check that missing and zero-byte databases cannot trigger fresh setup
 after legacy quarantine.

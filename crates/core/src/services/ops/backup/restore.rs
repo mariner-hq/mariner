@@ -2,6 +2,7 @@
 //! never hide a request until after the live database accepts newer writes.
 use super::{BackupId, backup_is_valid, snapshot_sidecar};
 use mariner_db::maintenance::has_mariner_schema;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ pub enum RestoreError {
     )]
     DetachedSidecars,
     #[error(
-        "pending restore has no ownership record; keep the server stopped, preserve the restore directory, and move the pending request aside before restarting and requesting a fresh restore"
+        "pending restore has no ownership record; keep the server stopped and move the entire restore directory aside intact before restarting and requesting a fresh restore"
     )]
     MissingOwner,
     #[error(
@@ -90,7 +91,28 @@ pub(super) fn prepare_state(state: &Path) -> io::Result<Uuid> {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Authorization {
-    Once { path: PathBuf, id: BackupId },
+    Once {
+        path: PathBuf,
+        id: BackupId,
+        // Older requests can be consumed safely, but cannot authorize a swap.
+        sha256: Option<[u8; 32]>,
+    },
+}
+
+fn snapshot_digest(path: &Path) -> io::Result<[u8; 32]> {
+    let mut digest = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut digest)?;
+    Ok(digest.finalize().into())
+}
+
+impl Authorization {
+    fn snapshot(path: &Path, id: &BackupId) -> io::Result<Self> {
+        Ok(Self::Once {
+            path: path.to_owned(),
+            id: id.clone(),
+            sha256: Some(snapshot_digest(path)?),
+        })
+    }
 }
 
 /// One atomic rename publishes both sides of the transition. Until the
@@ -167,15 +189,22 @@ pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
 }
 
 pub(super) fn authorize(db: &Path, path: &Path, id: &BackupId) -> Result<(), super::BackupError> {
-    let state = state_dir(db);
-    publish(&state, path, id, sync_parent)?;
+    // Pin the bytes before validation, outside the publication lock. Boot
+    // independently checks both identity and validity on the staged copy.
+    let request = Authorization::snapshot(path, id)?;
+    if !backup_is_valid(path) {
+        return Err(super::BackupError::RestoreFailed(format!(
+            "backup file is not a readable SQLite database: {}",
+            path.display()
+        )));
+    }
+    publish(&state_dir(db), request, sync_parent)?;
     Ok(())
 }
 
 fn publish(
     state: &Path,
-    path: &Path,
-    id: &BackupId,
+    next: Authorization,
     sync: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     // Serialize the rename and commit byte. Boot is the only reader, before
@@ -204,10 +233,7 @@ fn publish(
         let publication = Publication {
             owner: *owner.as_bytes(),
             previous,
-            next: Authorization::Once {
-                path: path.to_owned(),
-                id: id.clone(),
-            },
+            next,
         };
         let bytes = serde_json::to_vec(&publication)?;
         if bytes.len() as u64 >= MAX_PUBLICATION {
@@ -332,17 +358,25 @@ fn prepare_live_database(db: &Path, token: Uuid) -> io::Result<()> {
 fn replace(
     db: &Path,
     dir: &Path,
-    source: &Path,
+    request: &Authorization,
     token: Uuid,
     copy: impl FnOnce(&Path, &Path) -> io::Result<()>,
     swap: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let source = source.canonicalize()?;
+    let Authorization::Once { path, sha256, .. } = request;
+    let expected =
+        sha256.ok_or_else(|| io::Error::other("restore request lacks snapshot digest"))?;
+    let source = path.canonicalize()?;
     if !source.starts_with(dir.canonicalize()?) || !source.is_file() {
         return Err(io::Error::other("invalid backup location"));
     }
     let temp = staging_path(db, token);
     copy(&source, &temp)?;
+    if snapshot_digest(&temp)? != expected {
+        return Err(io::Error::other(
+            "staged snapshot differs from authorized backup",
+        ));
+    }
     fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
     if !backup_is_valid(&temp) {
         return Err(io::Error::other("invalid staged Mariner snapshot"));
@@ -472,7 +506,7 @@ pub(super) fn apply_with(
     let claim = state.join(format!("{CLAIM}{token}"));
     fs::rename(&marker, &claim)?;
     sync(&marker)?;
-    let Some(Authorization::Once { path, id }) = request else {
+    let Some(request) = request else {
         fs::rename(&claim, state.join(format!("quarantined.{token}")))?;
         if !has_mariner_schema(db) {
             return Err(RestoreError::MissingDatabase);
@@ -482,7 +516,8 @@ pub(super) fn apply_with(
         );
         return Ok(RestoreOutcome::Quarantined);
     };
-    let result = replace(db, dir, &path, token, copy, swap);
+    let result = replace(db, dir, &request, token, copy, swap);
+    let Authorization::Once { id, .. } = request;
     let outcome = match result {
         Ok(()) => {
             sync(db).map_err(RestoreError::SwapSync)?;
@@ -509,8 +544,11 @@ pub(crate) fn seed_interrupted_restore(db: &Path) -> (PathBuf, PathBuf) {
     let state = state_dir(db);
     publish(
         &state,
-        &db.with_extension("snapshot"),
-        &BackupId::new(),
+        Authorization::Once {
+            path: db.with_extension("snapshot"),
+            id: BackupId::new(),
+            sha256: Some([0; 32]),
+        },
         sync_parent,
     )
     .unwrap();
@@ -568,6 +606,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn request_without_digest_is_consumed_without_replacing_live_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut live = crate::test_support::test_db().await;
+        live.shutdown().await;
+        let db = live.db_path();
+        let path = dir.path().join("snapshot.db");
+        super::super::backup_db_to(&db, &path).unwrap();
+        let state = state_dir(&db);
+        let id = BackupId::new();
+        let owner = prepare_state(&state).unwrap();
+        let old = serde_json::json!({
+            "owner": owner.as_bytes(),
+            "previous": null,
+            "next": {"Once": {"path": path, "id": id}}
+        });
+        fs::write(state.join(PENDING), format!("{old}\n")).unwrap();
+        assert_eq!(
+            try_apply_pending_restore(&db, dir.path()).unwrap(),
+            RestoreOutcome::Rejected(id.clone())
+        );
+        assert_eq!(
+            try_apply_pending_restore(&db, dir.path()).unwrap(),
+            RestoreOutcome::NoRequest
+        );
+        authorize(&db, &path, &id).unwrap();
+        assert_eq!(
+            try_apply_pending_restore(&db, dir.path()).unwrap(),
+            RestoreOutcome::Applied(id)
+        );
+    }
+
+    #[tokio::test]
     async fn failed_second_publication_preserves_previous_authorization() {
         let temp = tempfile::tempdir().unwrap();
         let source = crate::test_support::test_db().await;
@@ -576,12 +646,11 @@ mod tests {
         let db = temp.path().join("live.db");
         let state = state_dir(&db);
         let original = BackupId::new();
-        publish(&state, &path, &original, sync_parent).unwrap();
+        authorize(&db, &path, &original).unwrap();
         assert!(
             publish(
                 &state,
-                &temp.path().join("other.db"),
-                &BackupId::new(),
+                Authorization::snapshot(&path, &BackupId::new()).unwrap(),
                 |_| Err(io::Error::other("sync failed"))
             )
             .is_err()
@@ -607,9 +676,11 @@ mod tests {
         let state = state_dir(&db);
         let owner = prepare_state(&state).unwrap();
         assert!(
-            publish(&state, &db, &BackupId::new(), |_| Err(io::Error::other(
-                "sync failed"
-            )))
+            publish(
+                &state,
+                Authorization::snapshot(&db, &BackupId::new()).unwrap(),
+                |_| Err(io::Error::other("sync failed"))
+            )
             .is_err()
         );
         let abandoned = state.join(format!("request.{owner}"));
@@ -627,13 +698,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_owner_blocks_writes_until_pending_request_is_set_aside() {
+    async fn missing_owner_blocks_writes_until_restore_directory_is_set_aside() {
         let mut live = crate::test_support::test_db().await;
         live.shutdown().await;
         let db = live.db_path();
         let state = state_dir(&db);
         let dir = tempfile::tempdir().unwrap();
-        authorize(&db, &dir.path().join("snapshot.db"), &BackupId::new()).unwrap();
+        let snapshot = dir.path().join("snapshot.db");
+        super::super::backup_db_to(&db, &snapshot).unwrap();
+        authorize(&db, &snapshot, &BackupId::new()).unwrap();
         let owner = state.join(OWNER);
         let saved = state.join("held");
         let pending = state.join(PENDING);
@@ -647,12 +720,12 @@ mod tests {
             assert_eq!(fs::read(&pending).unwrap(), original);
             assert!(!owner.exists());
         }
-        fs::rename(&pending, state.join("preserved")).unwrap();
-        fs::rename(saved, owner).unwrap();
+        fs::rename(&state, state.with_added_extension("preserved")).unwrap();
         assert_eq!(
             try_apply_pending_restore(&db, dir.path()).unwrap(),
             RestoreOutcome::NoRequest
         );
+        authorize(&db, &snapshot, &BackupId::new()).unwrap();
     }
 
     #[tokio::test]

@@ -177,11 +177,14 @@ copy. Scheduling publishes `<database>.restore/pending` beside the live DB
 and arms it only after directory sync, so an unavailable snapshot mount cannot
 hide authorization. Until the commit byte is written, the record retains the
 last confirmed request. Boot consumes the entire record in one rename.
+Each authorization stores the SHA-256 digest of the snapshot at scheduling.
+Boot checks the staged bytes against that digest before touching the live DB.
+An absent or mismatched digest consumes the attempt and requires a fresh request.
 Requests and cleanup receipts must match the directory's ownership UUID.
 Mariner leaves pre-existing unowned directories alone and refuses to schedule
 into them. If a recognizable pending record loses its ownership file, startup
-stops before accepting writes. Preserve the directory and set the pending
-record aside offline before restarting to request a fresh restore.
+stops before accepting writes. Move the entire restore directory aside intact
+offline so a fresh request can create a new owned directory after restart.
 Legacy `restore.pending` requests in the backups directory
 are quarantined for explicit reauthorization. With recovery evidence present,
 startup requires a readable Mariner schema before allowing normal migrations,

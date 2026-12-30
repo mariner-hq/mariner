@@ -156,6 +156,10 @@ echo "  OK    backup created ($(basename "$BACKUP_FILE"))"
 
 # Mutate the live database after the backup point; the restore must roll these back.
 create_library "Post Backup Show" "tv" "$WORK/shows" >/dev/null
+curl -fsS -X POST "$BASE/api/v1/backups" -H "$AUTH_HEADER" >/dev/null
+OTHER_BACKUP="$(find "$WORK/backups" -maxdepth 1 -type f -name '*_mariner_backup.db*' \
+  ! -path "$BACKUP_FILE" ! -name '*-wal' ! -name '*-shm' ! -name '*-journal' -print -quit)"
+test -s "$OTHER_BACKUP"
 echo "  OK    post-backup mutation written (second library)"
 
 RESTORE_RESPONSE="$(curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER")"
@@ -201,6 +205,20 @@ start_server
 curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
   python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
 echo "  OK    backup storage returned; newer writes and administrator access survived"
+curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER" >/dev/null
+stop_server
+mv "$BACKUP_FILE" "$WORK/authorized.db"
+cp "$OTHER_BACKUP" "$BACKUP_FILE"
+start_server
+test ! -e "$WORK/mariner.db.restore/pending"
+curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
+  python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
+stop_server
+mv "$WORK/authorized.db" "$BACKUP_FILE"
+start_server
+curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
+  python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
+echo "  OK    substituted snapshot rejected; returning the original did not replay the request"
 curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER" >/dev/null
 stop_server
 start_server

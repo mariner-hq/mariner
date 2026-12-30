@@ -256,12 +256,6 @@ impl BackupService {
                     path.display()
                 )));
             }
-            if !backup_is_valid(&path) {
-                return Err(BackupError::RestoreFailed(format!(
-                    "backup file is not a readable SQLite database: {}",
-                    path.display()
-                )));
-            }
             restore::authorize(&db_path, &path, &backup.id)?;
             Ok(())
         })
@@ -873,7 +867,7 @@ mod tests {
             .expect_err("corrupt backup rejected");
         assert!(matches!(err, BackupError::RestoreFailed(_)));
         assert!(
-            !backups_dir.join("restore.pending").exists(),
+            !restore::state_dir(&db.db_path()).join("pending").exists(),
             "no marker for a rejected restore"
         );
 
@@ -945,6 +939,7 @@ mod tests {
         };
         for fault in [
             "copy",
+            "substitution",
             "rename",
             "cleanup",
             "none",
@@ -968,6 +963,10 @@ mod tests {
                     if fault == "copy" {
                         fs::write(dst, "partial")?;
                         return Err(io::Error::other("copy failed"));
+                    }
+                    if fault == "substitution" {
+                        // A different, valid Mariner snapshot reaches staging.
+                        return fs::copy(&first.file_path, dst).map(|_| ());
                     }
                     fs::copy(src, dst).map(|_| ())
                 },
