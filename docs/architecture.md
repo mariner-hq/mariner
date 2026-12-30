@@ -175,9 +175,14 @@ every released tag are exercised by the scoped upgrade gate. Backup
 restore (`try_apply_pending_restore`) consumes a one-use request before any
 copy. Scheduling publishes `<database>.restore/pending` beside the live DB
 and arms it only after directory sync, so an unavailable snapshot mount cannot
-hide authorization. Legacy `restore.pending` requests in the backups directory
-are quarantined for explicit reauthorization. If the database is missing,
-local recovery state prevents a fresh installation on subsequent boots.
+hide authorization. Until the commit byte is written, the record retains the
+last confirmed request. Boot consumes the entire record in one rename.
+Requests and cleanup receipts must match the directory's ownership UUID.
+Mariner leaves pre-existing unowned directories alone and refuses to schedule
+into them. Legacy `restore.pending` requests in the backups directory
+are quarantined for explicit reauthorization. With recovery evidence present,
+startup requires a readable Mariner schema before allowing normal migrations,
+so a missing or empty file cannot trigger a fresh installation.
 SQLite checkpoints the live DB before
 the validated sibling copy replaces it atomically. Failed attempts require a
 fresh admin request. Startup stops if the request cannot be disarmed or old

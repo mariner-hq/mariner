@@ -1,6 +1,7 @@
 //! Restore authority lives with the database. Losing the snapshot mount must
 //! never hide a request until after the live database accepts newer writes.
 use super::{BackupId, backup_is_valid, snapshot_sidecar};
+use mariner_db::maintenance::has_mariner_schema;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -8,8 +9,7 @@ use uuid::Uuid;
 
 const CLAIM: &str = "restore.consumed.";
 const PENDING: &str = "pending";
-const REQUEST: &str = "request";
-const PREVIOUS: &str = "previous";
+const OWNER: &str = ".mariner-restore-v1";
 const COMMIT: u8 = b'\n';
 
 #[derive(thiserror::Error, Debug)]
@@ -21,7 +21,7 @@ pub enum RestoreError {
     )]
     DetachedSidecars,
     #[error(
-        "recovery evidence exists but the live database is missing; keep the server stopped, preserve sidecars, and recover a verified snapshot to the configured database path before restarting"
+        "recovery evidence exists but the live database is missing or invalid; keep the server stopped, preserve the database and sidecars, and recover a verified snapshot to the configured database path before restarting"
     )]
     MissingDatabase,
     #[error("database replaced; failed to sync its directory: {0}")]
@@ -40,40 +40,81 @@ pub(super) fn state_dir(db: &Path) -> PathBuf {
     snapshot_sidecar(db, ".restore")
 }
 
-fn state_exists(state: &Path) -> io::Result<bool> {
+/// Never adopt an existing directory merely because it has the expected name.
+fn state_owner(state: &Path) -> io::Result<Option<Uuid>> {
     match fs::symlink_metadata(state) {
-        Ok(meta) if meta.is_dir() => Ok(true),
-        Ok(_) => Err(io::Error::other(
-            "restore state must be a local directory, not a link or file",
-        )),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(io::Error::other("restore state must be a local directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     }
+    let owner = state.join(OWNER);
+    match fs::symlink_metadata(&owner) {
+        Ok(meta) if meta.is_file() && meta.len() == 36 => {}
+        Ok(_) => return Err(io::Error::other("invalid restore ownership record")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    Uuid::parse_str(&fs::read_to_string(owner)?)
+        .map(Some)
+        .map_err(io::Error::other)
 }
 
-fn prepare_state(state: &Path) -> io::Result<()> {
-    if !state_exists(state)? {
-        // Refuse scheduling before creating persistent state on filesystems
-        // that cannot guarantee durable directory operations.
-        sync_parent(state)?;
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        if let Err(e) = builder.create(state)
-            && (e.kind() != io::ErrorKind::AlreadyExists || !state_exists(state)?)
-        {
-            return Err(e);
-        }
+pub(super) fn prepare_state(state: &Path) -> io::Result<Uuid> {
+    if let Some(owner) = state_owner(state)? {
+        return Ok(owner);
     }
-    sync_parent(state)
+    // Refuse scheduling before creating persistent state on filesystems
+    // that cannot guarantee durable directory operations.
+    sync_parent(state)?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(state)?;
+    let owner = Uuid::new_v4();
+    let path = state.join(OWNER);
+    let mut file = fs::File::create_new(&path)?;
+    file.write_all(owner.to_string().as_bytes())?;
+    file.sync_all()?;
+    sync_parent(&path)?;
+    sync_parent(state)?;
+    Ok(owner)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Authorization {
     Once { path: PathBuf, id: BackupId },
+}
+
+/// One atomic rename publishes both sides of the transition. Until the
+/// commit byte lands, the last confirmed request remains authoritative.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Publication {
+    owner: [u8; 16],
+    previous: Option<Authorization>,
+    next: Authorization,
+}
+
+fn read_publication(path: &Path, owner: Uuid) -> io::Result<Option<Authorization>> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::other("unexpected restore file type"));
+    }
+    let bytes = fs::read(path)?;
+    let committed = bytes.strip_suffix(&[COMMIT]);
+    let publication: Publication = serde_json::from_slice(committed.unwrap_or(&bytes))?;
+    if publication.owner != *owner.as_bytes() {
+        return Err(io::Error::other(
+            "restore request belongs to a different directory",
+        ));
+    }
+    Ok(if committed.is_some() {
+        Some(publication.next)
+    } else {
+        publication.previous
+    })
 }
 
 pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
@@ -95,7 +136,6 @@ pub(super) fn sync_parent(path: &Path) -> io::Result<()> {
 
 pub(super) fn authorize(db: &Path, path: &Path, id: &BackupId) -> Result<(), super::BackupError> {
     let state = state_dir(db);
-    prepare_state(&state)?;
     publish(&state, path, id, sync_parent)?;
     Ok(())
 }
@@ -112,16 +152,14 @@ fn publish(
     let _guard = PUBLICATION
         .lock()
         .map_err(|_| io::Error::other("restore scheduling interrupted"))?;
+    let owner = prepare_state(state)?;
     let marker = state.join(PENDING);
-    let temp = state.join(REQUEST);
-    let previous = state.join(PREVIOUS);
-    // Only the pending name is authoritative. A failed second publication
-    // can restore the earlier complete request without reserializing it.
-    remove_if_present(&previous)?;
-    let replacing = marker.try_exists()?;
-    if replacing {
-        fs::hard_link(&marker, &previous)?;
-    }
+    let temp = state.join(format!("request.{owner}"));
+    let previous = match fs::symlink_metadata(&marker) {
+        Ok(_) => read_publication(&marker, owner)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -129,23 +167,26 @@ fn publish(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut published = false;
     let mut file = options.open(&temp)?;
     let result = (|| {
-        let request = Authorization::Once {
-            path: path.to_owned(),
-            id: id.clone(),
+        let publication = Publication {
+            owner: *owner.as_bytes(),
+            previous,
+            next: Authorization::Once {
+                path: path.to_owned(),
+                id: id.clone(),
+            },
         };
-        file.write_all(&serde_json::to_vec(&request)?)?;
+        let bytes = serde_json::to_vec(&publication)?;
+        file.write_all(&bytes)?;
         file.sync_all()?;
         fs::rename(&temp, &marker)?;
-        published = true;
         // A crash before the rename is durable must not activate a partially
         // published request. Only append the commit byte after directory sync.
         sync(&marker)?;
         file.write_all(&[COMMIT])?;
         if let Err(e) = file.sync_all() {
-            file.set_len(0)?;
+            file.set_len(bytes.len() as u64)?;
             file.sync_all()?;
             return Err(e);
         }
@@ -153,13 +194,6 @@ fn publish(
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
-        if published && replacing {
-            fs::rename(&previous, &marker)?;
-            sync_parent(&marker)?;
-        }
-    }
-    if replacing && let Err(e) = remove_if_present(&previous) {
-        tracing::warn!("cleanup of superseded restore request deferred to boot: {e}");
     }
     result
 }
@@ -188,9 +222,9 @@ pub(super) fn cleanup_claim(db: &Path, claim: &Path, token: Uuid) -> io::Result<
 /// path supplied by a marker or sweep live SQLite files or legacy evidence.
 fn cleanup_restores(db: &Path) -> io::Result<usize> {
     let state = state_dir(db);
-    if !state_exists(&state)? {
+    let Some(owner) = state_owner(&state)? else {
         return Ok(0);
-    }
+    };
     let entries = fs::read_dir(state)?;
     let mut removed = 0;
     let mut failure = None;
@@ -204,6 +238,10 @@ fn cleanup_restores(db: &Path) -> io::Result<usize> {
             continue;
         };
         if token.to_string() != suffix || !entry.file_type()?.is_file() {
+            continue;
+        }
+        if !matches!(read_publication(&entry.path(), owner), Ok(Some(_))) {
+            tracing::warn!(path = ?entry.path(), "preserving unverified restore receipt");
             continue;
         }
         match cleanup_claim(db, &entry.path(), token) {
@@ -306,7 +344,7 @@ fn quarantine_legacy(db: &Path, dir: &Path) -> Result<bool, RestoreError> {
     let legacy = dir.join("restore.pending");
     match legacy.try_exists() {
         Ok(false) => {
-            if !db.try_exists()? && dir.try_exists()? {
+            if (!db.try_exists()? || fs::metadata(db)?.len() == 0) && dir.try_exists()? {
                 for entry in fs::read_dir(dir)? {
                     let name = entry?.file_name();
                     let name = name.to_string_lossy();
@@ -328,7 +366,7 @@ fn quarantine_legacy(db: &Path, dir: &Path) -> Result<bool, RestoreError> {
         Ok(true) => {}
     }
     // Keep a local recovery signal even if the backup mount disappears.
-    if !db.try_exists()? {
+    if !has_mariner_schema(db) {
         let state = state_dir(db);
         prepare_state(&state)?;
     }
@@ -357,28 +395,30 @@ pub(super) fn apply_with(
     }
     let state = state_dir(db);
     let marker = state.join(PENDING);
-    let existing = state_exists(&state)?;
-    if existing {
+    let owner = state_owner(&state)?;
+    if let Some(owner) = owner {
         // Only boot may discard a publisher's abandoned temporary file.
-        for name in [REQUEST, PREVIOUS] {
-            if let Err(e) = remove_if_present(&state.join(name)) {
-                tracing::warn!("could not remove interrupted restore request: {e}");
-            }
+        if let Err(e) = remove_if_present(&state.join(format!("request.{owner}"))) {
+            tracing::warn!("could not remove interrupted restore request: {e}");
         }
     }
-    if !existing || !marker.try_exists()? {
+    let pending_owner = match owner {
+        Some(owner) if marker.try_exists()? => Some(owner),
+        _ => None,
+    };
+    let Some(owner) = pending_owner else {
         let legacy = quarantine_legacy(db, dir)?;
-        if !db.try_exists()? {
-            if existing || legacy {
-                return Err(RestoreError::MissingDatabase);
-            }
+        if (state.try_exists()? || legacy) && !has_mariner_schema(db) {
+            return Err(RestoreError::MissingDatabase);
+        }
+        if !db.try_exists()? || fs::metadata(db)?.len() == 0 {
             for suffix in ["-wal", "-shm", "-journal"] {
                 if snapshot_sidecar(db, suffix).try_exists()? {
                     return Err(RestoreError::MissingDatabase);
                 }
             }
         }
-        if existing {
+        if owner.is_some() {
             // Retry interrupted consumption and swap barriers before writes.
             sync(&marker)?;
             sync(db)?;
@@ -388,18 +428,15 @@ pub(super) fn apply_with(
         } else {
             RestoreOutcome::NoRequest
         });
-    }
+    };
+    let request = read_publication(&marker, owner)?;
     let token = Uuid::new_v4();
     let claim = state.join(format!("{CLAIM}{token}"));
     fs::rename(&marker, &claim)?;
     sync(&marker)?;
-    let bytes = fs::read(&claim)?;
-    let Some(Authorization::Once { path, id }) = bytes
-        .strip_suffix(&[COMMIT])
-        .and_then(|data| serde_json::from_slice(data).ok())
-    else {
+    let Some(Authorization::Once { path, id }) = request else {
         fs::rename(&claim, state.join(format!("quarantined.{token}")))?;
-        if !db.try_exists()? {
+        if !has_mariner_schema(db) {
             return Err(RestoreError::MissingDatabase);
         }
         tracing::error!(
@@ -416,7 +453,7 @@ pub(super) fn apply_with(
         }
         Err(e) => {
             tracing::error!(%id, "restore failed: {e}; request restore again as administrator");
-            if !db.try_exists()? {
+            if !has_mariner_schema(db) {
                 return Err(RestoreError::MissingDatabase);
             }
             RestoreOutcome::Rejected(id)
@@ -429,11 +466,28 @@ pub(super) fn apply_with(
 }
 
 #[cfg(test)]
+pub(crate) fn seed_interrupted_restore(db: &Path) -> (PathBuf, PathBuf) {
+    let token = Uuid::new_v4();
+    let state = state_dir(db);
+    publish(
+        &state,
+        &db.with_extension("snapshot"),
+        &BackupId::new(),
+        sync_parent,
+    )
+    .unwrap();
+    let receipt = state.join(format!("{CLAIM}{token}"));
+    fs::rename(state.join(PENDING), &receipt).unwrap();
+    (receipt, staging_path(db, token))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn missing_database_after_legacy_quarantine_never_bootstraps_even_if_storage_disappears() {
+    #[tokio::test]
+    async fn missing_database_after_legacy_quarantine_never_bootstraps_even_if_storage_disappears()
+    {
         let temp = tempfile::tempdir().unwrap();
         let db = temp.path().join("live.db");
         let dir = temp.path().join("backups");
@@ -455,53 +509,106 @@ mod tests {
             try_apply_pending_restore(&db, &dir),
             Err(RestoreError::MissingDatabase)
         ));
-        fs::write(&db, "operator recovered").unwrap();
+        fs::write(&db, []).unwrap();
+        assert!(matches!(
+            try_apply_pending_restore(&db, &dir),
+            Err(RestoreError::MissingDatabase)
+        ));
+        assert_eq!(fs::metadata(&db).unwrap().len(), 0);
+        fs::write(&db, "corrupt").unwrap();
+        assert!(matches!(
+            try_apply_pending_restore(&db, &dir),
+            Err(RestoreError::MissingDatabase)
+        ));
+        let recovered = crate::test_support::test_db().await;
+        fs::remove_file(&db).unwrap();
+        super::super::backup_db_to(&recovered.db_path(), &db).unwrap();
         assert_eq!(
             try_apply_pending_restore(&db, &dir).unwrap(),
             RestoreOutcome::NoRequest
         );
     }
 
-    #[test]
-    fn failed_second_publication_preserves_previous_authorization() {
+    #[tokio::test]
+    async fn failed_second_publication_preserves_previous_authorization() {
         let temp = tempfile::tempdir().unwrap();
-        let state = temp.path();
-        let path = state.join("snapshot.db");
-        publish(state, &path, &BackupId::new(), sync_parent).unwrap();
-        let original = fs::read(state.join(PENDING)).unwrap();
+        let source = crate::test_support::test_db().await;
+        let path = temp.path().join("snapshot.db");
+        super::super::backup_db_to(&source.db_path(), &path).unwrap();
+        let db = temp.path().join("live.db");
+        let state = state_dir(&db);
+        let original = BackupId::new();
+        publish(&state, &path, &original, sync_parent).unwrap();
         assert!(
-            publish(state, &path, &BackupId::new(), |_| Err(io::Error::other(
-                "sync failed"
-            )))
+            publish(
+                &state,
+                &temp.path().join("other.db"),
+                &BackupId::new(),
+                |_| Err(io::Error::other("sync failed"))
+            )
             .is_err()
         );
-        assert_eq!(fs::read(state.join(PENDING)).unwrap(), original);
+        // The uncommitted record is exactly what a crash between rename
+        // and commit would leave on disk. A second boot must not replay it.
+        assert_eq!(
+            try_apply_pending_restore(&db, temp.path()).unwrap(),
+            RestoreOutcome::Applied(original)
+        );
+        assert_eq!(
+            try_apply_pending_restore(&db, temp.path()).unwrap(),
+            RestoreOutcome::NoRequest
+        );
     }
 
-    #[test]
-    fn unsynced_publication_is_inert_and_boot_cleans_abandoned_request() {
+    #[tokio::test]
+    async fn unsynced_publication_is_inert_and_boot_cleans_abandoned_request() {
         let temp = tempfile::tempdir().unwrap();
-        let db = temp.path().join("live.db");
-        fs::write(&db, "existing").unwrap();
+        let mut live = crate::test_support::test_db().await;
+        live.shutdown().await;
+        let db = live.db_path();
         let state = state_dir(&db);
-        prepare_state(&state).unwrap();
+        let owner = prepare_state(&state).unwrap();
         assert!(
             publish(&state, &db, &BackupId::new(), |_| Err(io::Error::other(
                 "sync failed"
             )))
             .is_err()
         );
-        let abandoned = state.join(REQUEST);
+        let abandoned = state.join(format!("request.{owner}"));
         fs::write(&abandoned, "partial").unwrap();
         assert_eq!(
             try_apply_pending_restore(&db, temp.path()).unwrap(),
             RestoreOutcome::Quarantined
         );
         assert!(!abandoned.exists());
-        assert_eq!(fs::read(&db).unwrap(), b"existing");
+        assert!(has_mariner_schema(&db));
         assert_eq!(
             try_apply_pending_restore(&db, temp.path()).unwrap(),
             RestoreOutcome::NoRequest
         );
+    }
+
+    #[tokio::test]
+    async fn unowned_restore_directory_is_never_adopted_or_cleaned() {
+        let mut live = crate::test_support::test_db().await;
+        live.shutdown().await;
+        let db = live.db_path();
+        let state = state_dir(&db);
+        fs::create_dir(&state).unwrap();
+        let receipt = format!("{CLAIM}{}", Uuid::new_v4());
+        let names = ["request", "previous", PENDING, receipt.as_str()];
+        for name in names {
+            fs::write(state.join(name), "operator data").unwrap();
+        }
+        assert_eq!(
+            try_apply_pending_restore(&db, &state).unwrap(),
+            RestoreOutcome::NoRequest
+        );
+        assert!(authorize(&db, &db, &BackupId::new()).is_err());
+        assert_eq!(cleanup_restores(&db).unwrap(), 0);
+        for name in names {
+            assert_eq!(fs::read(state.join(name)).unwrap(), b"operator data");
+        }
+        assert!(!state.join(OWNER).exists());
     }
 }

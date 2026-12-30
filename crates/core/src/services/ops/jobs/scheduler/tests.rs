@@ -23,11 +23,8 @@ use tokio::sync::Semaphore;
 async fn restore_cleanup_leaves_authorizations_and_recovery_evidence_alone() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let state = dir.join("movie.db.restore");
-    std::fs::create_dir(&state).unwrap();
-    let token = uuid::Uuid::new_v4();
-    let claim = state.join(format!("restore.consumed.{token}"));
-    std::fs::write(&claim, "spent").unwrap();
+    let (claim, stage) = crate::services::backup::seed_interrupted_restore(&dir.join("movie.db"));
+    let unrelated = format!("movie.db.restore/restore.consumed.{}", uuid::Uuid::new_v4());
     let keep = [
         "movie.db.restore/pending",
         "movie.db.restore/request",
@@ -36,12 +33,12 @@ async fn restore_cleanup_leaves_authorizations_and_recovery_evidence_alone() {
         "movie.db-wal",
         "movie.db-wal.restore-old",
         "movie.db.restore/restore.consumed.unknown",
+        &unrelated,
     ];
     for file in keep {
         std::fs::write(dir.join(file), "keep").unwrap();
     }
     let task = restore_cleanup_job(RestoreCleanup::new(dir.join("movie.db")));
-    let stage = dir.join(format!("movie.db.restore.{token}.tmp"));
     std::fs::create_dir(&stage).unwrap();
     assert!(task.run(ctx(0)).await.is_err());
     assert!(claim.exists());

@@ -289,21 +289,39 @@ print(
 )
 PY
 
-# Simulate an upgrade with a legacy request and no live DB. Even the second
-# boot, after quarantine, must not bootstrap a new installation.
-mv "$WORK/mariner.db" "$WORK/recovered.db"
 mv "$WORK/mariner.db.restore" "$WORK/previous-state"
+mkdir "$WORK/mariner.db.restore"
+for name in request previous pending; do
+  echo "operator data" > "$WORK/mariner.db.restore/$name"
+done
+start_server
+stop_server
+for name in request previous pending; do
+  grep -Fxq "operator data" "$WORK/mariner.db.restore/$name"
+done
+mv "$WORK/mariner.db.restore" "$WORK/operator-files"
+echo "  OK    startup preserved unrelated files in an unowned directory"
+
+# Even after quarantine, neither an absent DB nor an empty placeholder
+# should bootstrap a fresh installation.
+mv "$WORK/mariner.db" "$WORK/recovered.db"
 printf '%s\n' "$BACKUP_FILE" > "$WORK/backups/restore.pending"
-for attempt in 1 2; do
-  python3 - "$BINARY" "$CONFIG" "$WORK" <<'PY'
+for mode in missing missing empty; do
+  python3 - "$BINARY" "$CONFIG" "$WORK" "$mode" <<'PY'
 import os, subprocess, sys
-binary, config, work = sys.argv[1:]
+binary, config, work, mode = sys.argv[1:]
+db = work + "/mariner.db"
+if mode == "empty":
+    open(db, "xb").close()
 env = dict(os.environ, PATH=work + "/bin:" + os.environ["PATH"])
 result = subprocess.run([binary, config], cwd=work, env=env, timeout=10,
                         capture_output=True, text=True)
 assert result.returncode != 0 and "live database is missing" in result.stdout + result.stderr, result
-assert not os.path.exists(work + "/mariner.db"), "unexpected new installation"
+if mode == "empty":
+    assert os.path.getsize(db) == 0, "empty placeholder initialized"
+else:
+    assert not os.path.exists(db), "unexpected new installation"
 PY
 done
-echo "  OK    missing live database blocked fresh setup across two boots"
+echo "  OK    missing and empty databases blocked fresh setup across three boots"
 echo "  PASS  backup create -> restore verification passed"

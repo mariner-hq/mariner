@@ -5,6 +5,33 @@ use crate::write_actor::{WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
+/// Check installation identity before the bootstrap pool can create tables.
+/// Boot runs its own integrity check; snapshots need one before replacement.
+pub fn has_mariner_schema(path: &std::path::Path) -> bool {
+    open_mariner_database(path).is_some()
+}
+
+pub fn valid_snapshot(path: &std::path::Path) -> bool {
+    open_mariner_database(path).is_some_and(|conn| {
+        matches!(conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)),
+            Ok(result) if result == "ok")
+    })
+}
+
+fn open_mariner_database(path: &std::path::Path) -> Option<rusqlite::Connection> {
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return None;
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('users', '_sqlx_migrations')",
+        [], |row| row.get(0),
+    ).ok()?;
+    (tables == 2).then_some(conn)
+}
+
 fn completed((busy, log, checkpointed): (i64, i64, i64)) -> bool {
     busy == 0 && checkpointed >= log
 }

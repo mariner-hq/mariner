@@ -6,6 +6,7 @@
 
 use crate::services::ServiceError;
 use crate::{BackupId, UserId};
+use mariner_db::maintenance::valid_snapshot as backup_is_valid;
 use mariner_db::models::backup::{self, Backup};
 use mariner_db::models::error::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
@@ -16,6 +17,8 @@ use super::backup_scrub::scrub_backup_secrets;
 use thiserror::Error;
 
 mod restore;
+#[cfg(test)]
+pub(crate) use restore::seed_interrupted_restore;
 pub use restore::{
     RestoreCleanup, RestoreError, RestoreOutcome, apply_pending_restore, try_apply_pending_restore,
 };
@@ -351,42 +354,6 @@ fn backup_db_to(db_path: &Path, dest: &Path) -> Result<(), BackupError> {
     let backup = rusqlite::backup::Backup::new(&src, &mut dst)?;
     backup.run_to_completion(5, std::time::Duration::from_millis(100), None)?;
     Ok(())
-}
-
-/// True when `path` opens read-only, passes `PRAGMA quick_check`, and carries
-/// Mariner's marker tables. A corrupt or foreign DB must never replace the live
-/// one.
-fn backup_is_valid(path: &Path) -> bool {
-    use rusqlite::OpenFlags;
-    let conn = match rusqlite::Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-    if !matches!(
-        conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)),
-        Ok(ref result) if result == "ok"
-    ) {
-        return false;
-    }
-    // The users table and migration ledger must exist, or this is a valid but
-    // foreign database.
-    let has_users: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .unwrap_or(false);
-    let has_migrations: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .unwrap_or(false);
-    has_users && has_migrations
 }
 
 #[cfg(test)]
@@ -1072,19 +1039,15 @@ mod tests {
     #[tokio::test]
     async fn interrupted_attempt_is_inert_and_legacy_sidecars_are_never_guessed() {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("live.db");
+        let mut live = test_db().await;
+        live.shutdown().await;
+        let db = live.db_path();
         let wal = snapshot_sidecar(&db, "-wal.restore-old");
         std::fs::write(&wal, "committed").unwrap();
         assert!(try_apply_pending_restore(&db, dir.path()).is_err());
         assert_eq!(std::fs::read(&wal).unwrap(), b"committed");
         std::fs::remove_file(wal).unwrap();
-        std::fs::write(&db, "existing").unwrap();
-        let token = uuid::Uuid::new_v4();
-        let state = restore::state_dir(&db);
-        std::fs::create_dir(&state).unwrap();
-        let claim = state.join(format!("restore.consumed.{token}"));
-        let temp = snapshot_sidecar(&db, &format!(".restore.{token}.tmp"));
-        std::fs::write(&claim, "consumed").unwrap();
+        let (claim, temp) = seed_interrupted_restore(&db);
         std::fs::write(&temp, "partial").unwrap();
         assert_eq!(
             try_apply_pending_restore(&db, dir.path()).unwrap(),
@@ -1092,7 +1055,7 @@ mod tests {
         );
         assert_eq!(RestoreCleanup::new(db.clone()).run().await.unwrap(), 1);
         assert!(!temp.exists() && !claim.exists());
-        assert_eq!(std::fs::read(db).unwrap(), b"existing");
+        assert!(backup_is_valid(&db));
     }
 
     /// Seed a DB, back it up, wipe it and its sidecars, restore, then assert
