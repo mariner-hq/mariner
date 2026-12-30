@@ -1249,6 +1249,56 @@ describe("PlayerProvider", () => {
     }), { keepalive: true });
   });
 
+  it.each(["hls", "remux"])("plays an ended %s window from content zero before saving replay", async (mode) => {
+    const api = setupApi();
+    if (mode === "remux") {
+      vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+        probe.startsWith("video/mp4") ? "maybe" : "",
+      );
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+        new Response(null, { headers: { "accept-ranges": "bytes" } }),
+      ));
+    }
+    const start = snapshot({ ...mockPlaybackState, position_seconds: 2450 }, 1);
+    const done = snapshot({ ...mockPlaybackState, position_seconds: 2590, completed: true }, 2);
+    api("playback.items.playback_sync.post")
+      .mockResolvedValueOnce({ data: { ...start, launch_id: "first" } })
+      .mockResolvedValue({ data: { ...done, launch_id: "next" } });
+    const put = api("playback.items.playback_sync.put");
+    put.mockResolvedValueOnce({ response: new Response(), data: { ...done, outcome: "applied" } });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => resultRef.current?.actions.resumeFromPosition(2450));
+    const video = videoEl();
+    if (mode === "hls") {
+      await waitForHls(resultRef);
+    } else {
+      await waitFor(() => expect(video.src).toContain("start_seconds=2450"));
+      await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 3000 });
+      fireEvent.canPlay(video);
+    }
+    setMediaState(140, 0);
+    fireEvent.play(video);
+    setMediaState(140, 140);
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+    Object.defineProperty(video, "ended", { configurable: true, value: true });
+    await act(async () => { fireEvent.ended(video); });
+    expect(put).toHaveBeenCalledOnce();
+    playSpy.mockClear();
+    await act(async () => { resultRef.current?.actions.togglePlay(); });
+    await waitFor(() => expect(resultRef.current?.sessionStart).toBe(0));
+    Object.defineProperty(video, "ended", { configurable: true, value: false });
+    setMediaState(2590, 0);
+    if (mode === "remux") fireEvent.canPlay(video);
+    await waitFor(() => expect(playSpy).toHaveBeenCalledOnce());
+    fireEvent.play(video);
+    setMediaState(2590, 20);
+    await act(async () => { fireEvent.pause(video); });
+    expect(put).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      intent: "replay", position_seconds: 20, launch_id: "next", base_revision: 2,
+    }), { keepalive: true });
+  });
+
   it("renews only on manual Play without reminting the stream or seeking", async () => {
     const api = setupApi();
     const launch = api("playback.items.playback_sync.post");

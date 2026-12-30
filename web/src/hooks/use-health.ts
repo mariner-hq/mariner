@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { artworkResolver } from "@/lib/artwork";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { QueryFilters } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
@@ -24,15 +25,21 @@ export const HEALTH_INVALIDATION_EVENT_NAMES = [
 function useInvalidateMatch() {
   const queryClient = useQueryClient();
   return useCallback(() => {
+    // Invalidation alone reuses an in-flight initial request. Retire that
+    // read first so a pre-Apply response cannot become the fresh result.
+    const refresh = (filters: QueryFilters) => {
+      void queryClient.cancelQueries(filters);
+      void queryClient.invalidateQueries(filters);
+    };
     queryClient.setQueryData<number>(artworkRevisionKey, (old) => (old ?? 0) + 1);
     // A previous episode may have cached either this episode or no successor.
-    void queryClient.invalidateQueries({ predicate: ({ queryKey }) => playerKeys.isNextUp(queryKey) });
+    refresh({ predicate: ({ queryKey }) => playerKeys.isNextUp(queryKey) });
     for (const queryKey of [
       healthKeys.all, browseKeys.all, homeKeys.feed, itemKeys.all, itemKeys.searchAll,
       itemKeys.continueWatching, showKeys.all, showKeys.seasonsAll, personKeys.all,
       genreKeys.all, musicKeys.all, collectionKeys.all, smartPlaylistKeys.all, duplicateKeys.all,
     ]) {
-      void queryClient.invalidateQueries({ queryKey });
+      refresh({ queryKey });
     }
   }, [queryClient]);
 }

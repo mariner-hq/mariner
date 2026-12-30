@@ -264,6 +264,44 @@ describe("use-health hooks", () => {
     await vi.waitFor(() => expect(result.current.data).toHaveLength(1));
   });
 
+  it.each(["movie", "show", "bulk"])("retires initial catalog reads after %s Apply without restarting playback", async (source) => {
+    applyMock.mockResolvedValue(apiOk(undefined));
+    showApplyMock.mockResolvedValue(apiOk(undefined));
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let applied = false;
+    const read = async () => {
+      if (applied) return "new";
+      await pending;
+      return "old";
+    };
+    const transport = vi.fn(async () => { await pending; return "active"; });
+    const { result } = renderHookWithProvider(() => ({
+      movie: useApplyProviderMetadata(),
+      show: useApplyShowMetadata(),
+      artwork: useEnrichmentCompletion(),
+      next: useQuery({ queryKey: playerKeys.nextUp("previous"), queryFn: read, staleTime: 60_000 }),
+      related: useQuery({ queryKey: browseKeys.related("movie", "viewer"), queryFn: read }),
+      series: useQuery({ queryKey: showKeys.related("show", "viewer"), queryFn: read }),
+      hls: useQuery({ queryKey: playerKeys.hls("previous", 0), queryFn: transport }),
+    }));
+    expect(result.current.next.isFetching).toBe(true);
+    applied = true;
+    if (source === "movie") {
+      await result.current.movie.mutateAsync({ itemId: "movie", provider: "tmdb", providerId: "1" });
+    } else if (source === "show") {
+      await result.current.show.mutateAsync({ showId: "show", provider: "tvdb", providerId: "2" });
+    } else {
+      FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "succeeded" });
+    }
+    release();
+    await vi.waitFor(() => expect(result.current.hls.data).toBe("active"));
+    expect(transport).toHaveBeenCalledOnce();
+    expect(result.current.next.data).toBe("new");
+    expect(result.current.related.data).toBe("new");
+    expect(result.current.series.data).toBe("new");
+  });
+
   it("useApplyProviderMetadata persists a provider entry and refetches health", async () => {
     healthMock.mockResolvedValue(apiOk(REPORT));
     applyMock.mockResolvedValue(apiOk(undefined));

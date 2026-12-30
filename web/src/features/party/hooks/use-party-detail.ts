@@ -53,6 +53,12 @@ export function bindPartyRecovery(cache: QueryClient, partyId: string, reconcile
   };
 }
 
+/** Late failures after departure must not restart recovery. */
+export function reconcileParty(cache: QueryClient, partyId: string) {
+  const query = cache.getQueryCache().find({ queryKey: partyKeys.detail(partyId), exact: true });
+  if (query) timelines.get(query)?.reconcile?.();
+}
+
 export function retirePartySnapshots(cache: QueryClient, partyId: string) {
   const query = cache.getQueryCache().find({ queryKey: partyKeys.detail(partyId) });
   if (!query) return;
@@ -167,7 +173,12 @@ export function usePartyDetail(
   return useQuery({
     queryKey: partyKeys.detail(partyId),
     queryFn: async ({ client: cache, signal }) => {
-      const snapshot = await fetchPartyDetail(cache, partyId, signal);
+      const snapshot = await fetchPartyDetail(cache, partyId, signal).catch((error: unknown) => {
+        // A query refetch can supersede an in-flight reconnect. If that
+        // newer read fails, hand retry ownership back to the live room.
+        if (!signal.aborted) reconcileParty(cache, partyId);
+        throw error;
+      });
       // Only a cached seat can arm a stream during discovery. If that stream
       // retired this GET, retain the authoritative row instead of reverting it.
       const detail = snapshot ?? cache.getQueryData<PartyDetail>(partyKeys.detail(partyId));

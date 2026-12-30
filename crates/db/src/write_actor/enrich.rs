@@ -964,7 +964,7 @@ impl WriteActor {
                 }
             }
         }
-        let r = sqlx::query(
+        let r = sqlx::query!(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
                   backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
@@ -995,39 +995,35 @@ impl WriteActor {
                     ELSE excluded.movie_match_evidence END \
                  WHERE needs_review = 1 OR provider = 'fallback' \
                     OR (?28 AND (provider IS NULL OR provider <> 'nfo'))",
+            MediaMetadataId::new(),
+            item_id,
+            metadata.title,
+            metadata.year,
+            metadata.runtime,
+            metadata.overview,
+            metadata.poster_url,
+            backdrop_url,
+            non_empty(metadata.provider_id.as_str()),
+            non_empty(metadata.provider.as_str()),
+            metadata.release_date,
+            metadata.vote_average,
+            metadata.vote_count,
+            metadata.content_rating,
+            needs_review || metadata.needs_review,
+            mariner_types::iso_date_to_epoch(metadata.release_date.as_deref()),
+            None::<&str>, // This path has no episode still.
+            metadata.tagline,
+            metadata.budget,
+            metadata.revenue,
+            metadata.status,
+            metadata.original_language,
+            metadata.original_country,
+            now,
+            now,
+            metadata.franchise_id.as_deref().and_then(non_empty),
+            (entity_type == Some("movie")).then_some(sqlx::types::Json(aliases)),
+            refresh,
         )
-        .bind(MediaMetadataId::new())
-        .bind(item_id.clone())
-        .bind(&metadata.title)
-        .bind(metadata.year)
-        .bind(metadata.runtime)
-        .bind(metadata.overview.as_deref())
-        .bind(metadata.poster_url.as_deref())
-        .bind(backdrop_url.as_deref())
-        .bind(non_empty(metadata.provider_id.as_str()))
-        .bind(non_empty(metadata.provider.as_str()))
-        .bind(metadata.release_date.as_deref())
-        .bind(metadata.vote_average)
-        .bind(metadata.vote_count)
-        .bind(metadata.content_rating.as_deref())
-        .bind(needs_review || metadata.needs_review)
-        .bind(mariner_types::iso_date_to_epoch(
-            metadata.release_date.as_deref(),
-        )) // air_date ≈ release date.
-        // A movie's still is meaningless (backdrops live in backdrop_url) and
-        // this path has no episode still — keep it NULL.
-        .bind(None::<&str>)
-        .bind(metadata.tagline.as_deref())
-        .bind(metadata.budget)
-        .bind(metadata.revenue)
-        .bind(metadata.status.as_deref())
-        .bind(metadata.original_language.as_deref())
-        .bind(metadata.original_country.as_deref())
-        .bind(now)
-        .bind(now)
-        .bind(metadata.franchise_id.as_deref().and_then(non_empty))
-        .bind((entity_type == Some("movie")).then_some(sqlx::types::Json(aliases)))
-        .bind(refresh)
         .execute(&mut self.conn)
         .await?;
         let rows_affected = r.rows_affected();

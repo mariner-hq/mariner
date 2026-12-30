@@ -279,6 +279,32 @@ describe("usePartyRoom", () => {
     expect(queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"))?.transport).toEqual(paused);
   });
 
+  it("recovers when a failed query refetch supersedes the reconnect snapshot", async () => {
+    const api = setupApi();
+    const { queryClient, wrapper } = sharedClient();
+    renderHook(() => usePartyRoom("p-1"), { wrapper });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    vi.useFakeTimers();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const paused = { ...partyDetail().transport, playing: false, position_seconds: 31 };
+    const read = api("party.parties.getById.get");
+    read.mockClear().mockImplementationOnce(async () => {
+      await held;
+      return apiOk(partyDetail());
+    }).mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue(apiOk(partyDetail({ transport: paused })));
+    await act(async () => { fireOpen(); });
+    const queryKey = partyKeys.detail("p-1");
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey, exact: true });
+      release();
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(queryClient.getQueryData<PartyDetail>(queryKey)?.transport).toEqual(paused);
+  });
+
   it("bounds recovery after repeated failures without evicting the viewer", async () => {
     const api = setupApi();
     const { wrapper } = sharedClient();
