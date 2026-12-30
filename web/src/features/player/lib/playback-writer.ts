@@ -43,6 +43,7 @@ export function playbackWriter(
   let reconnectRequested = false;
   let saturated = false;
   let generation = 0;
+  let renewalGeneration = 0;
   let commandGeneration = 0;
   // Only coalesce within a viewing. Preserve each prior viewing's final
   // sample until its acknowledgement decides the next command's intent.
@@ -119,7 +120,7 @@ export function playbackWriter(
             if (pending?.generation === commandGeneration) pending = undefined;
             if (resumedSample?.generation === commandGeneration) resumedSample = undefined;
             for (const queue of [boundaries, resumedBoundaries]) {
-              if (queue[0]?.generation === commandGeneration) queue.shift();
+              while (queue[0]?.generation === commandGeneration) queue.shift();
             }
           }
           // A restart while this command was in flight owns the pending
@@ -151,6 +152,7 @@ export function playbackWriter(
       if (retired || !launch || saturated || !navigator.onLine) return;
       // Start discovery at the click, independently of media attachment.
       // Finish the preceding pause save before adopting the new base.
+      if (!renewal) renewalGeneration = generation;
       const request = discover().catch(() => undefined);
       const previous = retry();
       const task = Promise.all([request, previous]).then(([fresh]) => {
@@ -160,9 +162,14 @@ export function playbackWriter(
         // its older base. Keep the acknowledged owner and replay intent together.
         const confirmedBase = resumedOffline ? fresh?.revision === revision : true;
         if (fresh?.launch_id && confirmedBase && fresh.revision >= revision && (fenced || !uncertain)) {
-          // A completion discovered on another device is already credited.
-          // Only an existing replay of this revision may reopen it.
-          replay = fresh.state?.completed === true && replay && fresh.revision === revision;
+          // A remote completion covers the old viewing, never an explicit
+          // restart made while discovery was in flight.
+          const restarted = generation > renewalGeneration;
+          const continuingReplay = replay && fresh.revision === revision;
+          if (fresh.state?.completed && !continuingReplay && resumedBoundaries[0]?.generation === renewalGeneration) {
+            resumedBoundaries.shift();
+          }
+          replay = fresh.state?.completed === true && (restarted || continuingReplay);
           completed = fresh.state?.completed === true && !replay;
           launch = fresh.launch_id;
           exactOnly = resumedOffline || !navigator.onLine;
@@ -192,21 +199,19 @@ export function playbackWriter(
     outstanding: () => Boolean(renewal) || hasQueuedWork(),
     restart: (playing: boolean) => {
       if (saturated || (fenced && !renewal)) return;
-      const checkpoint = renewal ? resumedSample : pending;
-      if (!completed && !uncertain && !checkpoint) return;
-      if (checkpoint) {
-        if (boundaries.length + resumedBoundaries.length === MAX_BOUNDARIES) {
-          // Finish the accepted prefix, but never mix a later viewing into it.
-          saturated = true;
-          events?.overflow();
-          return;
-        }
-        const queue = renewal ? resumedBoundaries : boundaries;
-        queue.push(checkpoint);
+      if (!renewal && !completed && !uncertain && !pending) return;
+      // The old writer may still have a finish behind an ambiguous command.
+      // Seal both tails before the new viewing can replace either of them.
+      const count = boundaries.length + resumedBoundaries.length + Number(!!pending) + Number(!!resumedSample);
+      if (count > MAX_BOUNDARIES) {
+        saturated = true;
+        events?.overflow();
+        return;
       }
+      if (pending) boundaries.push(pending);
+      if (resumedSample) resumedBoundaries.push(resumedSample);
       generation++;
-      if (renewal) resumedSample = undefined;
-      else pending = undefined;
+      pending = resumedSample = undefined;
       if (completed) replay = true;
       completed = false;
       started = playing;
