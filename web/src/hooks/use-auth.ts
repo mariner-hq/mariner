@@ -56,8 +56,19 @@ export function useLogout() {
 /** First-run admin registration: succeeds only while no users exist. */
 export function useRegister() {
   const queryClient = useQueryClient();
-  return useMutation<UserResponse, ApiErrorBody, RegisterRequest>({
+  return useMutation<UserResponse, unknown, RegisterRequest>({
+    networkMode: "always",
+    retry: false,
     mutationFn: async (body) => assertOk(await client.auth.register.post(body)).user,
+    onError: async (error) => {
+      if (!isApiError(error) || error.code === "no_data") {
+        // The account may have committed before the response was lost.
+        await queryClient.invalidateQueries({ queryKey: authKeys.registrationOpen });
+      } else if (error.code === "forbidden") {
+        await queryClient.cancelQueries({ queryKey: authKeys.registrationOpen });
+        queryClient.setQueryData(authKeys.registrationOpen, false);
+      }
+    },
     onSuccess: () => {
       // The session cookie is set; refresh /auth/me so the guard lets us in.
       void queryClient.invalidateQueries({ queryKey: authKeys.me });
@@ -67,25 +78,18 @@ export function useRegister() {
   });
 }
 
-/** First-run detection: the backend exposes no "zero users" signal, so probe /auth/register with an
- *  invalid payload — 422 means registration is still open and 403 means it closed. The user-count
- *  check runs before password validation, so the probe can never create an account. Network errors
- *  resolve to "closed" so the login form still renders when the server is unreachable. */
+/** Share a fresh result between login and registration. The write remains authoritative. */
 export function useRegistrationOpen() {
   return useQuery({
     queryKey: authKeys.registrationOpen,
-    queryFn: async () => {
-      try {
-        assertOk(await client.auth.register.post({ username: "probe", password: "x" }));
-        // 201 is unreachable (short passwords are rejected before insert), but success would mean open.
-        return true;
-      } catch (error) {
-        return isApiError(error) && error.code === "unprocessable_entity";
-      }
+    queryFn: async ({ signal }) => {
+      const request = await client.auth.registration_status.get({
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      });
+      return assertOk(request).registration_open;
     },
-    // A closed server answers every probe with 403 — don't re-POST on every login visit or
-    // window focus. The register mutation flips the cache itself, and the queryFn resolves a
-    // boolean on every path, so there is nothing to retry.
-    staleTime: 5 * 60 * 1000,
+    networkMode: "always",
+    staleTime: 15_000,
+    retry: false,
   });
 }

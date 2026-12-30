@@ -45,7 +45,7 @@ beforeEach(() => {
 
 describe("WelcomeTour", () => {
   it("keeps the illustrations non-interactive throughout the tour", async () => {
-    renderWithProvider(<WelcomeTour />);
+    renderWithProvider(<WelcomeTour profileId="p1" />);
 
     expect(await screen.findByText(strings.tour.steps.welcome.body)).toBeInTheDocument();
 
@@ -64,33 +64,33 @@ describe("WelcomeTour", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: strings.tour.done }));
 
-    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }));
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }, { signal: expect.any(AbortSignal) }));
   });
 
   it("skips and persists completion", async () => {
-    renderWithProvider(<WelcomeTour />);
+    renderWithProvider(<WelcomeTour profileId="p1" />);
     await screen.findByText(strings.tour.steps.welcome.body);
 
     fireEvent.click(screen.getByRole("button", { name: strings.tour.skip }));
 
-    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }));
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }, { signal: expect.any(AbortSignal) }));
   });
 
   it("closes on Escape", async () => {
-    renderWithProvider(<WelcomeTour />);
+    renderWithProvider(<WelcomeTour profileId="p1" />);
     await screen.findByText(strings.tour.steps.welcome.body);
 
     act(() => {
       fireEvent.keyDown(document, { key: "Escape" });
     });
 
-    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }));
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }, { signal: expect.any(AbortSignal) }));
   });
 
   it("renders nothing when the account already completed it", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot(true)));
 
-    renderWithProvider(<WelcomeTour />);
+    renderWithProvider(<WelcomeTour profileId="p1" />);
     await waitFor(() => expect(prefsGet).toHaveBeenCalled());
 
     await act(async () => {});

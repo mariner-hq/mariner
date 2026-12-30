@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useCurrentUser, useLogin, useRegistrationOpen } from "@/hooks/use-auth";
 import { apiErrorMessage, isApiError, isSafeRedirectPath } from "@/lib/api";
+import { useSetupDestination } from "@/hooks/use-setup";
 import { assignDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
@@ -14,6 +15,8 @@ export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const login = useLogin();
+  const setupDestination = useSetupDestination();
+  const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
   const { data: user, isLoading: userLoading, error: userError } = useCurrentUser();
   const registration = useRegistrationOpen();
@@ -21,31 +24,25 @@ export function LoginPage() {
   const search = useSearch({ from: "/login" });
   const sessionExpired = search.reason === "expired";
 
-  // First run: no account exists yet — registration replaces login.
   useEffect(() => {
-    if (registration.data === true) {
-      void navigate({ to: "/register" });
-    }
-  }, [registration.data, navigate]);
-
-  useEffect(() => {
-    if (!userLoading && user && !userError) {
-      void navigate({ to: "/" });
-    }
-  }, [userLoading, user, userError, navigate]);
+    if (userLoading || submitting) return;
+    if (user && !userError) void navigate({ to: "/" });
+    else if (!registration.isError && registration.data === true) void navigate({ to: "/register" });
+  }, [userLoading, submitting, user, userError, registration.data, registration.isError, navigate]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     try {
-      await login.mutateAsync({ username, password });
+      setSubmitting(true);
+      const account = await login.mutateAsync({ username, password });
       // Session-expired redirects carry the original target — send the user back there.
-      if (search.redirect && isSafeRedirectPath(search.redirect)) {
+      if (search.redirect && (search.redirect !== "/" || sessionExpired) && isSafeRedirectPath(search.redirect)) {
         assignDocument(search.redirect);
       } else {
-        assignDocument("/");
+        assignDocument(account.is_admin ? await setupDestination() : "/");
       }
     } catch {
-      // error surfaced in the banner below
+      setSubmitting(false);
     }
   }
 
@@ -70,6 +67,12 @@ export function LoginPage() {
   return (
     <AuthLayout>
       <div className="flex w-full max-w-md flex-col gap-3">
+        {registration.isError && (
+          <Banner variant="error" role="alert">
+            {strings.setup.discoveryError}
+            <Button onClick={() => void registration.refetch()}>{strings.error.retry}</Button>
+          </Banner>
+        )}
         {sessionExpired && <Banner variant="neutral">{strings.auth.sessionExpired}</Banner>}
         <AuthCard
           icon={<MarinerMark className="h-50 w-50" aria-hidden="true" />}
@@ -114,8 +117,8 @@ export function LoginPage() {
               </Banner>
             )}
 
-            <Button type="submit" variant="accent" size="lg" className="w-full" disabled={login.isPending}>
-              {login.isPending ? strings.auth.signingIn : strings.auth.signIn}
+            <Button type="submit" variant="accent" size="lg" className="w-full" disabled={submitting || login.isPending}>
+              {submitting ? strings.auth.signingIn : strings.auth.signIn}
               <LogIn className="h-4 w-4" aria-hidden="true" />
             </Button>
           </form>

@@ -526,3 +526,29 @@ impl AdminUserStatsResponse {
         }
     }
 }
+
+#[derive(Serialize, ToSchema)]
+pub struct RegistrationStatus {
+    pub registration_open: bool,
+}
+
+impl RegistrationStatus {
+    pub fn new(registration_open: bool) -> Self {
+        Self { registration_open }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SetupStatus {
+    pub setup_completed: bool,
+    pub has_libraries: bool,
+}
+
+impl SetupStatus {
+    pub fn new(status: mariner_core::services::ops::installation::SetupStatus) -> Self {
+        Self {
+            setup_completed: status.setup_completed,
+            has_libraries: status.has_libraries,
+        }
+    }
+}

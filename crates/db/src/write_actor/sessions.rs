@@ -284,7 +284,18 @@ impl WriteActor {
         user: &NewUser,
         profile: &NewProfile,
         profile_id: &ProfileId,
+        first_only: bool,
     ) -> Result<u64, WriteError> {
+        // The writer holds the transaction through both inserts. Zero rows
+        // means another registration already won, including in this batch.
+        if first_only
+            && sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: i64" FROM users"#)
+                .fetch_one(&mut self.conn)
+                .await?
+                > 0
+        {
+            return Ok(0);
+        }
         let is_admin: i64 = if user.is_admin { 1 } else { 0 };
         sqlx::query(
             "INSERT INTO users (id, username, password_hash, display_name, is_admin, \

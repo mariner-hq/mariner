@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT setup_completed_at FROM installation_state WHERE id = 'server'",
+  "describe": {
+    "columns": [
+      {
+        "name": "setup_completed_at",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "installation_state",
+            "name": "setup_completed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c8b23dc188ca8650b563ab5a2b59dad20a81b2a44a1f24d1a9fa8b9c4b1def5a"
+}

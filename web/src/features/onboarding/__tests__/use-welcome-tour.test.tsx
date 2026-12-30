@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
@@ -50,7 +50,7 @@ describe("useWelcomeTour", () => {
   it("stays closed while preferences are still loading", () => {
     prefsGet.mockReturnValue(new Promise(() => {}));
 
-    const { result } = renderHookWithProvider(() => useWelcomeTour());
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
 
     expect(result.current.active).toBe(false);
   });
@@ -58,7 +58,7 @@ describe("useWelcomeTour", () => {
   it("opens once preferences load, when not completed", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot()));
 
-    const { result } = renderHookWithProvider(() => useWelcomeTour());
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
 
     await waitFor(() => expect(result.current.active).toBe(true));
     expect(result.current.stepCount).toBe(TOUR_STEPS.length);
@@ -67,7 +67,7 @@ describe("useWelcomeTour", () => {
   it("never opens when the account has completed the tour", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot(true)));
 
-    const { result } = renderHookWithProvider(() => useWelcomeTour());
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
     await waitFor(() => expect(prefsGet).toHaveBeenCalled());
 
     await act(async () => {});
@@ -77,34 +77,77 @@ describe("useWelcomeTour", () => {
   it("persists completion and closes on finish", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot()));
 
-    const { result } = renderHookWithProvider(() => useWelcomeTour());
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
     await waitFor(() => expect(result.current.active).toBe(true));
 
     act(() => result.current.finish());
 
     await waitFor(() => expect(result.current.active).toBe(false));
-    expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true });
+    expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }, { signal: expect.any(AbortSignal) });
   });
 
-  it("reopens with a save error when the completion write fails", async () => {
+  it("remains dismissed with a save error when the completion write fails", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot()));
     prefPut.mockRejectedValue({ code: "network", message: "offline" });
 
-    const { result } = renderHookWithProvider(() => useWelcomeTour());
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
     await waitFor(() => expect(result.current.active).toBe(true));
 
     act(() => result.current.finish());
 
-    // The optimistic close rolls back on failure, so the tour returns and the
-    // user is told the save failed rather than losing completion silently.
     await waitFor(() => expect(result.current.saveError).toBe(true));
-    expect(result.current.active).toBe(true);
+    expect(result.current.active).toBe(false);
+  });
+
+  it("dismisses even if the save never resolves", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot()));
+    prefPut.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
+    await waitFor(() => expect(result.current.active).toBe(true));
+    act(() => result.current.finish());
+    await waitFor(() => expect(result.current.active).toBe(false));
+  });
+
+  it("does not infer first run from an absent preference", async () => {
+    prefsGet.mockResolvedValue(apiOk({ preferences: [] }));
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
+    await act(async () => {});
+    expect(result.current.active).toBe(false);
+  });
+
+  it("keeps a failed dismissal on return to Home without replaying it for another profile", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot()));
+    prefPut.mockRejectedValue(new Error("offline"));
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+    );
+    const first = renderHook(() => useWelcomeTour("p1"), { wrapper });
+    await waitFor(() => expect(first.result.current.active).toBe(true));
+    try {
+      onlineManager.setOnline(false);
+      act(() => first.result.current.finish());
+      await waitFor(() => expect(first.result.current.saveError).toBe(true));
+      first.unmount();
+      const returning = renderHook(() => useWelcomeTour("p1"), { wrapper });
+      expect(returning.result.current.active).toBe(false);
+      expect(returning.result.current.saveError).toBe(true);
+      returning.unmount();
+      onlineManager.setOnline(true);
+      const other = renderHook(() => useWelcomeTour("p2"), { wrapper });
+      await waitFor(() => expect(other.result.current.active).toBe(true));
+      expect(other.result.current.saveError).toBe(false);
+      expect(prefPut).toHaveBeenCalledOnce();
+    } finally {
+      onlineManager.setOnline(true);
+      cache.clear();
+    }
   });
 
   it("clamps step navigation at both ends", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot()));
 
-    const { result } = renderHookWithProvider(() => useWelcomeTour());
+    const { result } = renderHookWithProvider(() => useWelcomeTour("p1"));
     await waitFor(() => expect(result.current.active).toBe(true));
 
     act(() => result.current.back());
@@ -123,7 +166,7 @@ describe("useWelcomeTour", () => {
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
 
-    const { result } = renderHook(() => useWelcomeTour(), { wrapper });
+    const { result } = renderHook(() => useWelcomeTour("p1"), { wrapper });
     await waitFor(() => expect(result.current.active).toBe(true));
 
     act(() => {
