@@ -165,10 +165,11 @@ export function playbackWriter(
           // A remote completion covers the old viewing, never an explicit
           // restart made while discovery was in flight.
           const restarted = generation > renewalGeneration;
-          if (fresh.state?.completed && restarted && resumedBoundaries[0]?.generation === renewalGeneration) {
+          const continuingReplay = replay && fresh.revision === revision;
+          if (fresh.state?.completed && !continuingReplay && resumedBoundaries[0]?.generation === renewalGeneration) {
             resumedBoundaries.shift();
           }
-          replay = fresh.state?.completed === true && (restarted || (replay && fresh.revision === revision));
+          replay = fresh.state?.completed === true && (restarted || continuingReplay);
           completed = fresh.state?.completed === true && !replay;
           launch = fresh.launch_id;
           exactOnly = resumedOffline || !navigator.onLine;

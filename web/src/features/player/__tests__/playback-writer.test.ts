@@ -12,6 +12,41 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("preserves a rewatch finish when discovery confirms its original completed revision", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(96, 2)).mockResolvedValueOnce(accepted(6, 3));
+    const initial = snapshot(accepted(100, 1).state, 1);
+    const writer = playbackWriter({ ...initial, launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.resume(async () => ({ ...initial, launch_id: "renewed" }));
+    writer.mutate(sample(96));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ intent: "replay", position_seconds: 96, base_revision: 1 }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 2 }));
+  });
+
+  it.each([14, 15])("bounds both renewal tails with %i earlier boundaries", async (count) => {
+    let revision = 0;
+    const send = vi.fn(async () => accepted(++revision === 1 ? 70 : 99, revision));
+    const events = { overflow: vi.fn(), settled: vi.fn() };
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn(), events);
+    writer.mutate(sample(70));
+    for (let i = 0; i < count; i++) {
+      writer.mutate(sample(99));
+      writer.restart(true);
+    }
+    writer.mutate(sample(99));
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.mutate(sample(99));
+    writer.restart(true);
+    expect(events.overflow).toHaveBeenCalledTimes(count === 14 ? 0 : 1);
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(count + 2);
+    expect(writer.outstanding()).toBe(false);
+  });
+
   it("keeps every deliberate replay after the remote completion during overlapping renewals", async () => {
     const send = vi.fn().mockResolvedValueOnce(accepted(100, 3)).mockResolvedValueOnce(accepted(6, 4));
     const writer = playbackWriter({ ...snapshot(null, 1), launch_id: "first" }, send, vi.fn());
