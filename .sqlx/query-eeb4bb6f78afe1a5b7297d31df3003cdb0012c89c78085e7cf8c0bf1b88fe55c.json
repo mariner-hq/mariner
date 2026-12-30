@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE installation_state SET setup_completed_at = ? WHERE id = 'server' AND setup_completed_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "eeb4bb6f78afe1a5b7297d31df3003cdb0012c89c78085e7cf8c0bf1b88fe55c"
+}

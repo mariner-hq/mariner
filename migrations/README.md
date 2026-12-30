@@ -65,6 +65,7 @@ timestamped filename in version order:
 | `20261226000002_movie_affinity.sql` | nullable provider-scoped movie franchise and bounded membership, billing and genre lookup indexes |
 | `20261226000003_movie_match_evidence.sql` | current movie match evidence on the metadata row, separate from historical ID ownership |
 | `20261228000001_lifetime_plays.sql` | independent progress resets and monthly watch credits |
+| `20261230000002_installation_state.sql` | singleton installation state with a nullable setup completion timestamp |
 
 Note: the 0.1.0–0.2.1 releases shipped the 18-file baseline with the old
 `scripts/schema/0.1.0.schema` comment line; the migration runner reconciles that

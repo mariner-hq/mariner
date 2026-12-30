@@ -130,7 +130,7 @@ describe("HomePage onboarding tour", () => {
 
     fireEvent.click(screen.getByRole("button", { name: strings.tour.skip }));
 
-    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }));
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(TOUR_COMPLETION_KEY, { value: true }, { signal: expect.any(AbortSignal) }));
   });
 
   it("shows the tour on an empty library (self-contained walkthrough)", async () => {

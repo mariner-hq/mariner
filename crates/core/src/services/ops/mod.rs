@@ -7,6 +7,7 @@ mod backup_scrub;
 pub mod cache_cleaner;
 pub mod db_maintenance;
 pub mod duplicates;
+pub mod installation;
 pub mod jobs;
 pub mod maintenance;
 pub mod provider_validation;

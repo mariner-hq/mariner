@@ -12,6 +12,10 @@ import {
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { strings } from "@/lib/strings";
 
+vi.mock("@/hooks/use-setup", () => ({
+  useSetupDestination: () => async () => "/setup",
+}));
+
 // No network: the page's auth hooks are replaced so /auth/me and the first-run
 // probe never fire.
 vi.mock("@/hooks/use-auth", () => ({
@@ -28,7 +32,7 @@ const loginMutateAsync = vi.fn();
 
 function mockLogin() {
   loginMutateAsync.mockReset();
-  loginMutateAsync.mockResolvedValue(undefined);
+  loginMutateAsync.mockResolvedValue({ is_admin: false });
   loginMock.mockReturnValue({
     mutateAsync: loginMutateAsync,
     isPending: false,
@@ -86,6 +90,16 @@ describe("LoginPage", () => {
     expect(await screen.findByRole("button", { name: "Sign In" })).toBeInTheDocument();
   });
 
+  it("keeps login usable while discovery is unavailable and offers retry", async () => {
+    const refetch = vi.fn();
+    registrationOpenMock.mockReturnValue({ isError: true, refetch } as never);
+    renderLoginPage();
+    expect(await screen.findByText(strings.setup.discoveryError)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.auth.password)).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
   it("does not offer SSO while the backend has no OIDC signal", async () => {
     renderLoginPage();
 
@@ -112,6 +126,7 @@ describe("LoginPage", () => {
   });
 
   it("sends the user back to the original target after signing in", async () => {
+    loginMutateAsync.mockResolvedValue({ is_admin: true });
     const assignMock = vi.fn();
     const originalLocation = window.location;
     // jsdom's Location.assign is non-redefinable — swap the whole object.
@@ -129,18 +144,24 @@ describe("LoginPage", () => {
     }
   });
 
-  it("navigates home after a successful login without a redirect target", async () => {
+  it.each([
+    { path: "/login", admin: false, destination: "/" },
+    { path: "/login", admin: true, destination: "/setup" },
+    { path: "/login?redirect=%2F", admin: true, destination: "/setup" },
+    { path: "/login?reason=expired&redirect=%2F", admin: true, destination: "/" },
+  ])("routes $path to $destination (admin: $admin)", async ({ path, admin, destination }) => {
+    loginMutateAsync.mockResolvedValue({ is_admin: admin });
     const assignMock = vi.fn();
     const originalLocation = window.location;
     Object.defineProperty(window, "location", { configurable: true, value: { assign: assignMock } });
     try {
-      renderLoginPage();
+      renderLoginPage(path);
 
       fireEvent.change(await screen.findByLabelText("Username or Email"), { target: { value: "alice" } });
       fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "secret" } });
       fireEvent.click(await screen.findByRole("button", { name: "Sign In" }));
 
-      await waitFor(() => expect(assignMock).toHaveBeenCalledWith("/"));
+      await waitFor(() => expect(assignMock).toHaveBeenCalledWith(destination));
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     }

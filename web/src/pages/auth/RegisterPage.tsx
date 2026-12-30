@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { KeyRound, Lock, Sailboat, User } from "lucide-react";
 import { AuthCard, AuthField, AuthLayout } from "@/components/auth/AuthLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
-import { useRegister } from "@/hooks/use-auth";
+import { useRegister, useRegistrationOpen } from "@/hooks/use-auth";
 import { apiErrorMessage, isApiError } from "@/lib/api";
 import { assignDocument } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
@@ -34,6 +34,23 @@ export function RegisterPage() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const register = useRegister();
+  const registration = useRegistrationOpen();
+  const closed = registration.data === false && !registration.isError && !register.isPending && !register.isSuccess;
+
+  useEffect(() => {
+    if (closed) assignDocument("/login");
+  }, [closed]);
+
+  if (registration.isError) {
+    return (
+      <AuthLayout>
+        <Banner variant="error" role="alert">{strings.setup.discoveryError}</Banner>
+        <Button onClick={() => void registration.refetch()}>{strings.error.retry}</Button>
+        <a href="/login">{strings.auth.loginTitle}</a>
+      </AuthLayout>
+    );
+  }
+  if (registration.isLoading || closed) return <AuthLayout>{strings.auth.loading}</AuthLayout>;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -48,9 +65,9 @@ export function RegisterPage() {
   }
 
   const errorMessage = register.error
-    ? isApiError(register.error)
+    ? isApiError(register.error) && register.error.code !== "no_data"
       ? apiErrorMessage(register.error)
-      : strings.auth.registrationClosed
+      : strings.auth.registrationUnconfirmed
     : null;
 
   const strength = passwordStrength(password);

@@ -18,6 +18,7 @@ export function createClientMockShape() {
       login: { post: apiFn() },
       logout: { post: apiFn() },
       register: { post: apiFn() },
+      registration_status: { get: apiFn() },
     },
     jobs: {
       admin: {
@@ -222,6 +223,7 @@ export function createClientMockShape() {
       restore: { post: apiFn() },
     },
     admin: {
+      setup: { get: apiFn(), put: apiFn() },
       duplicates: {
         get: apiFn(),
         resolve: { post: apiFn() },

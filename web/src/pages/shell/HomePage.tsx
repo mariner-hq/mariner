@@ -115,7 +115,7 @@ export function HomePage() {
 
   return (
     <div ref={homeRegion} className="home-shell space-y-6 pt-2 pb-6 md:space-y-8 md:pt-6">
-      <WelcomeTour />
+      {user && <WelcomeTour profileId={user.profile.id} />}
       <div className="home-welcome flex items-center justify-between gap-3">
         <h1 className="min-w-0 wrap-break-word text-headline-md font-headline-md text-on-surface md:text-headline-lg md:font-headline-lg">
           {name ? strings.home.welcomeByName(name) : strings.home.welcome}

@@ -25,6 +25,7 @@ use mariner_core::Mechanism;
 use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
+use mariner_core::services::ops::installation::InstallationService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
     DeviceService, DownloadService, DuplicateService, EnrichmentService, ExecutorRegistry,
@@ -387,6 +388,9 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::auth::login,
         routes::auth::logout,
         routes::auth::register,
+        routes::auth::registration_status,
+        routes::auth::setup_status,
+        routes::auth::complete_setup,
         routes::auth::me,
         routes::auth::pin_override,
         routes::auth::oidc_login,
@@ -587,6 +591,8 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::auth::RegisterRequest,
             routes::auth::PinOverrideRequest,
             routes::auth::AuthResponse,
+            routes::dto::RegistrationStatus,
+            routes::dto::SetupStatus,
             routes::users::CreateUserRequest,
             routes::users::UpdateUserRequest,
             routes::users::SetLibrariesRequest,
@@ -799,6 +805,7 @@ pub struct AppState {
     /// Authentication session management: login, logout, session validation.
     pub auth_service: AuthService,
     /// User account management: CRUD, password hashing, library grants.
+    pub installation_service: InstallationService,
     pub user_service: UserService,
     /// Viewer profiles: persona, avatar, and per-profile preferences.
     pub profile_service: ProfileService,
@@ -1003,6 +1010,7 @@ impl AppState {
             music_service: MusicService::new(pool.clone()),
             playback_service,
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
+            installation_service: InstallationService::new(pool.clone(), None),
             user_service: UserService::new(pool.clone()),
             profile_service: ProfileService::new(pool.clone()),
             device_service: DeviceService::new(pool.clone()),
@@ -1252,6 +1260,7 @@ impl AppState {
         self.library_service = self.library_service.with_write_actor(h.clone());
         self.scan_orchestrator = self.scan_orchestrator.clone().with_write_actor(h.clone());
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
+        self.installation_service = InstallationService::new(self.pool.clone(), Some(h.clone()));
         self.user_service = self.user_service.with_write_actor(h.clone());
         self.profile_service = self.profile_service.with_write_actor(h.clone());
         self.device_service = self.device_service.with_write_actor(h.clone());
@@ -2166,6 +2175,7 @@ mod tests {
             ("/api/v1/health", "get"),
             ("/api/v1/auth/login", "post"),
             ("/api/v1/auth/register", "post"),
+            ("/api/v1/auth/registration-status", "get"),
             ("/api/v1/auth/oidc/login", "get"),
             ("/api/v1/auth/oidc/callback", "get"),
             ("/api/v1/share/{token}", "get"),

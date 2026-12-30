@@ -3,9 +3,11 @@
 
 import type { FilterParams } from "@/lib/browse-model";
 
+export const setupKeys = { status: ["installation", "setup"] as const };
+
 export const authKeys = {
   me: ["auth", "me"] as const,
-  /** First-run probe: true while no account exists yet. */
+  /** Registration status: true while no account exists yet. */
   registrationOpen: ["auth", "registration-open"] as const,
 };
 
@@ -219,6 +221,7 @@ export const userStatsKeys = {
 
 /** The profile record itself rides `authKeys.me`; these keys cover preferences, devices, and stats. */
 export const profileKeys = {
+  tourDismissal: (profileId: string) => ["profile", "tour-dismissal", profileId] as const,
   all: ["profile"] as const,
   preferences: ["profile", "preferences"] as const,
   sessions: ["profile", "sessions"] as const,

@@ -36,6 +36,8 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/register", post(register))
+        .route("/api/v1/auth/registration-status", get(registration_status))
+        .route("/api/v1/admin/setup", get(setup_status).put(complete_setup))
         .route("/api/v1/auth/me", get(me))
         .route("/api/v1/auth/pin-override", post(pin_override))
         .route("/api/v1/auth/oidc/login", get(oidc_login))
@@ -239,6 +241,44 @@ async fn logout(
     );
 
     Ok(Json(serde_json::json!({"status": "logged_out"})))
+}
+
+/// Discover first-run eligibility without consuming a registration attempt.
+#[utoipa::path(get, path = "/api/v1/auth/registration-status", tag = "auth", security(()),
+    responses((status = 200, body = dto::RegistrationStatus), (status = 500, body = ErrorBody)))]
+async fn registration_status(
+    State(state): State<crate::AppState>,
+) -> Result<impl IntoResponse, ApiError> {
+    let open = state.user_service.registration_open().await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(dto::RegistrationStatus::new(open)),
+    ))
+}
+
+/// Read installation setup completion. Admin only.
+#[utoipa::path(get, path = "/api/v1/admin/setup", tag = "admin",
+    responses((status = 200, body = dto::SetupStatus), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 500, body = ErrorBody)))]
+async fn setup_status(
+    auth: AuthUser,
+    State(state): State<crate::AppState>,
+) -> Result<Json<dto::SetupStatus>, ApiError> {
+    crate::middleware::require_admin(&auth)?;
+    Ok(Json(dto::SetupStatus::new(
+        state.installation_service.setup_status().await?,
+    )))
+}
+
+/// Permanently complete installation setup. Repeated requests preserve the original timestamp.
+#[utoipa::path(put, path = "/api/v1/admin/setup", tag = "admin",
+    responses((status = 204, description = "Setup complete"), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 500, body = ErrorBody), (status = 503, description = "Writer unavailable", body = ErrorBody)))]
+async fn complete_setup(
+    auth: AuthUser,
+    State(state): State<crate::AppState>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    crate::middleware::require_admin(&auth)?;
+    state.installation_service.complete_setup().await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// First-run registration — creates the initial admin account. Only succeeds
@@ -567,6 +607,143 @@ mod tests {
     /// Build a test app with all auth routes.
     fn test_app(state: crate::AppState) -> axum::Router {
         router().with_state(state)
+    }
+
+    #[tokio::test]
+    async fn discovery_is_read_only_and_reflects_registration() {
+        let (state, _db) = test_state().await;
+        let app = test_app(state.clone());
+        for open in [true, false] {
+            for _ in 0..12 {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::get("/api/v1/auth/registration-status")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), 200);
+                assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                    json!({"registration_open": open})
+                );
+            }
+            if open {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::post("/api/v1/auth/register")
+                            .header("content-type", "application/json")
+                            .body(Body::from(
+                                json!({"username":"admin","password":"password"}).to_string(),
+                            ))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), 201);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn standard_users_cannot_read_or_complete_setup() {
+        let db = mariner_core::test_support::test_db().await;
+        let (state, token) = crate::test_helpers::standard_user_state(&db, &[], None).await;
+        let app = test_app(state);
+        for method in ["GET", "PUT"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri("/api/v1/admin/setup")
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 403);
+        }
+    }
+
+    #[tokio::test]
+    async fn setup_distinguishes_existing_libraries_from_explicit_completion() {
+        let (state, token, db) = crate::test_helpers::authenticated_test_state().await;
+        mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            mariner_core::LibraryType::Movie,
+            "/movies",
+        )
+        .await;
+        let response = test_app(state)
+            .oneshot(
+                Request::get("/api/v1/admin/setup")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({"setup_completed":false,"has_libraries":true})
+        );
+    }
+
+    #[tokio::test]
+    async fn setup_requires_auth_and_completion_is_idempotent() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = test_app(state);
+        for method in ["GET", "PUT"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri("/api/v1/admin/setup")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), 401);
+        }
+        for (method, status, completed) in [
+            ("GET", 200, false),
+            ("PUT", 204, true),
+            ("PUT", 204, true),
+            ("GET", 200, true),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri("/api/v1/admin/setup")
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status);
+            if method == "GET" {
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                    json!({"setup_completed":completed,"has_libraries":false})
+                );
+            }
+        }
     }
 
     #[tokio::test]
