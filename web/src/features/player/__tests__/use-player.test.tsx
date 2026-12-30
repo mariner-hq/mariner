@@ -19,6 +19,7 @@ import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/cl
 import { AuthGuard } from "@/pages/auth/AuthGuard";
 import { PlayerPage } from "@/features/player/PlayerPage";
 import { ThemeProvider } from "@/features/theming/ThemeProvider";
+import { ToastProvider } from "@/components/ui/Toast";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { strings } from "@/lib/strings";
 import { usePlayer, usePlayerPosition, type PlayerContextValue, type PlayerPositionContextValue } from "@/features/player/hooks/use-player";
@@ -225,7 +226,7 @@ function renderPlayer(itemId: string, viewerId = "viewer") {
     routeTree: rootRoute.addChildren([harnessRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  const utils = renderWithProvider(<RouterProvider router={router} />);
+  const utils = renderWithProvider(<ToastProvider><RouterProvider router={router} /></ToastProvider>);
   return { resultRef, split, unmount: utils.unmount };
 }
 
@@ -1407,6 +1408,30 @@ describe("PlayerProvider", () => {
     act(() => { window.dispatchEvent(new Event("pagehide")); });
     expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalled();
     expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+  });
+
+  it("shows failed progress saves inside fullscreen and keeps one warning on exit", async () => {
+    const api = setupApi();
+    api("playback.items.playback_sync.put").mockResolvedValue({ response: new Response(null, { status: 503 }) });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    const stage = screen.getByTestId("player-stage");
+    const original = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    try {
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, value: stage });
+      fireEvent(document, new Event("fullscreenchange"));
+      fireEvent.play(videoEl());
+      setMediaState(120, 42);
+      fireEvent.pause(videoEl());
+      expect(await within(stage).findByText(strings.player.syncFailed)).toBeVisible();
+      expect(screen.getAllByText(strings.player.syncFailed)).toHaveLength(1);
+    } finally {
+      if (original) Object.defineProperty(document, "fullscreenElement", original);
+      else Reflect.deleteProperty(document, "fullscreenElement");
+      fireEvent(document, new Event("fullscreenchange"));
+    }
+    expect(within(stage).queryByText(strings.player.syncFailed)).toBeNull();
+    expect(screen.getAllByText(strings.player.syncFailed)).toHaveLength(1);
   });
 
   it("requires manual discovery retry before mint and binds late pagehide to the original viewer", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Suspense } from "react";
 import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
@@ -8,13 +8,11 @@ import { ShellNavStrip } from "@/components/shell/ShellNavStrip";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
-import { Banner } from "@/components/ui/Banner";
-import { Button } from "@/components/ui/Button";
 import { PosterHoverProvider } from "@/components/media/PosterHoverProvider";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { ArtSourceContext } from "@/components/ui/art-source";
 import { useEnrichmentCompletion } from "@/hooks/use-health";
-import { useCurrentUser, useLogout } from "@/hooks/use-auth";
+import { SignOutContext, useCurrentUser } from "@/hooks/use-auth";
 import { useRailCollapsed } from "@/hooks/use-rail-collapsed";
 import { usePartyPresenceSync } from "@/features/party/hooks/use-party-presence";
 import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
@@ -22,7 +20,6 @@ import { TourReplay } from "@/features/onboarding/WelcomeTour";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { useTheme } from "@/features/theming/hooks/use-theme";
-import { assignDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
 /** App shell — glass top bar + collapsible left rail + mobile bottom nav.
@@ -42,10 +39,7 @@ function AppShellChrome() {
   const navigate = useNavigate();
   const { data: user } = useCurrentUser();
   const profile = useCurrentProfile();
-  const logout = useLogout((outcome) => {
-    // Full load: the boot payload must resolve the anonymous theme.
-    assignDocument(outcome === "expired" ? "/login?reason=expired" : "/login");
-  });
+  const onSignOut = useContext(SignOutContext);
   // Party presence events drive room discovery/removal on the nav indicator;
   // the SSE feed is mounted here so every shell page observes it.
   usePartyPresenceSync();
@@ -101,10 +95,6 @@ function AppShellChrome() {
     [navigate],
   );
 
-  const onSignOut = useCallback(() => {
-    if (!logout.isPending) logout.mutate();
-  }, [logout]);
-
   const onMarkAllRead = useCallback(() => markAllRead(), [markAllRead]);
 
   const onOpenProfile = useCallback(() => {
@@ -126,6 +116,7 @@ function AppShellChrome() {
   // Stable slice so the memoized top bar doesn't re-render when the shell does.
   const activity = useMemo(() => feed.slice(0, 3), [feed]);
 
+  if (!onSignOut) throw new Error("AppShell requires a protected session");
   return (
     <PosterHoverProvider>
       {replaying && <TourReplay onClose={() => setReplaying(false)} />}
@@ -171,12 +162,6 @@ function AppShellChrome() {
               </nav>
             )}
             <div className="min-w-0">
-              {logout.isError && (
-                <Banner variant="error" role="alert">
-                  {strings.auth.logoutUnconfirmed}{" "}
-                  <Button variant="ghost" onClick={onSignOut}>{strings.error.retry}</Button>
-                </Banner>
-              )}
               {/* Keep the navigation mounted while a lazy page loads. */}
               <Suspense fallback={<RouteFallback />}>
                 <Outlet />

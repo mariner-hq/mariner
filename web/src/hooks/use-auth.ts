@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext } from "react";
 import type { components } from "@/types/api";
 import { client } from "@/lib/client";
 import { assertOk, assertSuccess, isApiError, type ApiErrorBody } from "@/lib/api";
@@ -56,6 +57,8 @@ export function useLogin() {
     },
   });
 }
+
+export const SignOutContext = createContext<(() => void) | null>(null);
 
 export function useLogout(onSignedOut: (outcome: "expired" | "signed-out") => void) {
   const queryClient = useQueryClient();

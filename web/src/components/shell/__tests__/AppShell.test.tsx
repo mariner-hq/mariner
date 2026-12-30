@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
+import { AuthGuard } from "@/pages/auth/AuthGuard";
 import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import { strings } from "@/lib/strings";
@@ -29,7 +30,8 @@ vi.mock("@/hooks/use-auth", async (importOriginal) => ({
 
 function renderAppShell(initialEntry = "/", rail = false) {
   const theme = resolveTheme({ schema: 1, id: "test", name: "Test", tokens: {} });
-  const rootRoute = createRootRoute({ component: Outlet });
+  const rootRoute = createRootRoute({ component: AuthGuard });
+  const playerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/player/$id", component: () => <div>Playback</div> });
   const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: "shell", component: AppShell });
   const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: "/", component: Outlet });
   const adminRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin", component: Outlet });
@@ -48,18 +50,20 @@ function renderAppShell(initialEntry = "/", rail = false) {
   const fallbackRoute = createRoute({ getParentRoute: () => shellRoute, path: "/$", component: Outlet });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
+      playerRoute,
       shellRoute.addChildren([homeRoute, adminRoute, searchRoute, fallbackRoute]),
     ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={rail ? { ...theme, layout: { ...theme.layout, nav: "rail" } } : null}>
         <RouterProvider router={router} />
       </ThemeProvider>
     </QueryClientProvider>,
   );
+  return { ...view, router };
 }
 
 describe("AppShell", () => {
@@ -81,7 +85,7 @@ describe("AppShell", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([200, 401])("finishes sign-out after the initiating shell unmounts (%i)", async (status) => {
+  it.each([200, 401, 500])("keeps sign-out feedback after leaving the shell (%i)", async (status) => {
     let finish: () => void = () => { throw new Error("Sign-out did not start"); };
     const logout = vi.spyOn(client.auth.logout, "post").mockImplementationOnce(() =>
       new Promise((resolve) => {
@@ -92,9 +96,17 @@ describe("AppShell", () => {
     fireEvent.click(await screen.findByRole("button", { name: strings.shell.profile.menuLabel }));
     fireEvent.click(await screen.findByRole("menuitem", { name: strings.shell.profile.signOut }));
     await waitFor(() => expect(logout).toHaveBeenCalledOnce());
-    view.unmount();
+    await act(() => view.router.navigate({ to: "/player/$id", params: { id: "item-1" } }));
+    expect(await screen.findByText("Playback")).toBeVisible();
+    expect(screen.queryByRole("button", { name: strings.shell.profile.menuLabel })).toBeNull();
     expect(assignDocument).not.toHaveBeenCalled();
     finish();
+    if (status === 500) {
+      expect(await screen.findByRole("alert")).toHaveTextContent(strings.auth.logoutUnconfirmed);
+      expect(assignDocument).not.toHaveBeenCalled();
+      logout.mockResolvedValueOnce({ response: new Response(), data: undefined });
+      fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    }
     await waitFor(() => expect(assignDocument).toHaveBeenCalledWith(status === 401 ? "/login?reason=expired" : "/login"));
     expect(assignDocument).toHaveBeenCalledOnce();
   });
