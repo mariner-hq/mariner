@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { partyKeys } from "@/lib/query-keys";
-import { applyLobbyAction } from "@/features/party/hooks/use-party-detail";
+import { applyLobbyAction, reconcileParty } from "@/features/party/hooks/use-party-detail";
 import type { components } from "@/types/api";
 import type { PartyDetail } from "@/features/party/lib/party-types";
 
@@ -100,10 +100,13 @@ export function usePartyExit() {
 
 /** Play/pause/seek intent — 204, no cache write; the SSE echo is authoritative. */
 export function usePartyControl() {
+  const cache = useQueryClient();
   return useMutation({
     mutationFn: async ({ partyId, action }: { partyId: string; action: ControlAction }) => {
-      await client.party.parties.control.post(partyId, action);
+      assertOk(await client.party.parties.control.post(partyId, action));
     },
+    // A one-off detail refetch could supersede a reconnect and lose its retries.
+    onError: (_, { partyId }) => reconcileParty(cache, partyId),
   });
 }
 

@@ -1018,13 +1018,20 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
       // Capture the previous viewing before marking a restart, so even a
       // fenced writer can carry replay intent through late discovery.
       savePosition.resume();
+      // Replaying the element alone would repeat only the old window's tail.
+      // Let the new source start playback once it is ready.
+      if (video.ended && liveRef.current.startSeconds > 0) {
+        seekExact(0);
+        autoPlayRef.current = true;
+        return;
+      }
       // Element zero on a reminted stream is the window start, not a replay.
       if (video.ended || video.currentTime + liveRef.current.startSeconds === 0) {
         savePosition.restart(false);
       }
     }
     toggleMedia();
-  }, [savePosition, toggleMedia]);
+  }, [savePosition, seekExact, toggleMedia]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
   const seekAction = partyActive ? partySeek : seek;
   const seekExactAction = partyActive ? partySeek : seekExact;

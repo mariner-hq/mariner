@@ -73,7 +73,7 @@ export function usePartyMode({
   setStartSeconds,
 }: UsePartyModeParams): PartyModeController {
   const { data: me } = useCurrentUser();
-  const { data: detail, refetch: refetchDetail } = usePartyDetail(partyId);
+  const { data: detail } = usePartyDetail(partyId);
   // A party is single-item: a stale or forged `?party=` on a DIFFERENT item's
   // player must never attach to another item's session. Unknown while the detail
   // loads, so entry has no false negatives.
@@ -202,18 +202,9 @@ export function usePartyMode({
   const send = useCallback(
     (action: ControlAction) => {
       if (!roomId) return;
-      control.mutate(
-        { partyId: roomId, action },
-        {
-          // A failed intent may mean the cached transport is stale (an SSE hiccup)
-          // — refetch so the UI reconciles instead of showing a stuck paused card.
-          onError: () => {
-            void refetchDetail();
-          },
-        },
-      );
+      control.mutate({ partyId: roomId, action });
     },
-    [control, roomId, refetchDetail],
+    [control, roomId],
   );
 
   return {

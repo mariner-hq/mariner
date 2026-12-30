@@ -168,7 +168,7 @@ function setupApi() {
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   api("party.parties.getById.get").mockResolvedValue(apiOk(partyDetail()));
   api("party.parties.leave.post").mockResolvedValue({ data: undefined, error: undefined });
-  api("party.parties.control.post").mockResolvedValue({ data: undefined, error: undefined });
+  api("party.parties.control.post").mockResolvedValue({ response: new Response(null, { status: 204 }) });
   return api;
 }
 
@@ -307,6 +307,42 @@ describe("player party mode", () => {
     expect(screen.queryByText(strings.party.syncWarning)).toBeNull();
     expect(resultRef.current?.party?.playing).toBe(false);
     expect(pause).toHaveBeenCalled();
+  });
+
+  it.each(["network", "http"])("recovers a missed pause when a %s control failure overlaps reconnect", async (failure) => {
+    const api = setupApi();
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    fireEvent.play(videoEl());
+    await waitFor(() => expect(resultRef.current?.state.playing).toBe(true));
+    const read = api("party.parties.getById.get");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const paused = partyDetail({ transport: transport({ playing: false, position_seconds: 45 }) });
+    read.mockClear().mockImplementationOnce(async () => {
+      await held;
+      return apiOk(paused);
+    }).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(apiOk(paused));
+    const control = api("party.parties.control.post");
+    if (failure === "network") control.mockRejectedValueOnce(new TypeError("offline"));
+    else control.mockResolvedValueOnce({
+      response: new Response(null, { status: 409 }), error: { code: "conflict", message: "stale" },
+    });
+    vi.useFakeTimers();
+    await act(async () => { FakeEventSource.instances[0].open(); });
+    expect(read).toHaveBeenCalledOnce();
+    await act(async () => {
+      resultRef.current?.actions.togglePlay();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(control).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(50); });
+    expect(resultRef.current?.party?.playing).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(resultRef.current?.party?.playing).toBe(false);
+    expect(resultRef.current?.party?.retrySync).toBeNull();
   });
 
   it("keeps a pause received before manifest readiness through attachment", async () => {
