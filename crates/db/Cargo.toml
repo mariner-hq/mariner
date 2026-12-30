@@ -11,6 +11,7 @@ test-utils = ["dep:tempfile"]
 
 [dependencies]
 mariner-types = { path = "../types", features = ["sqlx"] }
+rusqlite = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

@@ -359,6 +359,28 @@ impl ScannerService {
             return Err(ScanError::Cancelled);
         }
 
+        // A different traversal order may discover a file via a second name
+        // for its directory. Keep the indexed spelling even if the file changed.
+        let aliases = coverage.indexed_aliases(preloaded.keys());
+        let mut unresolved_alias = false;
+        if !aliases.is_empty() {
+            scanned_files.retain_mut(|file| {
+                let Some(paths) = aliases.get(&file.db_path) else {
+                    return true;
+                };
+                if paths.len() != 1
+                    || coverage.is_partial()
+                    || preloaded.contains_key(&file.db_path)
+                {
+                    unresolved_alias = true;
+                    defer_import(&mut report, file);
+                    return false;
+                }
+                file.db_path.clone_from(paths[0]);
+                coverage.seen.insert(file.db_path.to_owned());
+                true
+            });
+        }
         // Protect uncertain rows from every absence-based decision, including
         // freeing TV slots. Keep their fingerprints separate: matching new
         // files must wait until a subsequent walk can confirm a move.
@@ -377,6 +399,7 @@ impl ScannerService {
                 uncertain_sizes.insert((row.size, row.mtime));
             }
         }
+        let complete = !coverage.is_partial() && !unresolved_alias && protected.is_empty();
         let absent = |path: &str| !coverage.seen.contains(path) && !protected.contains(path);
 
         // Deterministic order makes same-scan collisions choose the lower path.
@@ -856,13 +879,18 @@ impl ScannerService {
                 }
             }
         }
-        mariner_db::models::media_item::replace_scan_collisions(
-            wa,
-            library.id.clone(),
-            &collisions,
-        )
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        // This replaces the entire library's warning list. A partial walk
+        // cannot prove that a previous conflict disappeared. New observations
+        // still reach the scan report; refresh the list on the next full walk.
+        if complete {
+            mariner_db::models::media_item::replace_scan_collisions(
+                wa,
+                library.id.clone(),
+                &collisions,
+            )
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        }
 
         // Publish after the fact; subscribers react to the finished scan without
         // the scanner knowing them.
@@ -1675,6 +1703,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unreadable_non_utf8_folder_protects_the_persisted_path_and_ambiguous_alias() {
+        use std::os::unix::ffi::OsStrExt;
+        let db = test_support::test_db().await;
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().unwrap();
+        let native = dir.path().join(std::ffi::OsStr::from_bytes(b"movie-\xff"));
+        let alias = dir.path().join("movie-\u{fffd}");
+        fs::create_dir(&native).unwrap();
+        let movie = native.join("film.mkv");
+        touch(&movie);
+        let mut scanner = ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let before = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        let key = movie.to_string_lossy();
+        scanner.fault = Some(walker::WalkFault::Directory(native));
+        fs::create_dir(&alias).unwrap();
+        touch_with_size(&alias.join("film.mkv"), 100);
+        let report = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(report.files_marked_missing, 0);
+        assert_eq!(report.files_updated, 0);
+        assert_eq!(report.files_inserted, 0);
+        fs::remove_dir_all(alias).unwrap();
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(partial.files_marked_missing, 0);
+        scanner.fault = None;
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let after = preload_scan_data(&db.pool, lib.id).await.unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(before[key.as_ref()].id, after[key.as_ref()].id);
+    }
+
+    #[tokio::test]
+    async fn failed_symlink_open_does_not_hide_a_readable_alias_or_steal_identity() {
+        let db = test_support::test_db().await;
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().unwrap();
+        let target = TempDir::new().unwrap();
+        touch(&target.path().join("movie.mkv"));
+        let original = dir.path().join("original");
+        symlink(target.path(), &original).unwrap();
+        let mut scanner = ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let before = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        // Either traversal order must preserve the indexed spelling.
+        let other = dir.path().join("nested");
+        fs::create_dir(&other).unwrap();
+        symlink(target.path(), other.join("second")).unwrap();
+        scanner.fault = Some(walker::WalkFault::Directory(original.clone()));
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(partial.files_found, 1);
+        assert_eq!(partial.files_marked_missing, 0);
+        assert_eq!(partial.files_relinked, 0);
+        assert_eq!(partial.files_inserted, 0);
+        let after = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        let key = original.join("movie.mkv");
+        assert_eq!(
+            after[key.to_str().unwrap()].id,
+            before[key.to_str().unwrap()].id
+        );
+        scanner.fault = None;
+        fs::remove_file(target.path().join("movie.mkv")).unwrap();
+        let removed = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(removed.files_marked_missing, 1);
+    }
+
+    #[tokio::test]
     async fn symlink_loop_does_not_infinite_loop() {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -2005,8 +2099,16 @@ mod tests {
         assert_eq!(collisions[0].season_number, Some(1));
         assert_eq!(collisions[0].episode_number, 1);
 
-        // Removing the loser clears the persisted collision on the next scan.
+        // A missing warning is only meaningful after complete coverage.
         fs::remove_file(&loser).expect("remove loser");
+        let mut scanner = ScannerService::new(pool.clone()).with_write_actor(db.handle.clone());
+        scanner.fault = Some(walker::WalkFault::Directory(season));
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert!(!partial.issues.is_empty());
+        let (retained, _) = mariner_db::models::media_item::scan_collisions(&pool, 10)
+            .await
+            .unwrap();
+        assert_eq!(retained, 1);
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())

@@ -5,6 +5,31 @@ use crate::write_actor::{WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
+fn completed((busy, log, checkpointed): (i64, i64, i64)) -> bool {
+    busy == 0 && checkpointed >= log
+}
+
+/// Boot-only checkpoint. Never create or migrate a missing database, and
+/// close the last connection before the caller swaps the file.
+pub fn checkpoint_before_restore(path: &std::path::Path) -> Result<(), ModelError> {
+    let database_error = |e: rusqlite::Error| ModelError::DatabaseError(e.to_string());
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(database_error)?;
+    let status = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(database_error)?;
+    conn.close().map_err(|(_, e)| database_error(e))?;
+    if !completed(status) {
+        return Err(ModelError::DatabaseError(format!(
+            "WAL checkpoint incomplete: {status:?}"
+        )));
+    }
+    Ok(())
+}
+
 /// A cheap liveness probe used by readiness checks.
 pub async fn ping(pool: &SqlitePool) -> Result<(), ModelError> {
     sqlx::query("SELECT 1")
@@ -44,7 +69,7 @@ pub async fn checkpoint_wal(pool: &SqlitePool) -> Result<(), ModelError> {
                 .fetch_one(pool)
                 .await
                 .map_err(ModelError::from)?;
-        if busy == 0 && checkpointed >= log {
+        if completed((busy, log, checkpointed)) {
             return Ok(());
         }
         last = format!("busy={busy}, log={log}, checkpointed={checkpointed}");

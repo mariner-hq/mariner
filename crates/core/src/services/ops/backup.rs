@@ -16,8 +16,9 @@ use super::backup_scrub::scrub_backup_secrets;
 use thiserror::Error;
 
 mod restore;
-pub(crate) use restore::cleanup_restores;
-pub use restore::{apply_pending_restore, try_apply_pending_restore};
+pub use restore::{
+    RestoreCleanup, RestoreError, RestoreOutcome, apply_pending_restore, try_apply_pending_restore,
+};
 
 #[derive(Error, Debug)]
 #[non_exhaustive]
@@ -239,11 +240,12 @@ impl BackupService {
         self.contained_path(&backup.file_path).await
     }
 
-    /// Verify the backup and write a `restore.pending` marker; the boot hook applies it.
+    /// Validate the snapshot before publishing a one-use request beside the live DB.
     pub async fn restore(&self, id: BackupId) -> Result<RestoreAccepted, BackupError> {
         let backup = backup::find_by_id(&self.pool, id.clone()).await?;
         let path = self.contained_path(&backup.file_path).await?;
-        let marker = self.backups_dir.join("restore.pending");
+        // The blocking publisher owns its target after the handler returns.
+        let db_path = self.db_path.clone();
         tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
             if !path.is_file() {
                 return Err(BackupError::RestoreFailed(format!(
@@ -257,7 +259,7 @@ impl BackupService {
                     path.display()
                 )));
             }
-            restore::authorize(&marker, &path, &backup.id)?;
+            restore::authorize(&db_path, &path, &backup.id)?;
             Ok(())
         })
         .await
@@ -722,7 +724,7 @@ mod tests {
         svc.restore(backup.id.clone())
             .await
             .expect("restore accepted");
-        let marker = backups_dir.join("restore.pending");
+        let marker = restore::state_dir(&db.db_path()).join("pending");
         assert!(marker.is_file());
         #[cfg(unix)]
         {
@@ -809,7 +811,8 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("backups");
-        let svc = BackupService::new(
+        let target = dir.path().join("restored.db");
+        let mut svc = BackupService::new(
             db.pool.clone(),
             db.db_path(),
             backups_dir.clone(),
@@ -821,16 +824,16 @@ mod tests {
 
         seed_user(&db.handle, "latecomer", false).await;
 
+        svc.db_path = target.clone();
         let accepted = svc
             .restore(backup.id.clone())
             .await
             .expect("restore accepted");
         assert!(accepted.restart_required);
-        assert!(backups_dir.join("restore.pending").is_file());
+        assert!(restore::state_dir(&target).join("pending").is_file());
 
         // Apply the hook against a fresh target path, as a real restart would; a
         // stale -wal is planted first and must be removed.
-        let target = dir.path().join("restored.db");
         std::fs::write(format!("{}-wal", target.display()), b"stale").expect("stale wal");
         std::fs::write(format!("{}-shm", target.display()), b"stale").expect("stale shm");
         let expected_id = backup.id.to_string();
@@ -840,7 +843,7 @@ mod tests {
             "restore applied and returns the backup id"
         );
         assert!(
-            !backups_dir.join("restore.pending").exists(),
+            !restore::state_dir(&target).join("pending").exists(),
             "marker consumed"
         );
         assert!(
@@ -951,7 +954,7 @@ mod tests {
         svc.restore(first.id).await.unwrap();
         let latest = svc.create(admin.clone()).await.unwrap();
         svc.restore(latest.id.clone()).await.unwrap();
-        let marker = dir.join("restore.pending");
+        let marker = restore::state_dir(&live).join("pending");
         let accepted = fs::read(&marker).unwrap();
         assert!(svc.restore(BackupId::new()).await.is_err());
         assert_eq!(fs::read(&marker).unwrap(), accepted);
@@ -973,11 +976,23 @@ mod tests {
                 })
                 .unwrap()
         };
-        for fault in ["copy", "rename", "cleanup", "none"] {
+        for fault in [
+            "copy",
+            "rename",
+            "cleanup",
+            "none",
+            "offline",
+            "claim_sync",
+            "swap_sync",
+        ] {
             if fault != "copy" {
-                restore::authorize(&marker, Path::new(&latest.file_path), &latest.id).unwrap();
+                restore::authorize(&live, Path::new(&latest.file_path), &latest.id).unwrap();
             }
             write_progress(75.0).await;
+            let offline = dir.with_extension("offline");
+            if fault == "offline" {
+                fs::rename(dir, &offline).unwrap();
+            }
             let result = restore::apply_with(
                 &live,
                 dir,
@@ -1001,25 +1016,52 @@ mod tests {
                     }
                     restore::cleanup_claim(db, claim, token)
                 },
-            )
-            .unwrap();
-            let applied = matches!(fault, "cleanup" | "none");
-            assert_eq!(result, applied.then(|| latest.id.to_string()));
+                |path| {
+                    if (fault == "claim_sync" && path == marker)
+                        || (fault == "swap_sync" && path == live)
+                    {
+                        Err(io::Error::other("sync failed"))
+                    } else {
+                        restore::sync_parent(path)
+                    }
+                },
+            );
+            let applied = matches!(fault, "cleanup" | "none" | "swap_sync");
+            match fault {
+                "claim_sync" => assert!(matches!(result, Err(RestoreError::State(_)))),
+                "swap_sync" => assert!(matches!(result, Err(RestoreError::SwapSync(_)))),
+                _ if applied => {
+                    assert_eq!(result.unwrap(), RestoreOutcome::Applied(latest.id.clone()))
+                }
+                _ => assert_eq!(result.unwrap(), RestoreOutcome::Rejected(latest.id.clone())),
+            }
+            if fault.ends_with("_sync") {
+                assert_eq!(
+                    try_apply_pending_restore(&live, dir).unwrap(),
+                    RestoreOutcome::NoRequest
+                );
+            }
             assert_eq!(progress(), if applied { 42.5 } else { 75.0 });
             write_progress(99.0).await;
+            if fault == "offline" {
+                fs::rename(&offline, dir).unwrap();
+            }
             for _ in 0..2 {
-                assert_eq!(try_apply_pending_restore(&live, dir).unwrap(), None);
+                assert_eq!(
+                    try_apply_pending_restore(&live, dir).unwrap(),
+                    RestoreOutcome::NoRequest
+                );
                 assert_eq!(progress(), 99.0);
             }
             assert_eq!(
-                cleanup_restores(&live, dir).unwrap(),
-                usize::from(fault == "cleanup")
+                RestoreCleanup::new(live.clone()).run().await.unwrap(),
+                usize::from(fault == "cleanup" || fault.ends_with("_sync"))
             );
             if !applied {
-                restore::authorize(&marker, Path::new(&latest.file_path), &latest.id).unwrap();
+                restore::authorize(&live, Path::new(&latest.file_path), &latest.id).unwrap();
                 assert_eq!(
                     try_apply_pending_restore(&live, dir).unwrap(),
-                    Some(latest.id.to_string())
+                    RestoreOutcome::Applied(latest.id.clone())
                 );
                 assert_eq!(progress(), 42.5);
             }
@@ -1027,8 +1069,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn interrupted_attempt_is_inert_and_legacy_sidecars_are_never_guessed() {
+    #[tokio::test]
+    async fn interrupted_attempt_is_inert_and_legacy_sidecars_are_never_guessed() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("live.db");
         let wal = snapshot_sidecar(&db, "-wal.restore-old");
@@ -1038,12 +1080,17 @@ mod tests {
         std::fs::remove_file(wal).unwrap();
         std::fs::write(&db, "existing").unwrap();
         let token = uuid::Uuid::new_v4();
-        let claim = dir.path().join(format!("restore.consumed.{token}"));
+        let state = restore::state_dir(&db);
+        std::fs::create_dir(&state).unwrap();
+        let claim = state.join(format!("restore.consumed.{token}"));
         let temp = snapshot_sidecar(&db, &format!(".restore.{token}.tmp"));
         std::fs::write(&claim, "consumed").unwrap();
         std::fs::write(&temp, "partial").unwrap();
-        assert_eq!(try_apply_pending_restore(&db, dir.path()).unwrap(), None);
-        assert_eq!(cleanup_restores(&db, dir.path()).unwrap(), 1);
+        assert_eq!(
+            try_apply_pending_restore(&db, dir.path()).unwrap(),
+            RestoreOutcome::NoRequest
+        );
+        assert_eq!(RestoreCleanup::new(db.clone()).run().await.unwrap(), 1);
         assert!(!temp.exists() && !claim.exists());
         assert_eq!(std::fs::read(db).unwrap(), b"existing");
     }
@@ -1114,7 +1161,7 @@ mod tests {
             .await
             .expect("restore accepted");
         assert!(accepted.restart_required);
-        let marker = backups_dir.join("restore.pending");
+        let marker = restore::state_dir(&live_path).join("pending");
         assert!(marker.is_file(), "restore marker written");
 
         // Simulate the operator wiping the DB then booting with the marker:

@@ -173,13 +173,18 @@ comment-only checksum difference on boot so those installations upgrade forward
 instead of failing with `VersionMismatch`. Checked-in synthetic fixtures from
 every released tag are exercised by the scoped upgrade gate. Backup
 restore (`try_apply_pending_restore`) consumes a one-use request before any
-copy. Scheduling atomically replaces `restore.pending`; legacy requests are
-quarantined for explicit reauthorization. SQLite checkpoints the live DB before
+copy. Scheduling publishes `<database>.restore/pending` beside the live DB
+and arms it only after directory sync, so an unavailable snapshot mount cannot
+hide authorization. Legacy `restore.pending` requests in the backups directory
+are quarantined for explicit reauthorization. If the database is missing,
+local recovery state prevents a fresh installation on subsequent boots.
+SQLite checkpoints the live DB before
 the validated sibling copy replaces it atomically. Failed attempts require a
 fresh admin request. Startup stops if the request cannot be disarmed or old
 detached SQLite sidecars have uncertain ownership. The `cleanup_restore` task
 retries cleanup every 30 minutes using consumed request IDs, independently of
 restore authorization. It leaves snapshots and recovery evidence alone.
+Only boot discards interrupted publication files, before accepting requests.
 
 ```mermaid
 erDiagram
@@ -1669,7 +1674,10 @@ and entry errors record partial coverage in the scan report. The walker tracks
 unresolved paths in memory; a fully enumerated child can still prove removals
 when its parent listing was incomplete. Uncertain items keep their missing
 status and episode slots. Imports matching a possible move from an unreadable
-path are deferred until a later scan can establish absence.
+path are deferred until a later scan can establish absence. Coverage uses the
+same path encoding as indexed rows and tracks skipped symlink aliases. The
+persisted episode collision list refreshes only after complete coverage;
+new warnings still appear in the partial scan report.
 
 **Performance characteristics (measured on real hardware):**
 - 6 193 files scanned in 48 ms (127k files/sec) -- cold start

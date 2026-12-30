@@ -169,10 +169,15 @@ async fn run() {
     tracing::info!("Mariner starting");
 
     // Resolve restore authority before migrations or application writes.
-    let restored_backup_id = mariner_core::services::backup::try_apply_pending_restore(
-        &config.database.path,
-        &config.database.backups_dir,
-    ).unwrap_or_else(|e| {
+    // The blocking boot worker owns the paths until disk recovery completes.
+    let database = config.database.path.clone();
+    let backups = config.database.backups_dir.clone();
+    let restore = tokio::task::spawn_blocking(move || {
+        mariner_core::services::backup::try_apply_pending_restore(&database, &backups)
+    }).await.unwrap_or_else(|e| {
+        tracing::error!("restore worker failed before startup: {e}");
+        std::process::exit(1);
+    }).unwrap_or_else(|e| {
         tracing::error!(database = ?config.database.path, backups = ?config.database.backups_dir,
             "unsafe to open database: {e}; preserve the database, sidecars and restore files, check permissions and verify recovery state before restarting");
         std::process::exit(1);
@@ -994,10 +999,12 @@ async fn run() {
         .with_presence_events(state.event_broadcast.clone());
 
     // A restore applied at boot happened before the bus existed; announce it now.
-    if let Some(backup_id) = restored_backup_id {
+    if let mariner_core::services::backup::RestoreOutcome::Applied(id) = restore {
         state
             .events
-            .publish(&mariner_core::events::BackupRestored { backup_id })
+            .publish(&mariner_core::events::BackupRestored {
+                backup_id: id.to_string(),
+            })
             .await;
     }
 
@@ -1062,7 +1069,7 @@ async fn run() {
     {
         use mariner_core::services::{
             DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig, QueueService,
-            ScheduleService, SchedulerService, builtin_jobs,
+            ScheduleService, SchedulerService, backup::RestoreCleanup,
         };
 
         let schedule_service = ScheduleService::new(pool.clone())
@@ -1073,7 +1080,7 @@ async fn run() {
         // Jobs come from the catalog, so adding one touches only that module. The
         // global cap keeps background kinds (notably probe) from filling every
         // slot and starving an interactive download.
-        let registry = ExecutorRegistry::from_jobs(builtin_jobs(
+        let registry = ExecutorRegistry::from_jobs(
             JobDeps {
                 scanner: orch,
                 auth: state.auth_service.clone(),
@@ -1088,10 +1095,7 @@ async fn run() {
                 )
                 .with_provider_max_age_days(config.metadata_refresh.provider_max_age_days())
                 .with_write_actor(write_actor_handle.clone()),
-                db: DbMaintenance::new(write_actor_handle.clone()).with_restore_cleanup(
-                    config.database.path.clone(),
-                    config.database.backups_dir.clone(),
-                ),
+                db: DbMaintenance::new(write_actor_handle.clone()),
                 subtitles: config
                     .subtitles
                     .pre_extract
@@ -1104,9 +1108,12 @@ async fn run() {
                     .then(|| state.probe_service.clone())
                     .flatten(),
                 enrichment: state.enrichment_service.clone(),
-            },
-            queue_max_concurrent,
-        ));
+            }
+            .with_restore_cleanup(
+                queue_max_concurrent,
+                RestoreCleanup::new(config.database.path.clone()),
+            ),
+        );
 
         // The on-demand queue shares this registry, so a job is defined once and
         // can be scheduled, queued, or both.

@@ -7,7 +7,7 @@
 use crate::scanner::service::{ScanError, ScanIssue, ScanReport};
 use mariner_db::models::LibraryType;
 use mariner_naming::parse_season_from_dir;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -49,16 +49,65 @@ pub(super) struct Coverage {
     pub seen: HashSet<String>,
     incomplete: HashSet<PathBuf>,
     enumerated: HashSet<PathBuf>,
+    skipped_aliases: HashMap<PathBuf, PathBuf>,
 }
 
 impl Coverage {
+    pub fn is_partial(&self) -> bool {
+        !self.incomplete.is_empty()
+    }
+
+    pub fn indexed_aliases<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a String>,
+    ) -> HashMap<String, Vec<&'a String>> {
+        let mut aliases = HashMap::new();
+        if !self.skipped_aliases.is_empty() {
+            for path in paths {
+                if let Some(opened) = self.opened_alias(path)
+                    && self.seen.contains(&opened)
+                {
+                    aliases.entry(opened).or_insert_with(Vec::new).push(path);
+                }
+            }
+        }
+        aliases
+    }
+
+    fn opened_alias(&self, path: &str) -> Option<String> {
+        let path = Path::new(path);
+        path.ancestors().find_map(|ancestor| {
+            let opened = self.skipped_aliases.get(ancestor)?;
+            let tail = path.strip_prefix(ancestor).ok()?;
+            Some(opened.join(tail).to_string_lossy().into_owned())
+        })
+    }
+
     pub fn uncertain(&self, path: &str) -> bool {
-        if self.incomplete.is_empty() || self.seen.contains(path) {
+        if self.incomplete.is_empty() && self.skipped_aliases.is_empty() {
+            return false;
+        }
+        // Different native filenames can share the same persisted lossy key.
+        // Do not let a readable alias overwrite an unverified identity.
+        if path.contains(char::REPLACEMENT_CHARACTER)
+            && Path::new(path)
+                .ancestors()
+                .any(|ancestor| self.incomplete.contains(ancestor))
+        {
+            return true;
+        }
+        if self.seen.contains(path) {
             return false;
         }
         for ancestor in Path::new(path).ancestors() {
             if self.incomplete.contains(ancestor) {
                 return true;
+            }
+            if self.skipped_aliases.contains_key(ancestor) {
+                return self.is_partial()
+                    || self
+                        .opened_alias(path)
+                        .is_some_and(|p| self.seen.contains(&p));
             }
             if self.enumerated.contains(ancestor) {
                 return false;
@@ -68,9 +117,10 @@ impl Coverage {
     }
 
     fn issue(&mut self, report: &mut ScanReport, path: &Path, message: String) {
-        self.incomplete.insert(path.to_owned());
+        let path = path.to_string_lossy();
+        self.incomplete.insert(PathBuf::from(path.as_ref()));
         report.issues.push(ScanIssue {
-            path: path.to_string_lossy().to_string(),
+            path: path.into_owned(),
             message: format!("partial scan: {message}"),
         });
     }
@@ -117,7 +167,7 @@ pub(crate) struct WalkDirectoryParams<'a> {
 /// async futures. Only symlinked directories are canonicalised — realpath costs a
 /// stat per path component, which is painful over network filesystems.
 pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) -> Result<(), ScanError> {
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut visited: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     // Each stack entry carries its depth below the root (0 = the root itself);
     // the TV show/season shape is depth-relative.
     let mut stack: Vec<(PathBuf, usize)> = vec![(params.root.to_path_buf(), 0)];
@@ -167,8 +217,14 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) -> Resu
             dir.clone()
         };
 
-        if !visited.insert(loop_key) {
-            // Already visited — a symlink loop.
+        if let Some((canonical, alias)) = visited.get_key_value(&loop_key) {
+            // Directory order can change. A skipped alias is never evidence
+            // that a previously indexed file under that spelling disappeared.
+            let opened = alias.as_ref().unwrap_or(canonical);
+            params.coverage.skipped_aliases.insert(
+                PathBuf::from(dir.to_string_lossy().as_ref()),
+                opened.to_owned(),
+            );
             continue;
         }
 
@@ -196,6 +252,8 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) -> Resu
             }
         };
 
+        // An open failure at one alias must not suppress a readable sibling.
+        visited.insert(loop_key, is_symlink.then(|| dir.to_owned()));
         let mut read_any = false;
         let mut entry_failed = false;
         loop {
@@ -220,7 +278,10 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) -> Resu
                     // Parents are fully processed before any children. Only
                     // retain exceptions to an already known coverage gap.
                     if !params.coverage.incomplete.is_empty() {
-                        params.coverage.enumerated.insert(dir);
+                        params
+                            .coverage
+                            .enumerated
+                            .insert(PathBuf::from(dir.to_string_lossy().as_ref()));
                     }
                     break;
                 }
@@ -259,6 +320,11 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) -> Resu
                 params.root.display()
             )));
         }
+    }
+    if params.coverage.is_partial() {
+        params
+            .scanned_files
+            .retain(|file| !params.coverage.uncertain(&file.db_path));
     }
     Ok(())
 }

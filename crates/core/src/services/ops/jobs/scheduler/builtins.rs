@@ -4,6 +4,7 @@
 
 use crate::LibraryId;
 use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
+use crate::services::backup::RestoreCleanup;
 use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome, QueuePolicy};
 use crate::services::{
     ActivityFeedService, AuthService, DbMaintenance, DownloadService, EnrichmentService,
@@ -34,23 +35,39 @@ pub struct JobDeps {
     pub enrichment: Option<EnrichmentService>,
 }
 
-/// Assemble every built-in job. The one place a new job is registered.
+/// Catalog for callers without a local database path.
 pub fn builtin_jobs(deps: JobDeps, queue_max_concurrent: usize) -> Vec<Arc<dyn JobExecutor>> {
-    let mut db = deps.db;
-    let restore_paths = db.restore_paths.take();
+    catalog(deps, queue_max_concurrent, None)
+}
+
+impl JobDeps {
+    pub fn with_restore_cleanup(
+        self,
+        queue_max_concurrent: usize,
+        cleanup: RestoreCleanup,
+    ) -> Vec<Arc<dyn JobExecutor>> {
+        catalog(self, queue_max_concurrent, Some(cleanup))
+    }
+}
+
+fn catalog(
+    deps: JobDeps,
+    queue_max_concurrent: usize,
+    cleanup: Option<RestoreCleanup>,
+) -> Vec<Arc<dyn JobExecutor>> {
     let mut jobs = vec![
         scan_job(deps.scanner),
         image_maintenance_job(deps.images),
         activity_prune_job(deps.activity_feed),
         session_cleanup_job(deps.auth),
-        db_maintenance_job(db),
+        db_maintenance_job(deps.db),
         downloads_cleanup_job(deps.downloads.clone()),
         download_transcode_job(deps.downloads),
         hls_cleanup_job(deps.hls),
         remux_cleanup_job(deps.remux),
     ];
-    if let Some((db, dir)) = restore_paths {
-        jobs.push(restore_cleanup_job(db, dir));
+    if let Some(cleanup) = cleanup {
+        jobs.push(restore_cleanup_job(cleanup));
     }
     if let Some(subtitles) = deps.subtitles {
         jobs.push(warm_subtitles_job(subtitles));
@@ -245,22 +262,17 @@ pub(super) fn download_transcode_job(downloads: DownloadService) -> Arc<dyn JobE
     .executor()
 }
 
-pub(super) fn restore_cleanup_job(
-    db: std::path::PathBuf,
-    dir: std::path::PathBuf,
-) -> Arc<dyn JobExecutor> {
+pub(super) fn restore_cleanup_job(cleanup: RestoreCleanup) -> Arc<dyn JobExecutor> {
     Job::new("cleanup_restore", "Restore temporary file cleanup")
         .interval(1800)
         .on(move |_ctx| {
-            // Each blocking run owns its paths independently of the catalog.
-            let (db, dir) = (db.clone(), dir.clone());
+            // Each run owns its capability independently of the catalog.
+            let cleanup = cleanup.clone();
             async move {
-                let count = tokio::task::spawn_blocking(move || {
-                    crate::services::backup::cleanup_restores(&db, &dir)
-                })
-                .await
-                .map_err(|e| JobError::new(e.to_string()))?
-                .map_err(|e| JobError::new(e.to_string()))?;
+                let count = cleanup
+                    .run()
+                    .await
+                    .map_err(|e| JobError::new(e.to_string()))?;
                 Ok(JobOutcome {
                     summary: Some(format!("cleaned {count} restore attempts")),
                 })

@@ -164,15 +164,30 @@ RESTART_REQUIRED="$(printf '%s' "$RESTORE_RESPONSE" | json_field restart_require
   echo "ERROR: restore response did not request restart: $RESTORE_RESPONSE" >&2
   exit 1
 }
-[ -f "$WORK/backups/restore.pending" ] || {
-  echo "ERROR: restore.pending marker was not written" >&2
+[ -f "$WORK/mariner.db.restore/pending" ] || {
+  echo "ERROR: local restore marker was not written" >&2
   exit 1
 }
 echo "  OK    restore accepted and marker written"
 
 stop_server
+mv "$WORK/backups" "$WORK/offline"
 start_server
-[ ! -e "$WORK/backups/restore.pending" ] || {
+mkdir "$WORK/new"
+create_library "After failed restore" "movie" "$WORK/new" >/dev/null
+stop_server
+if [ -d "$WORK/backups" ]; then
+  mv "$WORK/backups" "$WORK/during-outage"
+fi
+mv "$WORK/offline" "$WORK/backups"
+start_server
+curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
+  python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
+echo "  OK    backup storage returned; newer writes and administrator access survived"
+curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER" >/dev/null
+stop_server
+start_server
+[ ! -e "$WORK/mariner.db.restore/pending" ] || {
   echo "ERROR: restore marker was not consumed at boot" >&2
   exit 1
 }
@@ -215,6 +230,9 @@ core_tables = [
 
 conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
 try:
+    assert conn.execute(
+        "SELECT COUNT(*) FROM scheduled_tasks WHERE kind = 'cleanup_restore'"
+    ).fetchone() == (1,), "expected a single seeded restore cleanup task"
     for pragma, expected in (
         ("PRAGMA quick_check", "ok"),
         ("PRAGMA integrity_check", "ok"),
@@ -271,4 +289,21 @@ print(
 )
 PY
 
+# Simulate an upgrade with a legacy request and no live DB. Even the second
+# boot, after quarantine, must not bootstrap a new installation.
+mv "$WORK/mariner.db" "$WORK/recovered.db"
+mv "$WORK/mariner.db.restore" "$WORK/previous-state"
+printf '%s\n' "$BACKUP_FILE" > "$WORK/backups/restore.pending"
+for attempt in 1 2; do
+  python3 - "$BINARY" "$CONFIG" "$WORK" <<'PY'
+import os, subprocess, sys
+binary, config, work = sys.argv[1:]
+env = dict(os.environ, PATH=work + "/bin:" + os.environ["PATH"])
+result = subprocess.run([binary, config], cwd=work, env=env, timeout=10,
+                        capture_output=True, text=True)
+assert result.returncode != 0 and "live database is missing" in result.stdout + result.stderr, result
+assert not os.path.exists(work + "/mariner.db"), "unexpected new installation"
+PY
+done
+echo "  OK    missing live database blocked fresh setup across two boots"
 echo "  PASS  backup create -> restore verification passed"
