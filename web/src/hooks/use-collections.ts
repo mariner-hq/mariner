@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, collectionKeys } from "@/lib/query-keys";
 
@@ -64,7 +64,7 @@ export function useDeleteCollection() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      await client.collections.deleteById.delete(id);
+      assertSuccess(await client.collections.deleteById.delete(id));
     },
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
@@ -88,7 +88,7 @@ export function useAddToCollection() {
       media_item_id?: string;
       show_id?: string;
     }) => {
-      await client.collections.items.post(collectionId, { media_item_id, show_id });
+      assertSuccess(await client.collections.items.post(collectionId, { media_item_id, show_id }));
     },
     onSuccess: (_data, { collectionId }) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
@@ -116,7 +116,7 @@ export function useRemoveFromCollection() {
       const targetId = media_item_id ?? show_id;
       if (!targetId) return;
       // The route's `{itemId}` slot serves both membership kinds.
-      await client.collections.items.deleteById.delete(collectionId, targetId);
+      assertSuccess(await client.collections.items.deleteById.delete(collectionId, targetId));
     },
     onSuccess: (_data, { collectionId }) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });

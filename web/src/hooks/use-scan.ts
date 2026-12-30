@@ -1,3 +1,4 @@
+import { assertSuccess } from "@/lib/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "@/lib/client";
@@ -165,7 +166,7 @@ export function useScansProgress(
 export function useStartScan() {
   return useMutation<void, unknown, string>({
     mutationFn: async (id) => {
-      await client.libraries.scan.post(id);
+      assertSuccess(await client.libraries.scan.post(id));
     },
     onSuccess: (_data, id) => {
       saveScanProgress(id, { phase: "walk", filesFound: 0 });
@@ -177,7 +178,7 @@ export function useStartScan() {
 export function useCancelScan() {
   return useMutation<void, unknown, string>({
     mutationFn: async (id) => {
-      await client.libraries.scan.cancel.post(id);
+      assertSuccess(await client.libraries.scan.cancel.post(id));
     },
   });
 }

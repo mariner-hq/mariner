@@ -258,12 +258,13 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
     return playbackWriter(initial, async (body) => {
       const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: outbox.viewerId }, { keepalive: true });
       if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
-      return result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
+      return result.response.ok && result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
     }, () => {
       void cache.invalidateQueries({ queryKey: itemKeys.continueWatching });
       void cache.invalidateQueries({ queryKey: homeKeys.feed });
     }, {
       overflow: () => toast.show(strings.player.syncOverflow),
+      failed: () => toast.show(strings.player.syncFailed),
       settled: () => outbox.release(itemId),
     });
   }, [cache, initial, itemId, outbox, toast, viewerId]);

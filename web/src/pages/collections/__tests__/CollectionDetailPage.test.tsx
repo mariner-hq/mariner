@@ -105,8 +105,9 @@ describe("CollectionDetailPage", () => {
     await waitFor(() => expect(itemsDeleteMock).toHaveBeenCalledWith("col-1", "show-1"));
   });
 
-  it("deletes the collection after confirmation", async () => {
-    deleteCollectionMock.mockResolvedValue(apiOk(undefined));
+  it("keeps the collection available to retry after an empty 500", async () => {
+    deleteCollectionMock.mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
+      .mockResolvedValueOnce({ response: new Response(null, { status: 204 }) });
     renderCollectionDetailPage();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.collections.deleteCollection }));
@@ -114,7 +115,10 @@ describe("CollectionDetailPage", () => {
     // the second occurrence (the dialog renders last).
     fireEvent.click(screen.getAllByRole("button", { name: strings.collections.deleteCollection })[1]);
 
-    await waitFor(() => expect(deleteCollectionMock).toHaveBeenCalledWith("col-1"));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByRole("dialog")).toBeVisible();
+    fireEvent.click(screen.getAllByRole("button", { name: strings.collections.deleteCollection })[1]);
+    await waitFor(() => expect(deleteCollectionMock).toHaveBeenNthCalledWith(2, "col-1"));
   });
 
   it("offers load more when the collection has more than a page of members", async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { partyKeys } from "@/lib/query-keys";
 import { applyLobbyAction, reconcileParty } from "@/features/party/hooks/use-party-detail";
@@ -111,8 +111,7 @@ export function usePartyControl() {
 }
 
 /** Chat send — 204, no cache write; the echo arrives over the SSE. A rejected
- *  send must surface, and `assertOk` cannot be used because it throws on the
- *  empty 204 body. */
+ *  send must surface even when the response body is empty. */
 export function usePartyChatSend() {
   return useMutation({
     mutationFn: async ({
@@ -125,7 +124,7 @@ export function usePartyChatSend() {
       body: string;
     }) => {
       const result = await client.party.parties.chat.post(partyId, { kind, body });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
   });
 }

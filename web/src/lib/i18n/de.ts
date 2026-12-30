@@ -166,6 +166,8 @@ export const deStrings: LocaleBundle = {
     pinSubmit: "Entsperren",
     pinError: "Diese PIN stimmt nicht. Versuche es erneut.",
     sessionExpired: "Deine Sitzung ist abgelaufen. Melde dich erneut an, um fortzufahren.",
+    sessionUnavailable: "Deine Sitzung konnte nicht überprüft werden. Prüfe deine Verbindung und versuche es erneut.",
+    logoutUnconfirmed: "Die Abmeldung konnte nicht bestätigt werden. Du bist möglicherweise noch angemeldet.",
     invalidCredentials: "Falscher Benutzername oder falsches Passwort.",
     registrationUnconfirmed: "Die Kontoerstellung konnte nicht bestätigt werden. Prüfe deine Verbindung und versuche es erneut.",
     registrationClosed: "Dieser Server hat bereits einen Administrator.",
@@ -814,6 +816,7 @@ export const deStrings: LocaleBundle = {
     buffering: "Wird geladen…",
     startingStream: "Stream wird gestartet…",
     syncOverflow: "Zu viele ungespeicherte Wiederholungen. Öffne den Player wieder, wenn du online bist, um den Fortschritt zu speichern.",
+    syncFailed: "Das Speichern deines Wiedergabefortschritts konnte nicht bestätigt werden.",
     syncPending: "Der vorherige Fortschritt wurde noch nicht gespeichert. Prüfe deine Verbindung und versuche es erneut.",
     streamTimeout:
       "Dieser Stream braucht zu lange zum Starten. Versuche es gleich noch einmal.",

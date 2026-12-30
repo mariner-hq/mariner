@@ -121,7 +121,7 @@ function WizardSteps({ step, setStep, saving, completeSetup }: WizardStepsProps)
     changeTvmaze,
     saveKeys,
   } = useWizardProviders();
-  const { scanState, startFailureMessages, cancelling, addScans, cancelScans } = useWizardScan(libraries);
+  const { scanState, startFailures, cancelling, cancelError, addScans, cancelScans } = useWizardScan(libraries);
 
   /** Save entered provider keys (validated server-side), then advance only when every save succeeded. */
   async function handleProvidersContinue() {
@@ -130,10 +130,10 @@ function WizardSteps({ step, setStep, saving, completeSetup }: WizardStepsProps)
 
   /** Create a library per folder, then advance to the scan step only when every row resolved; failed rows stay visible with their server message. */
   async function handleContinue() {
-    const { createdIds, allCreated } = await createPendingLibraries();
-    if (!allCreated) return;
+    const created = await createPendingLibraries();
+    if (!created) return;
     setStep(4);
-    addScans(createdIds);
+    addScans(created);
   }
 
   /** Cancel only libraries that are still scanning; nothing-left-to-cancel means the run is over, so go home. */
@@ -227,8 +227,9 @@ function WizardSteps({ step, setStep, saving, completeSetup }: WizardStepsProps)
         {step === 4 && (
           <ScanStep
             state={scanState}
-            startFailures={startFailureMessages}
+            startFailures={startFailures}
             cancelling={cancelling}
+            cancelError={cancelError}
             onCancel={handleCancelScans}
             onContinue={completeSetup}
           />

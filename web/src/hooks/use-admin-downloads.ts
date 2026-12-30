@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminDownloadKeys, downloadKeys, jobKeys, systemKeys } from "@/lib/query-keys";
 
@@ -22,7 +22,7 @@ export function useDeleteAdminDownload() {
   return useMutation<void, unknown, string>({
     mutationFn: async (id) => {
       const result = await client.downloads.admin.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminDownloadKeys.all });

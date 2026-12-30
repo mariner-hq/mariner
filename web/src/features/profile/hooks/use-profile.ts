@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk, type ApiErrorBody } from "@/lib/api";
+import { assertSuccess, assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { reloadDocument } from "@/lib/navigation";
 import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
@@ -50,7 +50,7 @@ export function useChangePassword() {
   return useMutation<void, ApiErrorBody, ChangePasswordRequest>({
     mutationFn: async (body) => {
       const result = await client.me.password.put(body);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
   });
 }
