@@ -32,8 +32,8 @@ function useInvalidateMatch() {
       void queryClient.invalidateQueries(filters);
     };
     queryClient.setQueryData<number>(artworkRevisionKey, (old) => (old ?? 0) + 1);
-    // A previous episode may have cached either this episode or no successor.
-    refresh({ predicate: ({ queryKey }) => playerKeys.isNextUp(queryKey) });
+    // Either neighbour may have cached this episode or a sequence boundary.
+    refresh({ predicate: ({ queryKey }) => playerKeys.isEpisodeNeighbour(queryKey) });
     for (const queryKey of [
       healthKeys.all, browseKeys.all, homeKeys.feed, itemKeys.all, itemKeys.searchAll,
       itemKeys.continueWatching, showKeys.all, showKeys.seasonsAll, personKeys.all,

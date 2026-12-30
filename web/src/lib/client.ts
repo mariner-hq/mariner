@@ -642,6 +642,10 @@ export const client = {
         post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, ...init }),
       },
+      previous_episode: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/items/{id}/previous-episode", { params: { path: { id } }, ...init }),
+      },
     },
     playback_sync: {
       snapshots: {

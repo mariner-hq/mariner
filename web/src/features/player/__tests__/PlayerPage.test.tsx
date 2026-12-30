@@ -160,6 +160,7 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
     error: undefined,
   });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.previous_episode.get").mockResolvedValue({ response: new Response(null, { status: 204 }) });
   api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
@@ -399,6 +400,45 @@ describe("PlayerPage", () => {
         "2564",
       ),
     );
+  });
+
+  it("keeps the movie transport free of episode controls and lookups", async () => {
+    const api = setupMocks({ item: { season_id: null, episode_number: null } });
+    renderPlayerPage();
+    await screen.findByRole("button", { name: strings.player.settings });
+    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+    expect(api("playback.items.previous_episode.get")).not.toHaveBeenCalled();
+    for (const name of [strings.player.previousEpisode, strings.player.nextEpisode, strings.player.episodes]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    [strings.player.previousEpisode, "previous"],
+    [strings.player.nextEpisode, "next"],
+  ])("opens %s through the normal player route before ended", async (name, id) => {
+    const api = setupMocks();
+    api("playback.items.previous_episode.get").mockResolvedValue(apiOk(mockItem({ id: "previous" })));
+    api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next" })));
+    renderPlayerPage();
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(api("items.getById.get")).toHaveBeenCalledWith(id));
+  });
+
+  it("hands an open episode drawer over to Next Up at media end", async () => {
+    const api = setupMocks();
+    api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next" })));
+    api("shows.seasons.get").mockResolvedValue(apiOk([]));
+    api("shows.seasons.items.get").mockResolvedValue(apiOk({ offset: 0, items: [], total: 0 }));
+    renderPlayerPage();
+    const trigger = await screen.findByRole("button", { name: strings.player.episodes });
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("dialog", { name: strings.player.episodes })).toBeVisible();
+    fireEvent(videoEl(), new Event("ended"));
+    expect(await screen.findByText(strings.player.upNext)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: strings.player.episodes })).toBeNull();
   });
 
   it("shows the next-up card on ended and plays the next episode on choice", async () => {

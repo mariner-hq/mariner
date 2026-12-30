@@ -1008,6 +1008,11 @@ describe("player party mode", () => {
     // A party is single-item with no queue, so a member whose media ends must NOT be
     // offered a solo advance to the next episode; the next-up query stays disabled.
     const api = setupApi();
+    api("items.getById.get").mockResolvedValue(apiOk(mockItem({ season_id: "season", episode_number: 1 })));
+    api("shows.seasons.getById.get").mockResolvedValue(apiOk({
+      season: { id: "season", season_number: 1 },
+      show: { id: "show", title: "Series" },
+    }));
     api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "item-2", title: "Next Episode" })));
     renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
@@ -1016,6 +1021,8 @@ describe("player party mode", () => {
 
     expect(screen.queryByText(strings.player.upNext)).not.toBeInTheDocument();
     expect(api("playback.items.next_up.get")).not.toHaveBeenCalled();
+    expect(api("playback.items.previous_episode.get")).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: strings.player.episodes })).not.toBeInTheDocument();
   });
 
   it("the top-bar close (X) opens the confirm, POSTs the leave, and lands on the item page", async () => {

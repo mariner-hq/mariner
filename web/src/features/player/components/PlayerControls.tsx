@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { ListVideo, SkipBack, SkipForward } from "lucide-react";
 import { Captions, Maximize, Minimize, Pause, PictureInPicture, Play, RotateCcw, RotateCw, Settings, Volume2, VolumeX } from "lucide-react";
 import { usePlayerPosition } from "@/features/player/hooks/use-player";
 import { SeekBar } from "@/features/player/components/SeekBar";
@@ -8,6 +9,12 @@ import { strings } from "@/lib/strings";
 import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
 export interface PlayerControlsProps {
+  episodes?: {
+    previous?: () => void;
+    next?: () => void;
+    open: () => void;
+    expanded: boolean;
+  };
   playing: boolean;
   trickplay: TrickplayManifest | null;
   volume: number;
@@ -35,6 +42,7 @@ const VOLUME_HOVER_GRACE_MS = 350;
  *  telemetry context so the seek bar updates at 4 Hz without re-rendering the
  *  chrome above it. */
 export const PlayerControls = memo(function PlayerControls({
+  episodes,
   playing,
   trickplay,
   volume,
@@ -88,8 +96,15 @@ export const PlayerControls = memo(function PlayerControls({
         </p>
       )}
 
-      <div className="flex h-12 items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className={cn("flex h-12 items-center justify-between", episodes && "max-md:h-auto max-md:flex-col max-md:gap-2")}>
+        <div className={cn("flex items-center gap-3", episodes && "max-sm:flex-wrap max-sm:justify-center")}>
+          {episodes && (
+            <button type="button" aria-label={strings.player.previousEpisode} title={strings.player.previousEpisode}
+              disabled={!episodes.previous} onClick={episodes.previous}
+              className="p-1 text-on-media enabled:hover:text-on-media-accent disabled:opacity-40">
+              <SkipBack className="size-5 fill-current rtl:rotate-180" />
+            </button>
+          )}
           <button
             type="button"
             aria-label={playing ? strings.player.pause : strings.player.play}
@@ -98,6 +113,13 @@ export const PlayerControls = memo(function PlayerControls({
           >
             {playing ? <Pause className="h-7 w-7 fill-current" /> : <Play className="h-7 w-7 fill-current" />}
           </button>
+          {episodes && (
+            <button type="button" aria-label={strings.player.nextEpisode} title={strings.player.nextEpisode}
+              disabled={!episodes.next} onClick={episodes.next}
+              className="p-1 text-on-media enabled:hover:text-on-media-accent disabled:opacity-40">
+              <SkipForward className="size-5 fill-current rtl:rotate-180" />
+            </button>
+          )}
           <button
             type="button"
             aria-label={strings.player.replay}
@@ -161,6 +183,13 @@ export const PlayerControls = memo(function PlayerControls({
         </div>
 
         <div className="flex items-center gap-1">
+          {episodes && (
+            <button type="button" aria-label={strings.player.episodes} title={strings.player.episodes}
+              aria-haspopup="dialog" aria-expanded={episodes.expanded} onClick={episodes.open}
+              className="rounded-full p-2 text-on-media hover:bg-on-media/10 hover:text-on-media-accent">
+              <ListVideo className="size-5" />
+            </button>
+          )}
           <button
             type="button"
             aria-label={strings.player.settings}

@@ -147,7 +147,12 @@ export const playerKeys = {
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
   markers: (itemId: string) => ["player", itemId, "markers"] as const,
   nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,
-  isNextUp: (key: readonly unknown[]) => key[0] === "player" && key[2] === "next-up",
+  previous: (itemId: string) => ["player", itemId, "previous-episode"] as const,
+  seasons: (showId: string) => ["shows", showId, "player-seasons"] as const,
+  episodes: (seasonId: string) => ["seasons", seasonId, "player-episodes"] as const,
+  episodeProgress: (ids: string[]) => ["player", "episode-progress", ids] as const,
+  isEpisodeNeighbour: (key: readonly unknown[]) =>
+    key[0] === "player" && (key[2] === "next-up" || key[2] === "previous-episode"),
   playbackLaunch: (itemId: string, viewerId: string, launch: number) => ["player", itemId, "launch", viewerId, launch] as const,
 };
 

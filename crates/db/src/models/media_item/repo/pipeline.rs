@@ -346,9 +346,26 @@ pub async fn find_next_after_episode(
     pool: &SqlitePool,
     params: &NextEpisodeParams,
 ) -> Result<Option<MediaItem>, ModelError> {
-    sqlx::query_as!(
-        MediaItem,
-        "SELECT mi.id AS \"id!: ItemId\", \
+    adjacent_episode(pool, params, EpisodeDirection::Next).await
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum EpisodeDirection {
+    Previous,
+    Next,
+}
+
+pub async fn adjacent_episode(
+    pool: &SqlitePool,
+    params: &EpisodePosition,
+    direction: EpisodeDirection,
+) -> Result<Option<MediaItem>, ModelError> {
+    // Keep both index-friendly orderings statically checked by SQLx.
+    macro_rules! lookup {
+        ($sequence:literal) => {
+            sqlx::query_as!(
+                MediaItem,
+                "SELECT mi.id AS \"id!: ItemId\", \
                 mi.library_id AS \"library_id!: LibraryId\", \
                 mi.path AS \"path!: String\", \
                 mi.size AS \"size!: i64\", \
@@ -364,14 +381,27 @@ pub async fn find_next_after_episode(
          JOIN tv_seasons ts ON ts.id = mi.season_id \
          WHERE ts.show_id = ?1 \
            AND mi.missing_since IS NULL \
-           AND (ts.season_number > ?2 OR (ts.season_number = ?2 AND mi.episode_number > ?3)) \
-         ORDER BY ts.season_number, mi.episode_number \
-         LIMIT 1",
-        params.show_id.clone(),
-        params.season_number,
-        params.episode_number
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+           AND "
+                    + $sequence
+                    + " LIMIT 1",
+                params.show_id.clone(),
+                params.season_number,
+                params.episode_number
+            )
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        };
+    }
+    match direction {
+        EpisodeDirection::Next => lookup!(
+            "(ts.season_number > ?2 OR (ts.season_number = ?2 AND mi.episode_number > ?3)) \
+             ORDER BY ts.season_number, mi.episode_number"
+        ),
+        EpisodeDirection::Previous => lookup!(
+            "mi.episode_number IS NOT NULL AND \
+             (ts.season_number < ?2 OR (ts.season_number = ?2 AND mi.episode_number < ?3)) \
+             ORDER BY ts.season_number DESC, mi.episode_number DESC"
+        ),
+    }
 }

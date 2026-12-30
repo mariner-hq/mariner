@@ -11,6 +11,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::ItemId;
 use mariner_core::parental::ContentRestriction;
+use mariner_core::services::playback::EpisodeDirection;
 use mariner_core::services::{ItemService, PlaybackService, PositionUpdate};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -39,6 +40,10 @@ pub fn router() -> Router<crate::AppState> {
         )
         .route("/api/v1/continue-watching", get(get_continue_watching))
         .route("/api/v1/items/:id/next-up", get(get_next_up))
+        .route(
+            "/api/v1/items/:id/previous-episode",
+            get(get_previous_episode),
+        )
 }
 
 /// Update the viewer's resume position for an item.
@@ -185,13 +190,47 @@ pub async fn get_next_up(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
+    episode_response(playback, item_service, auth, id, EpisodeDirection::Next).await
+}
+
+/// Return the preceding episode, crossing seasons and skipping missing files.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/previous-episode",
+    params(("id" = String, Path, description = "Media item id")),
+    responses(
+        (status = 200, description = "The previous episode", body = ItemResponse),
+        (status = 204, description = "No previous episode"),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "playback"
+)]
+pub async fn get_previous_episode(
+    State(playback): State<PlaybackService>,
+    State(item_service): State<ItemService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    episode_response(playback, item_service, auth, id, EpisodeDirection::Previous).await
+}
+
+async fn episode_response(
+    playback: PlaybackService,
+    item_service: ItemService,
+    auth: AuthUser,
+    id: String,
+    direction: EpisodeDirection,
+) -> Result<impl IntoResponse, ApiError> {
     let restriction = restriction(&auth);
     match playback
-        .next_up(
+        .adjacent_episode(
             auth.id(),
             ItemId::parse_str(&id)?,
             auth.is_admin(),
             restriction.as_ref(),
+            direction,
         )
         .await?
     {
@@ -959,6 +998,24 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["id"], ep2.id.to_string());
         assert_eq!(body["episode_number"], 2);
+
+        for (anchor, status) in [(&ep2.id, StatusCode::OK), (&ep1.id, StatusCode::NO_CONTENT)] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/v1/items/{anchor}/previous-episode"))
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status);
+            if status == StatusCode::OK {
+                assert_eq!(body_json(res).await["id"], ep1.id.to_string());
+            }
+        }
 
         let res = app
             .oneshot(

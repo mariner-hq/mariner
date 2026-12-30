@@ -7,6 +7,7 @@ use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::util;
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
+pub use mariner_db::models::media_item::EpisodeDirection;
 use mariner_db::models::playback_state::{
     self, CompletionUpdate, PlaybackState, UpsertPlaybackState,
 };
@@ -485,6 +486,26 @@ impl PlaybackService {
         is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Option<MediaItem>, ServiceError> {
+        self.adjacent_episode(
+            user_id,
+            media_item_id,
+            is_admin,
+            restriction,
+            EpisodeDirection::Next,
+        )
+        .await
+    }
+
+    /// Resolve a single neighbour before filtering so a restricted episode
+    /// stops navigation without revealing anything beyond it.
+    pub async fn adjacent_episode(
+        &self,
+        user_id: UserId,
+        media_item_id: ItemId,
+        is_admin: bool,
+        restriction: Option<&ContentRestriction>,
+        direction: EpisodeDirection,
+    ) -> Result<Option<MediaItem>, ServiceError> {
         let item = self
             .item_for_user(&user_id, is_admin, &media_item_id, restriction)
             .await?;
@@ -500,21 +521,22 @@ impl PlaybackService {
         };
 
         let season = tv_season::find_by_id(&self.pool, season_id).await?;
-        let next = media_item::find_next_after_episode(
+        let candidate = media_item::adjacent_episode(
             &self.pool,
-            &media_item::NextEpisodeParams {
+            &media_item::EpisodePosition {
                 show_id: season.show_id,
                 season_number: season.season_number,
                 episode_number,
             },
+            direction,
         )
         .await?;
 
-        if let Some(next) = next {
-            if !item_is_viewable(&self.pool, restriction, next.id.clone()).await? {
+        if let Some(episode) = candidate {
+            if !item_is_viewable(&self.pool, restriction, episode.id.clone()).await? {
                 return Ok(None);
             }
-            Ok(Some(next))
+            Ok(Some(episode))
         } else {
             Ok(None)
         }
@@ -1488,6 +1510,22 @@ mod tests {
             next.is_none(),
             "no present episodes remain after the anchor"
         );
+    }
+
+    #[tokio::test]
+    async fn previous_crosses_seasons_skipping_missing_files() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone());
+        let (_, _, first, second) = seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[1]).await;
+        let current = episode_by_number(&ctx.pool, &second, 1).await;
+        mark_missing(&ctx, &episode_by_number(&ctx.pool, &first, 3).await).await;
+        let previous = service
+            .adjacent_episode(ctx.user_id, current, true, None, EpisodeDirection::Previous)
+            .await
+            .expect("lookup")
+            .expect("previous episode");
+        assert_eq!(previous.season_id, Some(first));
+        assert_eq!(previous.episode_number, Some(2));
     }
 
     #[tokio::test]

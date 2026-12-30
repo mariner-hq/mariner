@@ -793,6 +793,12 @@ export const enStrings = {
     upNext: "Up Next",
     startingIn: (seconds: number) => `Starting in ${seconds}`,
     autoplayNext: "Autoplay next",
+    previousEpisode: "Previous episode",
+    nextEpisode: "Next episode",
+    episodes: "Episodes",
+    noEpisodes: "No episodes available",
+    episodePlaying: "Now playing",
+    episodeWatched: "Watched",
     thisBrowser: "This Browser",
     buffering: "Loading…",
     // Shown while the server transcodes the first segment; the player polls until ready.

@@ -4,7 +4,7 @@
 //! resolves as before.
 
 use super::model::{
-    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindBySeasonIdPaginated,
+    EpisodePosition, FindByAlbumIdPaginated, FindByArtistIdPaginated, FindBySeasonIdPaginated,
     FindByShowIdPaginated, InsertedMediaItem, MediaItem, MediaItemWithLibrary, NewMediaItem,
     NewScanCollision, NextEpisodeParams, RelinkCandidate, RelinkMediaItem, ResultKind,
     ScanCollisionView, ScanItemUpdate, ScanPreload, SearchByTitle, SearchMatch, UpdateMediaItem,

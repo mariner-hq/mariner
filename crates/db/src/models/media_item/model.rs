@@ -431,12 +431,13 @@ pub struct UpdateMediaItem {
 }
 
 #[derive(Debug, Clone)]
-pub struct NextEpisodeParams {
+pub struct EpisodePosition {
     pub show_id: ShowId,
-    /// Season and episode number of the just-watched episode.
     pub season_number: i64,
     pub episode_number: i64,
 }
+
+pub type NextEpisodeParams = EpisodePosition;
 
 /// `season_id` must reference a valid `tv_seasons` row.
 #[derive(Debug, Clone)]
