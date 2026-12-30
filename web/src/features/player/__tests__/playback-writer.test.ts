@@ -12,6 +12,110 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("drains a finish even if the restarted viewing has no checkpoint yet", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(100, 1)).mockResolvedValueOnce(accepted(12, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.begin();
+    writer.mutate(sample(100));
+    writer.restart(false);
+    writer.mutate(sample(99)); // late pause from the previous element
+    await writer.retry();
+    expect(send).toHaveBeenCalledOnce();
+    writer.begin();
+    writer.mutate(sample(12));
+    await writer.retry();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", base_revision: 1 }));
+  });
+
+  it("drops the renewed tail when the preceding pause credits the same viewing", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(96, 1);
+    }).mockResolvedValueOnce(accepted(6, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(96));
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 1 }));
+  });
+
+  it.each([70, 96])("keeps a finish queued behind %i% in its original viewing during renewal", async (position) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(position, 1);
+    });
+    if (position === 70) send.mockResolvedValueOnce(accepted(97, 2));
+    send.mockResolvedValueOnce(accepted(6, position === 70 ? 3 : 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(position));
+    writer.mutate(sample(97));
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(position === 70 ? 3 : 2);
+    if (position === 70) expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ position_seconds: 97 }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6 }));
+  });
+
+  it.each([1, 2])("keeps an offline checkpoint exact when renewal returns revision %i", async (revision) => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    try {
+      const send = vi.fn().mockResolvedValue(accepted(50, 2));
+      const writer = playbackWriter({ ...snapshot(null, 1), launch_id: "first" }, send, vi.fn());
+      writer.resume(async () => ({ ...snapshot(null, revision), launch_id: "renewed" }));
+      online.mockReturnValue(false);
+      writer.mutate(sample(50));
+      online.mockReturnValue(true);
+      await writer.retry();
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ base_revision: 1 }));
+      expect(send.mock.calls[0]?.[0]).not.toHaveProperty("launch_id");
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it("preserves a finish and restart while manual resume is registering", async () => {
+    const send = vi.fn().mockResolvedValueOnce(accepted(96, 1)).mockResolvedValueOnce(accepted(6, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.begin();
+    writer.mutate(sample(96));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    await writer.retry();
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ intent: "progress", position_seconds: 96 }));
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 1 }));
+  });
+
+  it("keeps another device's completion on manual resume until a deliberate restart", async () => {
+    const send = vi.fn().mockResolvedValue(accepted(10, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.resume(async () => ({ ...accepted(96, 1), launch_id: "renewed" }));
+    writer.begin();
+    writer.mutate(sample(99));
+    await writer.retry();
+    expect(send).not.toHaveBeenCalled();
+    writer.restart(true);
+    writer.mutate(sample(10));
+    await writer.retry();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ intent: "replay", base_revision: 1 }));
+  });
+
   it("keeps the acknowledged replay base when discovery precedes completion", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });

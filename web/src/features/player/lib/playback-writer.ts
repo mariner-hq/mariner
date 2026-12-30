@@ -30,7 +30,9 @@ export function playbackWriter(
   let exactOnly = false;
   let retired = false;
   let renewal: Promise<void> | undefined;
-  let resumedSample: PositionSample | undefined;
+  type Checkpoint = { sample: PositionSample; generation: number };
+  let resumedSample: Checkpoint | undefined;
+  let resumedOffline = false;
   let replay = initial.state?.completed === true;
   let completed = false;
   let started = false;
@@ -44,15 +46,19 @@ export function playbackWriter(
   let commandGeneration = 0;
   // Only coalesce within a viewing. Preserve each prior viewing's final
   // sample until its acknowledgement decides the next command's intent.
-  const boundaries: { sample: PositionSample; generation: number }[] = [];
-  let pending: PositionSample | undefined;
+  const boundaries: Checkpoint[] = [];
+  // Keep new viewings separate while the preceding pause is still draining.
+  const resumedBoundaries: typeof boundaries = [];
+  let pending: Checkpoint | undefined;
   let uncertain: Command | undefined;
+  const hasQueuedWork = () => !fenced && Boolean(uncertain || pending || boundaries.length);
 
   function nextCommand(): Command | undefined {
     if (uncertain) return uncertain;
     const boundary = boundaries.shift();
-    const sample = boundary?.sample ?? pending;
-    if (!sample) return;
+    const checkpoint = boundary ?? pending;
+    if (!checkpoint) return;
+    const { sample } = checkpoint;
     const body: Command = {
       intent: replay ? "replay" : "progress",
       mutation_id: mutationId(),
@@ -61,7 +67,7 @@ export function playbackWriter(
       position_seconds: sample.positionSeconds,
       duration_seconds: sample.durationSeconds,
     };
-    commandGeneration = boundary?.generation ?? generation;
+    commandGeneration = checkpoint.generation;
     if (!boundary) pending = undefined;
     uncertain = body;
     return body;
@@ -109,12 +115,17 @@ export function playbackWriter(
           (ack.revision === revision + 1 || (body.launch_id && ack.revision > revision)) && ack.state
         ) {
           revision = ack.revision;
-          if (ack.state.completed && boundaries[0]?.generation === commandGeneration) boundaries.shift();
+          if (ack.state.completed) {
+            if (pending?.generation === commandGeneration) pending = undefined;
+            if (resumedSample?.generation === commandGeneration) resumedSample = undefined;
+            for (const queue of [boundaries, resumedBoundaries]) {
+              if (queue[0]?.generation === commandGeneration) queue.shift();
+            }
+          }
           // A restart while this command was in flight owns the pending
           // sample. Only the finishing generation's own tail is obsolete.
           replay = ack.state.completed && commandGeneration !== generation;
           completed = ack.state.completed && !replay;
-          if (completed) pending = undefined;
         } else {
           fenced = true;
         }
@@ -130,7 +141,7 @@ export function playbackWriter(
 
   function retry() {
     if (renewal) return renewal;
-    if (!running && !fenced && (uncertain || pending)) running = drain();
+    if (!running && hasQueuedWork()) running = drain();
     return running ?? Promise.resolve();
   }
 
@@ -147,20 +158,27 @@ export function playbackWriter(
         renewal = undefined;
         // A launch registered before the preceding save commits is tied to
         // its older base. Keep the acknowledged owner and replay intent together.
-        if (fresh?.launch_id && fresh.revision >= revision && (fenced || !uncertain)) {
+        const confirmedBase = resumedOffline ? fresh?.revision === revision : true;
+        if (fresh?.launch_id && confirmedBase && fresh.revision >= revision && (fenced || !uncertain)) {
+          // A completion discovered on another device is already credited.
+          // Only an existing replay of this revision may reopen it.
+          replay = fresh.state?.completed === true && replay && fresh.revision === revision;
+          completed = fresh.state?.completed === true && !replay;
           launch = fresh.launch_id;
-          exactOnly = !navigator.onLine;
+          exactOnly = resumedOffline || !navigator.onLine;
           revision = fresh.revision;
-          // A manual resume renews ownership, but only restart() can reopen
-          // a viewing we already credited, including a just-settled pause.
-          replay = !completed && fresh.state?.completed === true;
           fenced = false;
           boundaries.length = 0;
           pending = uncertain = undefined;
         }
-        if (resumedSample && !fenced && !completed) pending = resumedSample;
+        if (!fenced && !completed) {
+          boundaries.push(...resumedBoundaries);
+          if (resumedSample) pending = resumedSample;
+        }
+        resumedBoundaries.length = 0;
+        resumedOffline = false;
         resumedSample = undefined;
-        if (!fenced && (pending || uncertain)) return retry();
+        if (hasQueuedWork()) return retry();
         events?.settled();
       });
       renewal = task;
@@ -171,20 +189,24 @@ export function playbackWriter(
       else void retry();
     },
     retire: () => { retired = fenced = true; },
-    outstanding: () => Boolean(renewal) || (!fenced && Boolean(uncertain || pending || boundaries.length)),
+    outstanding: () => Boolean(renewal) || hasQueuedWork(),
     restart: (playing: boolean) => {
-      if (fenced || saturated || (!completed && !uncertain)) return;
-      if (pending) {
-        if (boundaries.length === MAX_BOUNDARIES) {
+      if (saturated || (fenced && !renewal)) return;
+      const checkpoint = renewal ? resumedSample : pending;
+      if (!completed && !uncertain && !checkpoint) return;
+      if (checkpoint) {
+        if (boundaries.length + resumedBoundaries.length === MAX_BOUNDARIES) {
           // Finish the accepted prefix, but never mix a later viewing into it.
           saturated = true;
           events?.overflow();
           return;
         }
-        boundaries.push({ sample: pending, generation });
+        const queue = renewal ? resumedBoundaries : boundaries;
+        queue.push(checkpoint);
       }
       generation++;
-      pending = undefined;
+      if (renewal) resumedSample = undefined;
+      else pending = undefined;
       if (completed) replay = true;
       completed = false;
       started = playing;
@@ -193,13 +215,15 @@ export function playbackWriter(
       // Offline samples cannot use launch priority to cross a newer revision.
       // Keep any already-dispatched command immutable for receipt matching.
       if (!navigator.onLine) exactOnly = true;
-      if (renewal && !retired && sample.durationSeconds > 0 && sample.positionSeconds > 0) {
-        resumedSample = sample;
+      if (retired || saturated || completed || ((replay || generation > 0) && !started) ||
+          !(sample.durationSeconds > 0) || !(sample.positionSeconds > 0)) return;
+      if (renewal) {
+        if (!navigator.onLine) resumedOffline = true;
+        resumedSample = { sample, generation };
         return;
       }
-      if (fenced || saturated || completed || ((replay || generation > 0) && !started) || !(sample.durationSeconds > 0) ||
-          !(sample.positionSeconds > 0)) return;
-      pending = sample;
+      if (fenced) return;
+      pending = { sample, generation };
       void retry();
     },
   };

@@ -332,7 +332,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     return () => endSession();
   }, [hlsSession, endSession]);
 
-  /* Reset per item — the provider instance survives /player/A → /player/B. */
+  /* A party is a separate session even when the mini-player has the same item. */
   useEffect(() => {
     autoPlayRef.current = false;
     playingRef.current = false;
@@ -360,7 +360,7 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
     // A drawer open for the PREVIOUS item must not pop over the next one.
     closeSettings();
     closeChat();
-  }, [activeItemId, setNextUpVisible, closeSettings, closeChat]);
+  }, [activeItemId, partyId, setNextUpVisible, closeSettings, closeChat]);
 
   /* Party mode is single-item: cleared in the render phase, not an effect. On
      a same-commit open(item) + openParty(item), the reset effect's closure

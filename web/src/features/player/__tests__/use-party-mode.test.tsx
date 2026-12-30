@@ -197,7 +197,7 @@ function renderPartyPlayer(partyId: string) {
     });
     useEffect(() => {
       actionsRef.current.open("item-1");
-      actionsRef.current.openParty("item-1", partyId);
+      if (partyId) actionsRef.current.openParty("item-1", partyId);
       return () => actionsRef.current.leave();
     }, []);
     return null;
@@ -275,6 +275,39 @@ describe("player party mode", () => {
         text: async () => "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n",
       })),
     );
+  });
+
+  it("keeps a pause received before manifest readiness through attachment", async () => {
+    setupApi();
+    let ready = () => {};
+    const held = new Promise<boolean>((resolve) => { ready = () => resolve(true); });
+    vi.mocked(waitForManifestReady).mockReturnValue(held);
+    renderPartyPlayer("party-1");
+    await waitFor(() => expect(waitForManifestReady).toHaveBeenCalled());
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    play.mockClear();
+    vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+    emit("party.transport", { transport: transport({ playing: false, position_seconds: 45 }) });
+    await waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled());
+    ready();
+    await waitFor(() => expect(hlsMockRef.current?.attachMedia).toHaveBeenCalled());
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it.each(["direct", "remux"])("switches the same %s mini-player item to party HLS", async (mode) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((mime) =>
+      mode === "direct" || mime.startsWith("video/mp4") ? "probably" : "");
+    const { resultRef } = renderPartyPlayer("");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    expect(videoEl().src.includes("container=mp4")).toBe(mode === "remux");
+    act(() => resultRef.current?.actions.enterMini());
+    act(() => {
+      resultRef.current?.actions.open("item-1");
+      resultRef.current?.actions.openParty("item-1", "party-1");
+    });
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalledWith("/api/v1/hls/party-sess/master.m3u8"));
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
   });
 
   it("never writes playback_state from the client in party mode", async () => {

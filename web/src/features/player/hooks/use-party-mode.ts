@@ -111,9 +111,11 @@ export function usePartyMode({
      the new window; runs once per session id. ---- */
   const appliedSessionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!active || !session || appliedSessionRef.current === session.session_id) return;
-    appliedSessionRef.current = session.session_id;
+    if (!active || !session) return;
+    // Manifest readiness can lag a pause within the same session.
     autoPlayRef.current = transport?.playing ?? false;
+    if (appliedSessionRef.current === session.session_id) return;
+    appliedSessionRef.current = session.session_id;
     pendingSeekRef.current = Math.max(0, (transport?.position_seconds ?? session.session_start_seconds) - session.session_start_seconds);
     setStartSeconds(session.session_start_seconds);
     // Publish the server anchor as the initial position — a paused room is

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 
 import { apiOk } from "@/test/api";
@@ -226,6 +226,20 @@ describe("useNextUp", () => {
 });
 
 describe("usePlaybackLaunch", () => {
+  it("requires an explicit retry after opening offline, even when connectivity returns", async () => {
+    playbackStateGetMock.mockResolvedValue(apiOk({ ...snapshot(), launch_id: "explicit" }));
+    onlineManager.setOnline(false);
+    try {
+      const { result } = renderHook(() => usePlaybackLaunch("item-1", "viewer"), { wrapper: wrapper() });
+      await waitFor(() => expect(result.current.query.isError).toBe(true));
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(playbackStateGetMock).not.toHaveBeenCalled();
+      await act(async () => { await result.current.query.refetch(); });
+      expect(playbackStateGetMock).toHaveBeenCalledOnce();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
   it("does not register another launch after losing the first response", async () => {
     playbackStateGetMock.mockRejectedValueOnce(new TypeError("response lost"))
       .mockResolvedValueOnce(apiOk({ ...snapshot(), launch_id: "unwanted" }));
