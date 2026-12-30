@@ -3,7 +3,7 @@
 use super::{BackupId, backup_is_valid, snapshot_sidecar};
 use mariner_db::maintenance::has_mariner_schema;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -20,6 +20,10 @@ pub enum RestoreError {
         "legacy SQLite sidecars have uncertain ownership; verify the database and sidecars together before moving them aside"
     )]
     DetachedSidecars,
+    #[error(
+        "pending restore has no ownership record; keep the server stopped, preserve the restore directory, and move the pending request aside before restarting and requesting a fresh restore"
+    )]
+    MissingOwner,
     #[error(
         "recovery evidence exists but the live database is missing or invalid; keep the server stopped, preserve the database and sidecars, and recover a verified snapshot to the configured database path before restarting"
     )]
@@ -98,19 +102,47 @@ struct Publication {
     next: Authorization,
 }
 
-fn read_publication(path: &Path, owner: Uuid) -> io::Result<Option<Authorization>> {
-    if !fs::symlink_metadata(path)?.is_file() {
-        return Err(io::Error::other("unexpected restore file type"));
+/// Inspect without adopting the directory. An unrelated operator file may
+/// share the name, so bound the read and never follow a link.
+fn pending_publication(path: &Path) -> io::Result<Option<(Publication, bool)>> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(io::Error::other("unexpected restore file type")),
     }
-    let bytes = fs::read(path)?;
-    let committed = bytes.strip_suffix(&[COMMIT]);
-    let publication: Publication = serde_json::from_slice(committed.unwrap_or(&bytes))?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_PUBLICATION + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_PUBLICATION {
+        return Err(io::Error::other("oversized restore record"));
+    }
+    let publication = serde_json::from_slice(&bytes)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok(Some((publication, bytes.last() == Some(&COMMIT))))
+}
+
+// Two escaped paths, backup IDs and the directory identifier.
+const MAX_PUBLICATION: u64 = 1024 * 1024;
+
+fn read_publication(path: &Path, owner: Uuid) -> io::Result<Option<Authorization>> {
+    let Some(record) = pending_publication(path)? else {
+        return Err(io::Error::other("restore record disappeared"));
+    };
+    verified_request(record, owner)
+}
+
+fn verified_request(
+    (publication, committed): (Publication, bool),
+    owner: Uuid,
+) -> io::Result<Option<Authorization>> {
     if publication.owner != *owner.as_bytes() {
         return Err(io::Error::other(
             "restore request belongs to a different directory",
         ));
     }
-    Ok(if committed.is_some() {
+    Ok(if committed {
         Some(publication.next)
     } else {
         publication.previous
@@ -178,6 +210,9 @@ fn publish(
             },
         };
         let bytes = serde_json::to_vec(&publication)?;
+        if bytes.len() as u64 >= MAX_PUBLICATION {
+            return Err(io::Error::other("oversized restore record"));
+        }
         file.write_all(&bytes)?;
         file.sync_all()?;
         fs::rename(&temp, &marker)?;
@@ -402,11 +437,14 @@ pub(super) fn apply_with(
             tracing::warn!("could not remove interrupted restore request: {e}");
         }
     }
-    let pending_owner = match owner {
-        Some(owner) if marker.try_exists()? => Some(owner),
-        _ => None,
+    let pending_owner = match (owner, pending_publication(&marker)) {
+        (None, Ok(Some(_))) => return Err(RestoreError::MissingOwner),
+        (None, Err(e)) if e.kind() == io::ErrorKind::InvalidData => None,
+        (_, Err(e)) => return Err(e.into()),
+        (_, Ok(None)) => None,
+        (Some(owner), Ok(Some(record))) => Some((owner, record)),
     };
-    let Some(owner) = pending_owner else {
+    let Some((owner, record)) = pending_owner else {
         let legacy = quarantine_legacy(db, dir)?;
         if (state.try_exists()? || legacy) && !has_mariner_schema(db) {
             return Err(RestoreError::MissingDatabase);
@@ -429,7 +467,7 @@ pub(super) fn apply_with(
             RestoreOutcome::NoRequest
         });
     };
-    let request = read_publication(&marker, owner)?;
+    let request = verified_request(record, owner)?;
     let token = Uuid::new_v4();
     let claim = state.join(format!("{CLAIM}{token}"));
     fs::rename(&marker, &claim)?;
@@ -584,6 +622,35 @@ mod tests {
         assert!(has_mariner_schema(&db));
         assert_eq!(
             try_apply_pending_restore(&db, temp.path()).unwrap(),
+            RestoreOutcome::NoRequest
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_owner_blocks_writes_until_pending_request_is_set_aside() {
+        let mut live = crate::test_support::test_db().await;
+        live.shutdown().await;
+        let db = live.db_path();
+        let state = state_dir(&db);
+        let dir = tempfile::tempdir().unwrap();
+        authorize(&db, &dir.path().join("snapshot.db"), &BackupId::new()).unwrap();
+        let owner = state.join(OWNER);
+        let saved = state.join("held");
+        let pending = state.join(PENDING);
+        let original = fs::read(&pending).unwrap();
+        fs::rename(&owner, &saved).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                try_apply_pending_restore(&db, dir.path()),
+                Err(RestoreError::MissingOwner)
+            ));
+            assert_eq!(fs::read(&pending).unwrap(), original);
+            assert!(!owner.exists());
+        }
+        fs::rename(&pending, state.join("preserved")).unwrap();
+        fs::rename(saved, owner).unwrap();
+        assert_eq!(
+            try_apply_pending_restore(&db, dir.path()).unwrap(),
             RestoreOutcome::NoRequest
         );
     }

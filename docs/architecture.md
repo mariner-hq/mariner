@@ -179,7 +179,10 @@ hide authorization. Until the commit byte is written, the record retains the
 last confirmed request. Boot consumes the entire record in one rename.
 Requests and cleanup receipts must match the directory's ownership UUID.
 Mariner leaves pre-existing unowned directories alone and refuses to schedule
-into them. Legacy `restore.pending` requests in the backups directory
+into them. If a recognizable pending record loses its ownership file, startup
+stops before accepting writes. Preserve the directory and set the pending
+record aside offline before restarting to request a fresh restore.
+Legacy `restore.pending` requests in the backups directory
 are quarantined for explicit reauthorization. With recovery evidence present,
 startup requires a readable Mariner schema before allowing normal migrations,
 so a missing or empty file cannot trigger a fresh installation.

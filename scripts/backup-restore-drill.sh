@@ -171,6 +171,23 @@ RESTART_REQUIRED="$(printf '%s' "$RESTORE_RESPONSE" | json_field restart_require
 echo "  OK    restore accepted and marker written"
 
 stop_server
+python3 - "$BINARY" "$CONFIG" "$WORK" <<'PY'
+import os, subprocess, sys
+from pathlib import Path
+binary, config, work = sys.argv[1:]
+state = Path(work) / "mariner.db.restore"
+owner = state / ".mariner-restore-v1"
+pending = state / "pending"
+before = pending.read_bytes()
+held = owner.rename(state / "held")
+env = dict(os.environ, PATH=work + "/bin:" + os.environ["PATH"])
+result = subprocess.run([binary, config], cwd=work, env=env, timeout=10,
+                        capture_output=True, text=True)
+assert result.returncode != 0 and "pending restore has no ownership record" in result.stdout + result.stderr, result
+assert pending.read_bytes() == before and not owner.exists()
+held.rename(owner)
+PY
+echo "  OK    missing ownership blocked startup and preserved the pending request"
 mv "$WORK/backups" "$WORK/offline"
 start_server
 mkdir "$WORK/new"

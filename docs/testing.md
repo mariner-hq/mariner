@@ -85,7 +85,8 @@ DB, requests a restore, restarts the real binary (applying the pending restore
 atomically), and verifies the restored DB opens, integrity/FK checks pass, the
 migration ledger and schema object counts match the checked-in snapshot, core
 table counts match the backup, and the post-backup mutation was rolled back.
-The drill also takes snapshot storage offline for a restart, verifies a newer
+The drill removes the ownership file and checks that startup stops with the
+pending request intact. It then takes snapshot storage offline for a restart, verifies a newer
 write survives its return, and explicitly reschedules the restore. A separate
 restart preserves operator files in an unowned restore directory. Three more
 boots check that missing and zero-byte databases cannot trigger fresh setup
