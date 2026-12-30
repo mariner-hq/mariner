@@ -1194,29 +1194,33 @@ describe("PlayerProvider", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["ended", "zero", "credits"])("handles a remote completion on Play at %s", async (at) => {
+  it.each(["ended", "zero", "fenced zero", "credits", "window start"])("handles a remote completion on Play at %s", async (at) => {
     const api = setupApi();
     const put = api("playback.items.playback_sync.put");
     const remote = snapshot({ ...mockPlaybackState, completed: true, position_seconds: 2590 }, 2);
     let resolveRenewal = () => {};
     const renewal = new Promise<void>((resolve) => { resolveRenewal = resolve; });
     api("playback.items.playback_sync.post")
-      .mockResolvedValueOnce({ data: { ...snapshot(), launch_id: "first" } })
+      .mockResolvedValueOnce({ data: { ...snapshot(at === "window start" ? mockPlaybackState : undefined), launch_id: "first" } })
       .mockImplementationOnce(async () => {
         await renewal;
         return { data: { ...remote, launch_id: "next" } };
       });
     const { resultRef } = renderPlayer("item-1");
+    if (at === "window start") {
+      await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+      act(() => resultRef.current?.actions.resumeFromPosition(754));
+    }
     await waitForHls(resultRef);
     const video = videoEl();
-    if (at === "ended") {
+    if (at === "ended" || at === "fenced zero") {
       put.mockResolvedValueOnce({ response: new Response(null, { status: 409 }) });
       setMediaState(2590, 2450);
       await act(async () => { window.dispatchEvent(new Event("pagehide")); });
       expect(put).toHaveBeenCalledOnce();
       put.mockClear();
     }
-    setMediaState(2590, at === "zero" ? 0 : at === "ended" ? 2590 : 2480);
+    setMediaState(2590, at === "credits" ? 2480 : at === "ended" ? 2590 : 0);
     Object.defineProperty(video, "paused", { configurable: true, value: true });
     Object.defineProperty(video, "ended", { configurable: true, value: at === "ended" });
     act(() => resultRef.current?.actions.togglePlay());
@@ -1231,7 +1235,7 @@ describe("PlayerProvider", () => {
     });
     setMediaState(2590, at === "credits" ? 2500 : 160);
     await act(async () => { window.dispatchEvent(new Event("pagehide")); });
-    if (at === "credits") {
+    if (at === "credits" || at === "window start") {
       expect(put).not.toHaveBeenCalled();
       return;
     }
