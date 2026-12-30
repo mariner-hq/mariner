@@ -2544,6 +2544,7 @@ export const deStrings: LocaleBundle = {
     actionFailed: "Etwas ist schiefgelaufen. Versuche es erneut",
     waitingForOthers: "Warten, bis jemand beitritt",
     back: "Zurück",
+    syncWarning: "Die Wiedergabe ist möglicherweise nicht mit der Party synchron.",
     streamFailed: "Der Stream ist fehlgeschlagen und die Party wurde beendet",
     backToItem: "Zurück zum Titel",
     startParty: "Zusammen schauen",

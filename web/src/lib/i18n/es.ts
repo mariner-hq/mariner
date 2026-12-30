@@ -2505,6 +2505,7 @@ export const esStrings: LocaleBundle = {
     actionFailed: "Algo salió mal; inténtalo de nuevo",
     waitingForOthers: "Esperando a que se una alguien",
     back: "Atrás",
+    syncWarning: "Es posible que la reproducción no esté sincronizada con la sesión.",
     streamFailed: "La transmisión falló y la sesión terminó",
     backToItem: "Volver al título",
     startParty: "Ver juntos",

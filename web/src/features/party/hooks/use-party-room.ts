@@ -41,6 +41,7 @@ export interface UsePartyRoomResult {
   /** "evicted" and "ended" are terminal — the stream is stopped. */
   status: PartyRoomStatus;
   endedReason: PartyEndReason | null;
+  retrySync: (() => void) | null;
 }
 
 /** Appends to the chat cache, bounded by the server ring's depth; reconnect
@@ -65,6 +66,7 @@ export function usePartyRoom(
   const { data: detail } = usePartyDetail(partyId);
   const [status, setStatus] = useState<PartyRoomStatus>("connecting");
   const [endedReason, setEndedReason] = useState<PartyEndReason | null>(null);
+  const [retrySync, setRetrySync] = useState<(() => void) | null>(null);
 
   const myUserId = me?.id ?? "";
   // A detail fetch succeeds for any viewer, so only a seat makes the
@@ -89,6 +91,7 @@ export function usePartyRoom(
   const recovery = useRef<AbortController | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const invalidateRefresh = useCallback(() => {
+    setRetrySync(null);
     recovery.current?.abort();
     recovery.current = null;
     clearTimeout(retryTimer.current);
@@ -169,6 +172,10 @@ export function usePartyRoom(
           const delay = RECOVERY_DELAYS_MS.at(retries);
           if (delay !== undefined) {
             retryTimer.current = setTimeout(() => attempt(signal, retries + 1), delay);
+          } else {
+            setRetrySync(() => () => {
+              if (!signal.aborted) reconcile();
+            });
           }
           return;
         }
@@ -215,5 +222,5 @@ export function usePartyRoom(
     };
   }, [partyId, subscribed, refreshDetail, invalidateRefresh, myUserId, queryClient]);
 
-  return { status: effectiveStatus, endedReason };
+  return { status: effectiveStatus, endedReason, retrySync: subscribed ? retrySync : null };
 }

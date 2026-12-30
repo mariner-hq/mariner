@@ -150,26 +150,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute image tags
-        id: tags
-        run: |
-          COMMIT_SHA=$(git rev-parse --short HEAD)
-          BASE_IMAGE="${{ env.IMAGE }}"
-
-          TAGS="$BASE_IMAGE:$COMMIT_SHA"
-
-          # On a semver tag (vX.Y.Z) also publish the version consumers pin,
-          # without the leading v: :0.1.0.
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-            TAGS="$TAGS,$BASE_IMAGE:$VERSION"
-            if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              TAGS="$TAGS,$BASE_IMAGE:latest"
-            fi
-          fi
-
-          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
-
       - name: Download digests
         uses: actions/download-artifact@v8
         with:
@@ -179,8 +159,6 @@ jobs:
 
       - name: Create multi-arch manifest
         id: merge
-        env:
-          TAGS: ${{ steps.tags.outputs.tags }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -192,11 +170,12 @@ jobs:
             echo "expected 2 architecture digests, got ${#sources[@]}" >&2
             exit 1
           fi
-          IFS=',' read -ra tags <<< "$TAGS"
-          tag_args=()
-          for tag in "${tags[@]}"; do tag_args+=(-t "$tag"); done
-          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
-          digest="$(docker buildx imagetools inspect "${tags[0]}" --format '{{.Manifest.Digest}}')"
+          tag_args=(-t "$IMAGE:$(git rev-parse --short HEAD)")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag_args+=(-t "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          fi
+          docker buildx imagetools create --metadata-file index.json "${tag_args[@]}" "${sources[@]}"
+          digest=$(jq -er '."containerimage.descriptor".digest | select(test("^sha256:[0-9a-f]{64}$"))' index.json)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Verify multi-arch manifest
@@ -471,6 +450,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # create/append the GitHub release
+      packages: write # promote the verified manifest
       id-token: write # keyless blob signatures
     steps:
       - uses: actions/checkout@v7
@@ -523,21 +503,38 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${VERSION#v}"
-          rm -f SHA256SUMS.txt ./*.tar.gz.sha256
           files=(mariner-v"${VERSION}"-*.tar.gz)
           if [ "${#files[@]}" -ne 6 ] || [ ! -e "${files[0]}" ]; then
             echo "expected 6 binary tarballs for v${VERSION}, found ${#files[@]}" >&2
             exit 1
           fi
-          printf '%s\n' "${files[@]}" | sort
-          for file in "${files[@]}"; do
-            sha256sum "$file" > "$file.sha256"
-          done
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
+          bash "$GITHUB_WORKSPACE/scripts/verify-release-binaries.sh" "${files[@]}"
           for file in "${files[@]}" SHA256SUMS.txt; do
             cosign sign-blob --yes --bundle "$file.bundle" "$file"
           done
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote verified image digest
+        env:
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF#refs/tags/v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          tags=(-t "$IMAGE:$version")
+          if [[ "$version" != *-* ]]; then
+            tags+=(-t "$IMAGE:latest")
+          fi
+          docker buildx imagetools create --prefer-index=false --metadata-file promoted.json \
+            "${tags[@]}" "$IMAGE@$DIGEST"
+          jq -e --arg digest "$DIGEST" '."containerimage.descriptor".digest == $digest' promoted.json
 
       - name: Publish release notes + assets
         env:

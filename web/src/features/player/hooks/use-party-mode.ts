@@ -50,6 +50,7 @@ export interface PartyModeController {
   seats: PartySeat[];
   /** Set when the seat is gone or the room failed — show rejoin copy, not retry. */
   failureMessage: string | null;
+  retrySync: (() => void) | null;
   /** The server-composed title the lobby and nav use, so titles cannot diverge. */
   itemTitle: string | null;
   controlPending: boolean;
@@ -82,7 +83,7 @@ export function usePartyMode({
   // usePartyDetail stays keyed to the raw partyId so the mismatch can be proven.
   const roomId = partyId.length > 0 && !itemMismatch ? partyId : "";
   const active = roomId.length > 0;
-  const { status, endedReason } = usePartyRoom(roomId);
+  const { status, endedReason, retrySync } = usePartyRoom(roomId);
   const control = usePartyControl();
 
   const transport = active ? (detail?.transport ?? null) : null;
@@ -226,6 +227,7 @@ export function usePartyMode({
     pausedBy,
     seats,
     failureMessage,
+    retrySync,
     itemTitle: detail?.item_title ?? null,
     controlPending: control.isPending,
     session,

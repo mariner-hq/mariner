@@ -185,6 +185,7 @@ export interface PlayerPartyState {
   /** Terminal-room copy (evicted / stream_failed): the failure overlay replaces
    *  the generic retry with back-to-title. Null = healthy. */
   failureMessage: string | null;
+  retrySync: (() => void) | null;
   /** The server-composed label the lobby and nav also use, so the player can
    *  never read differently from the lobby beside it. */
   itemTitle: string | null;

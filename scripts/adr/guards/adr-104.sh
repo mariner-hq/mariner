@@ -60,4 +60,35 @@ done
 grep -q 'expected 6 binary tarballs' "$PUBLISH" || fail "release must require all six binary tarballs"
 grep -q 'cosign sign-blob --yes --bundle "$file.bundle" "$file"' "$PUBLISH" || fail "binary tarballs and checksums must be signed"
 
+# Promotion consumes the merge output only after the release gates.
+for action in setup-buildx login; do
+  sed -n '/^  release:$/,$p' "$PUBLISH" | grep -Eq "uses: docker/$action-action@[0-9a-f]{40} # v[0-9.]+" ||
+    fail "pin the release $action action to a full commit SHA"
+done
+grep -Fq 'needs: [build-and-push, image-scan, sbom, sign-image, binaries]' "$PUBLISH" || fail "release prerequisites missing"
+grep -Fq 'create --metadata-file index.json' "$PUBLISH" || fail "capture the manifest digest at creation"
+awk '
+  /^  release:$/ { release = 1 }
+  release && /verify-release-binaries.sh/ { verified = 1 }
+  release && /cosign sign-blob .*file.bundle/ { if (!verified) exit 1; signed = 1 }
+  /:latest|\$IMAGE:\$version/ && !/^#/ && !signed { exit 1 }
+  signed && index($0, "\"${tags[@]}\" \"$IMAGE@$DIGEST\"") { promoted = 1 }
+  END { if (!promoted) exit 1 }
+' "$PUBLISH" || fail "promote by digest only after verifying and signing release artifacts"
+
+# Exercise the same producer checksum check used before signing.
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+check="$PWD/scripts/verify-release-binaries.sh"
+(
+  cd "$fixture"
+  touch binary.tar.gz
+  echo 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  binary.tar.gz' > binary.tar.gz.sha256
+  bash "$check" binary.tar.gz >/dev/null
+  echo damaged >> binary.tar.gz
+  if bash "$check" binary.tar.gz >/dev/null 2>&1; then
+    fail "damaged binary passed release verification"
+  fi
+)
+
 ok "SBOM, CVE gate, keyless signing, secret/SAST scans, six-target binaries wired; multi-arch amd64 + native arm64"

@@ -2378,6 +2378,7 @@ export const enStrings = {
     actionFailed: "Something went wrong. Try again",
     waitingForOthers: "Waiting for someone to join",
     back: "Back",
+    syncWarning: "Playback may be out of sync with the party.",
     streamFailed: "The stream failed and the party ended",
     backToItem: "Back to the title",
     startParty: "Watch together",

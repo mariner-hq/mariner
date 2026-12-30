@@ -2331,6 +2331,7 @@ export const ptStrings: LocaleBundle = {
     actionFailed: "Algo deu errado. Tente novamente",
     waitingForOthers: "Aguardando alguém entrar",
     back: "Voltar",
+    syncWarning: "A reprodução pode estar fora de sincronia com a sessão.",
     streamFailed: "A transmissão falhou e a sessão terminou",
     backToItem: "Voltar ao título",
     startParty: "Assistir juntos",

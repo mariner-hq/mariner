@@ -2524,6 +2524,7 @@ export const frStrings: LocaleBundle = {
     actionFailed: "Une erreur est survenue. Réessayez",
     waitingForOthers: "En attente de quelqu'un pour rejoindre",
     back: "Retour",
+    syncWarning: "La lecture est peut-être désynchronisée de la séance.",
     streamFailed: "Le flux a échoué et la séance est terminée",
     backToItem: "Retour au titre",
     startParty: "Regarder ensemble",
