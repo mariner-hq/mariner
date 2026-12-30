@@ -4,7 +4,7 @@
 //! metadata in memory; no database I/O happens here, and `ScannerService` is the
 //! only entry point.
 
-use crate::scanner::service::{ScanIssue, ScanReport};
+use crate::scanner::service::{ScanError, ScanIssue, ScanReport};
 use mariner_db::models::LibraryType;
 use mariner_naming::parse_season_from_dir;
 use std::collections::HashSet;
@@ -42,11 +42,45 @@ fn is_hidden(file_name: &std::ffi::OsStr) -> bool {
     file_name.to_string_lossy().starts_with('.')
 }
 
-fn record_issue(report: &mut ScanReport, path: &Path, message: String) {
-    report.issues.push(ScanIssue {
-        path: path.to_string_lossy().to_string(),
-        message,
-    });
+/// A failed iteration can hide unnamed children. A fully enumerated child
+/// directory still proves absence within its own subtree.
+#[derive(Default)]
+pub(super) struct Coverage {
+    pub seen: HashSet<String>,
+    incomplete: HashSet<PathBuf>,
+    enumerated: HashSet<PathBuf>,
+}
+
+impl Coverage {
+    pub fn uncertain(&self, path: &str) -> bool {
+        if self.incomplete.is_empty() || self.seen.contains(path) {
+            return false;
+        }
+        for ancestor in Path::new(path).ancestors() {
+            if self.incomplete.contains(ancestor) {
+                return true;
+            }
+            if self.enumerated.contains(ancestor) {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn issue(&mut self, report: &mut ScanReport, path: &Path, message: String) {
+        self.incomplete.insert(path.to_owned());
+        report.issues.push(ScanIssue {
+            path: path.to_string_lossy().to_string(),
+            message: format!("partial scan: {message}"),
+        });
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) enum WalkFault {
+    Directory(PathBuf),
+    Entry(PathBuf),
 }
 // Two-phase types.
 /// Minimal metadata buffered during the walk, then processed in bulk.
@@ -66,7 +100,9 @@ pub(crate) struct WalkDirectoryParams<'a> {
     pub(crate) root: &'a Path,
     pub(crate) extensions: &'static [&'static str],
     pub(crate) scanned_files: &'a mut Vec<ScannedFile>,
-    pub(crate) seen: &'a mut HashSet<String>,
+    pub(super) coverage: &'a mut Coverage,
+    #[cfg(test)]
+    pub(super) fault: Option<&'a WalkFault>,
     pub(crate) report: &'a mut ScanReport,
     /// TV libraries enforce the show/season shape: below the root only
     /// `Show/Season N/…` is descended.
@@ -80,7 +116,7 @@ pub(crate) struct WalkDirectoryParams<'a> {
 /// Iterative DFS over the filesystem tree; a `Vec` stack avoids boxing recursive
 /// async futures. Only symlinked directories are canonicalised — realpath costs a
 /// stat per path component, which is painful over network filesystems.
-pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
+pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) -> Result<(), ScanError> {
     let mut visited: HashSet<PathBuf> = HashSet::new();
     // Each stack entry carries its depth below the root (0 = the root itself);
     // the TV show/season shape is depth-relative.
@@ -88,19 +124,38 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
 
     while let Some((dir, depth)) = stack.pop() {
         if params.cancel.load(Ordering::Relaxed) {
-            return;
+            return Ok(());
         }
         // Only symlinks need a canonical path: lstat is far cheaper than realpath.
-        let is_symlink = tokio::fs::symlink_metadata(&dir)
-            .await
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
+        let is_symlink = match tokio::fs::symlink_metadata(&dir).await {
+            Ok(m) => m.file_type().is_symlink(),
+            Err(e) if depth == 0 => {
+                return Err(ScanError::FsError(format!(
+                    "cannot inspect library root {}: {e}",
+                    dir.display()
+                )));
+            }
+            Err(e) => {
+                params.coverage.issue(
+                    params.report,
+                    &dir,
+                    format!("cannot inspect directory: {e}"),
+                );
+                continue;
+            }
+        };
 
         let loop_key = if is_symlink {
             match tokio::fs::canonicalize(&dir).await {
                 Ok(c) => c,
+                Err(e) if depth == 0 => {
+                    return Err(ScanError::FsError(format!(
+                        "cannot resolve library root {}: {e}",
+                        dir.display()
+                    )));
+                }
                 Err(e) => {
-                    record_issue(
+                    params.coverage.issue(
                         params.report,
                         &dir,
                         format!("cannot resolve symlink: {}", e),
@@ -117,23 +172,70 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
             continue;
         }
 
-        let mut entries = match tokio::fs::read_dir(&dir).await {
+        let opened = tokio::fs::read_dir(&dir).await;
+        #[cfg(test)]
+        let opened = match params.fault {
+            Some(WalkFault::Directory(path)) if *path == dir => {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+            _ => opened,
+        };
+        let mut entries = match opened {
             Ok(entries) => entries,
+            Err(e) if depth == 0 => {
+                return Err(ScanError::FsError(format!(
+                    "cannot read library root {}: {e}",
+                    dir.display()
+                )));
+            }
             Err(e) => {
-                record_issue(params.report, &dir, format!("cannot read directory: {}", e));
+                params
+                    .coverage
+                    .issue(params.report, &dir, format!("cannot read directory: {}", e));
                 continue;
             }
         };
 
+        let mut read_any = false;
+        let mut entry_failed = false;
         loop {
             if params.cancel.load(Ordering::Relaxed) {
-                return;
+                return Ok(());
             }
-            let entry = match entries.next_entry().await {
-                Ok(Some(e)) => e,
-                Ok(None) => break,
+            let next = entries.next_entry().await;
+            #[cfg(test)]
+            let next = match (&next, params.fault) {
+                (Ok(Some(entry)), Some(WalkFault::Entry(path))) if entry.path() == *path => {
+                    Err(std::io::Error::other("entry unavailable"))
+                }
+                _ => next,
+            };
+            let entry = match next {
+                Ok(Some(e)) => {
+                    read_any = true;
+                    entry_failed = false;
+                    e
+                }
+                Ok(None) => {
+                    // Parents are fully processed before any children. Only
+                    // retain exceptions to an already known coverage gap.
+                    if !params.coverage.incomplete.is_empty() {
+                        params.coverage.enumerated.insert(dir);
+                    }
+                    break;
+                }
                 Err(e) => {
-                    record_issue(params.report, &dir, format!("error reading entry: {}", e));
+                    params.coverage.issue(
+                        params.report,
+                        &dir,
+                        format!("error reading entry: {}", e),
+                    );
+                    // A broken directory stream may return the same error
+                    // forever. Retry once to allow a single bad entry.
+                    if entry_failed {
+                        break;
+                    }
+                    entry_failed = true;
                     continue;
                 }
             };
@@ -144,14 +246,21 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
                 stack: &mut stack,
                 extensions: params.extensions,
                 scanned_files: params.scanned_files,
-                seen: params.seen,
+                coverage: params.coverage,
                 report: params.report,
                 tv_layout: params.tv_layout,
                 on_file_found: params.on_file_found.as_mut(),
             })
             .await;
         }
+        if depth == 0 && !read_any && entry_failed {
+            return Err(ScanError::FsError(format!(
+                "could not enumerate library root {}",
+                params.root.display()
+            )));
+        }
     }
+    Ok(())
 }
 
 /// Bundled parameters for [`handle_entry`].
@@ -161,7 +270,7 @@ struct HandleEntryParams<'a> {
     stack: &'a mut Vec<(PathBuf, usize)>,
     extensions: &'a [&'a str],
     scanned_files: &'a mut Vec<ScannedFile>,
-    seen: &'a mut HashSet<String>,
+    coverage: &'a mut Coverage,
     report: &'a mut ScanReport,
     tv_layout: bool,
     on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
@@ -179,7 +288,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     let file_type = match params.entry.file_type().await {
         Ok(ft) => ft,
         Err(e) => {
-            record_issue(
+            params.coverage.issue(
                 params.report,
                 &params.entry.path(),
                 format!("cannot determine file type: {}", e),
@@ -192,18 +301,21 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
 
     // DirEntry::file_type does not follow symlinks, so resolve through the async
     // metadata call — sync Path::is_dir can block on network filesystems.
-    let is_dir = if file_type.is_dir() {
-        true
-    } else if file_type.is_symlink() {
-        tokio::fs::metadata(&path)
-            .await
-            .map(|m| m.is_dir())
-            .unwrap_or(false)
+    let target_type = if file_type.is_symlink() {
+        match tokio::fs::metadata(&path).await {
+            Ok(metadata) => metadata.file_type(),
+            Err(e) => {
+                params
+                    .coverage
+                    .issue(params.report, &path, format!("cannot inspect symlink: {e}"));
+                return;
+            }
+        }
     } else {
-        false
+        file_type
     };
 
-    if is_dir {
+    if target_type.is_dir() {
         // A non-season dir below a show (Featurettes, Deleted Scenes, …) is never
         // descended: its content is not episodes and must not scaffold a fake show.
         if params.tv_layout
@@ -216,19 +328,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
         return;
     }
 
-    // Broken symlinks, device nodes, etc. are skipped.
-    let is_file = if file_type.is_file() {
-        true
-    } else if file_type.is_symlink() {
-        tokio::fs::metadata(&path)
-            .await
-            .map(|m| m.is_file())
-            .unwrap_or(false)
-    } else {
-        false
-    };
-
-    if !is_file {
+    if !target_type.is_file() {
         return;
     }
 
@@ -240,7 +340,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
         entry_metadata: entry_metadata.as_ref(),
         extensions: params.extensions,
         scanned_files: params.scanned_files,
-        seen: params.seen,
+        coverage: params.coverage,
         report: params.report,
         on_file_found: params.on_file_found.as_deref_mut(),
     })
@@ -253,7 +353,7 @@ struct HandleFileParams<'a, 'b> {
     entry_metadata: Option<&'b std::fs::Metadata>,
     extensions: &'a [&'a str],
     scanned_files: &'a mut Vec<ScannedFile>,
-    seen: &'a mut HashSet<String>,
+    coverage: &'a mut Coverage,
     report: &'a mut ScanReport,
     on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
 }
@@ -272,9 +372,6 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
     }
 
     let db_path = params.path.to_string_lossy().to_string();
-    // Clone: `HashSet::insert` takes ownership, but `db_path` is also moved into
-    // `ScannedFile`. ~2 MB on a 10k-file scan — acceptable at this throughput.
-    params.seen.insert(db_path.clone());
 
     let metadata = match params.entry_metadata {
         // Clone: the result borrows the readdir buffer; `Metadata` is ~96 bytes.
@@ -282,7 +379,7 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
         None => match tokio::fs::metadata(params.path).await {
             Ok(m) => m,
             Err(e) => {
-                record_issue(
+                params.coverage.issue(
                     params.report,
                     params.path,
                     format!("cannot read metadata: {}", e),
@@ -298,7 +395,7 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
         Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => d.as_secs() as i64,
             Err(e) => {
-                record_issue(
+                params.coverage.issue(
                     params.report,
                     params.path,
                     format!("cannot convert modification time: {}", e),
@@ -307,7 +404,7 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
             }
         },
         Err(e) => {
-            record_issue(
+            params.coverage.issue(
                 params.report,
                 params.path,
                 format!("cannot read modification time: {}", e),
@@ -316,6 +413,8 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
         }
     };
 
+    // Both the presence index and buffered file own the path.
+    params.coverage.seen.insert(db_path.clone());
     params.scanned_files.push(ScannedFile {
         db_path,
         size,

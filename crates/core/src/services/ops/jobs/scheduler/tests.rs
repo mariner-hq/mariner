@@ -1,6 +1,6 @@
 //! Scheduler + job-catalog tests.
 
-use super::builtins::{db_maintenance_job, session_cleanup_job};
+use super::builtins::{db_maintenance_job, restore_cleanup_job, session_cleanup_job};
 use super::engine::{next_daily, validate_schedule};
 use super::{SchedulerService, next_run_after};
 use crate::ScheduledTaskId;
@@ -17,6 +17,33 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+
+#[tokio::test]
+async fn restore_cleanup_leaves_authorizations_and_recovery_evidence_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let token = uuid::Uuid::new_v4();
+    let claim = dir.join(format!("restore.consumed.{token}"));
+    std::fs::write(&claim, "spent").unwrap();
+    let keep = [
+        "restore.pending",
+        "restore.quarantined.legacy",
+        "movie.db",
+        "movie.db-wal",
+        "movie.db-wal.restore-old",
+        "restore.consumed.unknown",
+    ];
+    for file in keep {
+        std::fs::write(dir.join(file), "keep").unwrap();
+    }
+    let task = restore_cleanup_job(dir.join("movie.db"), dir.to_owned());
+    task.run(ctx(0)).await.unwrap();
+    task.run(ctx(1)).await.unwrap();
+    assert!(!claim.exists());
+    for file in keep {
+        assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"keep");
+    }
+}
 
 fn ctx(now: i64) -> JobContext {
     JobContext {

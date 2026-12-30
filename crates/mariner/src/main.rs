@@ -168,12 +168,15 @@ async fn run() {
 
     tracing::info!("Mariner starting");
 
-    // A pending restore must replace the DB file before any connection opens; on
-    // failure the existing DB is kept and the hook returns `None`.
-    let restored_backup_id = mariner_core::services::apply_pending_restore(
+    // Resolve restore authority before migrations or application writes.
+    let restored_backup_id = mariner_core::services::backup::try_apply_pending_restore(
         &config.database.path,
         &config.database.backups_dir,
-    );
+    ).unwrap_or_else(|e| {
+        tracing::error!(database = ?config.database.path, backups = ?config.database.backups_dir,
+            "unsafe to open database: {e}; preserve the database, sidecars and restore files, check permissions and verify recovery state before restarting");
+        std::process::exit(1);
+    });
 
     // Bootstrap pool: migrations must run before persisted admin overrides can
     // be read, but pool sizes/timeouts are themselves overridable, so open a
@@ -1085,7 +1088,10 @@ async fn run() {
                 )
                 .with_provider_max_age_days(config.metadata_refresh.provider_max_age_days())
                 .with_write_actor(write_actor_handle.clone()),
-                db: DbMaintenance::new(write_actor_handle.clone()),
+                db: DbMaintenance::new(write_actor_handle.clone()).with_restore_cleanup(
+                    config.database.path.clone(),
+                    config.database.backups_dir.clone(),
+                ),
                 subtitles: config
                     .subtitles
                     .pre_extract

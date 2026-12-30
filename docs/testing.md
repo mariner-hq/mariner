@@ -87,8 +87,9 @@ migration ledger and schema object counts match the checked-in snapshot, core
 table counts match the backup, and the post-backup mutation was rolled back.
 `scripts/release.sh` calls it as part of the host smoke tests before artifacts
 are produced; `--skip-smoke` is the only way to skip it. Restore staging uses a
-temp sibling plus atomic rename, so a failed/interrupted restore leaves the
-live DB intact and the marker retryable (covered by unit tests in
+temp sibling plus atomic rename. The one-use authorization is consumed before
+copying; tests verify newer progress survives two restarts after copy, rename
+or cleanup errors and that explicit rescheduling works (covered in
 `crates/core/src/services/ops/backup.rs`; failed/interrupted migrations are
 covered in `crates/db/src/db.rs`).
 

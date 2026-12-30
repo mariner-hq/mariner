@@ -36,17 +36,22 @@ pub struct JobDeps {
 
 /// Assemble every built-in job. The one place a new job is registered.
 pub fn builtin_jobs(deps: JobDeps, queue_max_concurrent: usize) -> Vec<Arc<dyn JobExecutor>> {
+    let mut db = deps.db;
+    let restore_paths = db.restore_paths.take();
     let mut jobs = vec![
         scan_job(deps.scanner),
         image_maintenance_job(deps.images),
         activity_prune_job(deps.activity_feed),
         session_cleanup_job(deps.auth),
-        db_maintenance_job(deps.db),
+        db_maintenance_job(db),
         downloads_cleanup_job(deps.downloads.clone()),
         download_transcode_job(deps.downloads),
         hls_cleanup_job(deps.hls),
         remux_cleanup_job(deps.remux),
     ];
+    if let Some((db, dir)) = restore_paths {
+        jobs.push(restore_cleanup_job(db, dir));
+    }
     if let Some(subtitles) = deps.subtitles {
         jobs.push(warm_subtitles_job(subtitles));
     }
@@ -238,6 +243,30 @@ pub(super) fn download_transcode_job(downloads: DownloadService) -> Arc<dyn JobE
         async move { downloads.run_job(ctx).await }
     })
     .executor()
+}
+
+pub(super) fn restore_cleanup_job(
+    db: std::path::PathBuf,
+    dir: std::path::PathBuf,
+) -> Arc<dyn JobExecutor> {
+    Job::new("cleanup_restore", "Restore temporary file cleanup")
+        .interval(1800)
+        .on(move |_ctx| {
+            // Each blocking run owns its paths independently of the catalog.
+            let (db, dir) = (db.clone(), dir.clone());
+            async move {
+                let count = tokio::task::spawn_blocking(move || {
+                    crate::services::backup::cleanup_restores(&db, &dir)
+                })
+                .await
+                .map_err(|e| JobError::new(e.to_string()))?
+                .map_err(|e| JobError::new(e.to_string()))?;
+                Ok(JobOutcome {
+                    summary: Some(format!("cleaned {count} restore attempts")),
+                })
+            }
+        })
+        .executor()
 }
 
 pub(super) fn downloads_cleanup_job(downloads: DownloadService) -> Arc<dyn JobExecutor> {

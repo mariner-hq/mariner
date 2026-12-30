@@ -172,9 +172,14 @@ schema-snapshot comment line; the migration runner reconciles that exact
 comment-only checksum difference on boot so those installations upgrade forward
 instead of failing with `VersionMismatch`. Checked-in synthetic fixtures from
 every released tag are exercised by the scoped upgrade gate. Backup
-restore (`apply_pending_restore`) stages the backup to a sibling temp file and
-atomically renames it over the live database; a failed staged restore leaves
-the existing DB intact and the marker retryable.
+restore (`try_apply_pending_restore`) consumes a one-use request before any
+copy. Scheduling atomically replaces `restore.pending`; legacy requests are
+quarantined for explicit reauthorization. SQLite checkpoints the live DB before
+the validated sibling copy replaces it atomically. Failed attempts require a
+fresh admin request. Startup stops if the request cannot be disarmed or old
+detached SQLite sidecars have uncertain ownership. The `cleanup_restore` task
+retries cleanup every 30 minutes using consumed request IDs, independently of
+restore authorization. It leaves snapshots and recovery evidence alone.
 
 ```mermaid
 erDiagram
@@ -1646,7 +1651,7 @@ flowchart TD
         COMPARE --> CHANGED[to_update Vec]
         COMPARE --> REAPP[reappeared_ids Vec]
         COMPARE --> SKIPPED[files_skipped++]
-        COMPARE --> MISSING[Compute missing = preloaded − seen]
+        COMPARE --> MISSING[Compute missing = preloaded − seen − uncertain]
         NEW --> BATCH[insert_batch<br/>single transaction]
         CHANGED --> BATCH2[update_size_mtime_batch]
         REAPP --> BATCH3[clear_missing_batch]
@@ -1658,6 +1663,13 @@ flowchart TD
     BATCH3 --> REPORT
     BATCH4 --> REPORT
 ```
+
+**Partial scans:** an unreadable root fails before reconciliation. Directory
+and entry errors record partial coverage in the scan report. The walker tracks
+unresolved paths in memory; a fully enumerated child can still prove removals
+when its parent listing was incomplete. Uncertain items keep their missing
+status and episode slots. Imports matching a possible move from an unreadable
+path are deferred until a later scan can establish absence.
 
 **Performance characteristics (measured on real hardware):**
 - 6 193 files scanned in 48 ms (127k files/sec) -- cold start
