@@ -50,6 +50,7 @@ export function playbackWriter(
   const resumedBoundaries: typeof boundaries = [];
   let pending: PositionSample | undefined;
   let uncertain: Command | undefined;
+  const hasQueuedWork = () => !fenced && Boolean(uncertain || pending || boundaries.length);
 
   function nextCommand(): Command | undefined {
     if (uncertain) return uncertain;
@@ -112,12 +113,16 @@ export function playbackWriter(
           (ack.revision === revision + 1 || (body.launch_id && ack.revision > revision)) && ack.state
         ) {
           revision = ack.revision;
-          if (ack.state.completed && boundaries[0]?.generation === commandGeneration) boundaries.shift();
+          if (ack.state.completed) {
+            for (const queue of [boundaries, resumedBoundaries]) {
+              if (queue[0]?.generation === commandGeneration) queue.shift();
+            }
+          }
           // A restart while this command was in flight owns the pending
           // sample. Only the finishing generation's own tail is obsolete.
           replay = ack.state.completed && commandGeneration !== generation;
           completed = ack.state.completed && !replay;
-          if (completed) pending = undefined;
+          if (completed) pending = resumedSample = undefined;
         } else {
           fenced = true;
         }
@@ -133,7 +138,7 @@ export function playbackWriter(
 
   function retry() {
     if (renewal) return renewal;
-    if (!running && !fenced && (uncertain || pending || boundaries.length)) running = drain();
+    if (!running && hasQueuedWork()) running = drain();
     return running ?? Promise.resolve();
   }
 
@@ -170,7 +175,7 @@ export function playbackWriter(
         resumedBoundaries.length = 0;
         resumedOffline = false;
         resumedSample = undefined;
-        if (!fenced && (pending || uncertain || boundaries.length)) return retry();
+        if (hasQueuedWork()) return retry();
         events?.settled();
       });
       renewal = task;
@@ -181,7 +186,7 @@ export function playbackWriter(
       else void retry();
     },
     retire: () => { retired = fenced = true; },
-    outstanding: () => Boolean(renewal) || (!fenced && Boolean(uncertain || pending || boundaries.length)),
+    outstanding: () => Boolean(renewal) || hasQueuedWork(),
     restart: (playing: boolean) => {
       if (saturated || (fenced && !renewal)) return;
       const sample = renewal ? resumedSample : pending;
@@ -207,13 +212,14 @@ export function playbackWriter(
       // Offline samples cannot use launch priority to cross a newer revision.
       // Keep any already-dispatched command immutable for receipt matching.
       if (!navigator.onLine) exactOnly = true;
-      if (renewal && !retired && !saturated && !completed && sample.durationSeconds > 0 && sample.positionSeconds > 0) {
+      if (retired || saturated || completed || ((replay || generation > 0) && !started) ||
+          !(sample.durationSeconds > 0) || !(sample.positionSeconds > 0)) return;
+      if (renewal) {
         if (!navigator.onLine) resumedOffline = true;
         resumedSample = sample;
         return;
       }
-      if (fenced || saturated || completed || ((replay || generation > 0) && !started) || !(sample.durationSeconds > 0) ||
-          !(sample.positionSeconds > 0)) return;
+      if (fenced) return;
       pending = sample;
       void retry();
     },

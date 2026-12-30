@@ -19,12 +19,33 @@ describe("playbackWriter", () => {
     writer.begin();
     writer.mutate(sample(100));
     writer.restart(false);
+    writer.mutate(sample(99)); // late pause from the previous element
     await writer.retry();
     expect(send).toHaveBeenCalledOnce();
     writer.begin();
     writer.mutate(sample(12));
     await writer.retry();
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", base_revision: 1 }));
+  });
+
+  it("drops the renewed tail when the preceding pause credits the same viewing", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(96, 1);
+    }).mockResolvedValueOnce(accepted(6, 2));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(96));
+    writer.resume(async () => ({ ...snapshot(), launch_id: "renewed" }));
+    writer.mutate(sample(99));
+    writer.restart(true);
+    writer.mutate(sample(6));
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "replay", position_seconds: 6, base_revision: 1 }));
   });
 
   it.each([1, 2])("keeps an offline checkpoint exact when renewal returns revision %i", async (revision) => {
