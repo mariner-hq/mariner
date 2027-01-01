@@ -3,10 +3,15 @@
 use super::*;
 use crate::LibraryType;
 use crate::events::DomainEvent;
+use crate::parental::ContentRestriction;
+use crate::services::SubtitleService;
 use crate::services::{CancelToken, JobContext, JobOrigin, ProgressReporter};
 use crate::test_support::{
     TestDb, insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db,
 };
+use crate::{DownloadId, ItemId, JobId, UserId};
+use mariner_db::models::download::{self, NewDownload};
+use mariner_db::models::media_item;
 use mariner_db::models::media_metadata::NewMediaMetadata;
 
 async fn seed_item(db: &TestDb, name: &str, rating: Option<&str>) -> (ItemId, tempfile::TempDir) {
