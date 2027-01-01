@@ -33,7 +33,7 @@ per-step timeouts. Tempdirs (and the fake children in them) are cleaned up by
 the scenario itself.
 
 **Last recorded run (2027-01-01):** `cargo test -p mariner-chaos --test scenarios -- --ignored --test-threads=1`,
-all seven scenarios passed (`7 passed; 0 failed; finished in 4.73s`). The full
+all seven scenarios passed (`7 passed; 0 failed; finished in 4.49s`). The full
 log is a local run artifact; the scenario names and assertions above are the
 checked-in record.
 
@@ -49,7 +49,9 @@ checked-in record.
 | 6 | `twenty_disconnects_no_leak` | 20 direct-transcode response streams are dropped at once | all 20 fake producers are killed, every pid is reaped, the process fd count returns to its baseline (tolerance ±2), and no extra tasks survive |
 | 7 | `direct_reader_lifecycle` | a 2 MiB fake direct transcode with one permit; unpolled, dropped, shut down, or slowly drained | child reaped and next request admitted within 3.5 s (stop policy + 500 ms scheduling allowance), plus 1 s stall deadline for the connected reader; slow reader gets every byte across multiple deadlines |
 
-Scenario 7 times process disappearance and admission independently. Its shutdown
+Scenario 7 waits for eight queued chunks without reading the stream, then times
+process disappearance and admission independently. Disconnect and shutdown
+use a 30 s stall deadline so a watchdog cannot mask a failed stop. The shutdown
 probe shares the semaphore but has no shutdown coordinator: ordinary requests
 are rejected once shutdown begins. The body stays connected through both checks
 unless the scenario explicitly drops it. The slow control allows 30 s to drain.

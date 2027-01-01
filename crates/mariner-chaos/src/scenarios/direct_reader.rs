@@ -2,14 +2,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use mariner_core::FfmpegRunner;
 use mariner_core::services::TranscodeService;
 use mariner_core::shutdown::ShutdownCoordinator;
 
 use super::mp4_profile;
 use crate::fake_ffmpeg::{executable, write_script};
-use crate::util::{ensure, wait_for_pid_gone};
+use crate::util::{ensure, wait_for_pid_gone, wait_until};
 use crate::{ChaosError, ChaosResult};
 
 const STALL: Duration = Duration::from_secs(1);
@@ -56,8 +56,14 @@ async fn exercise(reader: Reader, bound: Duration) -> ChaosResult<()> {
     let coordinator = ShutdownCoordinator::new();
     // Both handles share the semaphore. Only the probe may request new work
     // after shutdown, when the normal handle refuses it before acquisition.
+    // A missing disconnect/shutdown handler must fail before either watchdog
+    // could rescue it.
+    let stall = match reader {
+        Reader::Disconnected | Reader::Shutdown => Duration::from_secs(30),
+        Reader::Stalled | Reader::Slow => STALL,
+    };
     let probe =
-        TranscodeService::new(Arc::new(runner)).with_streaming_limits(1, bound, STOP, STALL);
+        TranscodeService::new(Arc::new(runner)).with_streaming_limits(1, bound, STOP, stall);
     let service = probe.clone().with_shutdown(coordinator.clone());
     let profile = mp4_profile();
     let lease = service
@@ -67,14 +73,14 @@ async fn exercise(reader: Reader, bound: Duration) -> ChaosResult<()> {
     let pid = lease
         .pid()
         .ok_or_else(|| ChaosError::Contract("missing fake pid".into()))?;
-    let mut body = Some(
-        lease
-            .start_stream()
-            .await
-            .map_err(|e| ChaosError::Contract(e.to_string()))?,
-    );
-    // Let the queue and pipe fill. The finite source exceeds their combined capacity.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stream = lease
+        .start_stream()
+        .await
+        .map_err(|e| ChaosError::Contract(e.to_string()))?;
+    // Observe all eight data chunks without polling the body. The source
+    // exceeds the queue and pipe combined, so the producer cannot finish.
+    wait_until(STOP, || async { stream.size_hint().0 == 8 }).await?;
+    let mut body = Some(stream);
     let started = Instant::now();
     let drive = async {
         match reader {

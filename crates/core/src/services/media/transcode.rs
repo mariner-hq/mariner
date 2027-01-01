@@ -138,6 +138,11 @@ impl futures_util::Stream for TranscodeByteStream {
     ) -> std::task::Poll<Option<Self::Item>> {
         self.rx.poll_recv(cx)
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Already queued chunks are delivered even if the producer stops.
+        (self.rx.len(), None)
+    }
 }
 
 /// Owns one direct HTTP transcode for its whole lifetime: the child session,

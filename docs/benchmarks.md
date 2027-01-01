@@ -712,8 +712,8 @@ disappeared and lazy hls.js remained 187.09 kB gzip.
 
 With one direct slot and a 1 s injected stall duration the baseline still
 returned Busy after 4.7 s despite child exit. In the [chaos run](chaos.md),
-the next request acquired the slot at 902 ms and the child was observed gone
-at 905 ms, measured after allowing 100 ms for the queue to fill. Disconnect
+the next request acquired the slot at 981 ms and the child was observed gone
+at 991 ms, measured from observing the full queue. Disconnect
 and shutdown each admitted a follow-up within 1 ms; a slow reader received
 all 2 MiB. CI checks lifecycle and playback behavior independently of these
 machine-specific numbers.
