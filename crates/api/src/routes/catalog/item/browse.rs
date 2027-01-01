@@ -84,6 +84,8 @@ pub async fn browse_entries(
 }
 
 /// List the viewer's favorited media items for a compound query.
+/// The request must include a valid scope. A valid scope never narrows the
+/// result: the route always searches the viewer's favorites.
 ///
 /// Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes
 /// surface directly rather than rolling up into their show.
@@ -93,7 +95,7 @@ pub async fn browse_entries(
     request_body = BrowseRequest,
     responses(
         (status = 200, description = "Favorited items", body = PaginatedItemsResponse),
-        (status = 422, description = "Invalid filter or sort", body = ErrorBody),
+        (status = 422, description = "Invalid scope, filter, or sort", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "browse"
@@ -104,7 +106,7 @@ pub async fn browse_favorites(
     Json(request): Json<BrowseRequest>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let viewer = auth.viewer(&state.library_service).await?;
-    // The scope is fixed by the route; a client-supplied scope is ignored.
+    // Preserve v1 scope validation before applying the fixed favorites scope.
     let mut query = build_query(request)?;
     query.scope = BrowseScope::Favorites;
     let result = state
@@ -514,6 +516,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let invalid = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/browse/favorites",
+                &token,
+                serde_json::json!({"scope":{"kind":"library"}}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let another = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/browse/favorites",
+                &token,
+                serde_json::json!({"scope":{"kind":"library","id":LibraryId::new().to_string()}}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(another.status(), StatusCode::OK);
+        assert_eq!(body_json(another).await["items"][0]["title"], "Two");
 
         let body = serde_json::json!({
             "scope": { "kind": "favorites" },
