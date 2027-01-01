@@ -228,9 +228,14 @@ async fn find_all_visible_omits_artists_with_only_ungranted_tracks() {
     .await;
 
     let allowed = [granted.id.clone()];
-    let all = find_all_visible(&db.pool, None, Some(&allowed))
-        .await
-        .expect("find_all_visible");
+    let all = find_all_visible(
+        &db.pool,
+        None,
+        Some(&allowed),
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("find_all_visible");
     assert_eq!(all.len(), 1, "only the granted library's artist is listed");
     assert_eq!(all[0].id, visible);
 
@@ -258,10 +263,15 @@ async fn find_all_visible_includes_artist_after_the_library_is_granted() {
     // Granted nothing: the artist does not exist to this viewer.
     let no_grants: [LibraryId; 0] = [];
     assert!(
-        find_all_visible(&db.pool, None, Some(&no_grants))
-            .await
-            .expect("no grants")
-            .is_empty()
+        find_all_visible(
+            &db.pool,
+            None,
+            Some(&no_grants),
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("no grants")
+        .is_empty()
     );
     let err = find_by_id_visible(&db.pool, artist.clone(), None, Some(&no_grants))
         .await
@@ -270,9 +280,14 @@ async fn find_all_visible_includes_artist_after_the_library_is_granted() {
 
     // Granted the library: the artist appears and resolves by id.
     let allowed = [lib.id.clone()];
-    let visible = find_all_visible(&db.pool, None, Some(&allowed))
-        .await
-        .expect("granted");
+    let visible = find_all_visible(
+        &db.pool,
+        None,
+        Some(&allowed),
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("granted");
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, artist);
     assert!(
@@ -298,20 +313,30 @@ async fn find_all_visible_respects_the_content_ceiling() {
 
     // Unrestricted: the artist is visible.
     assert_eq!(
-        find_all_visible(&db.pool, None, Some(&allowed))
-            .await
-            .expect("unrestricted")
-            .len(),
+        find_all_visible(
+            &db.pool,
+            None,
+            Some(&allowed),
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("unrestricted")
+        .len(),
         1
     );
 
     // A PG-13 ceiling hides the R-rated-only artist, list and detail alike.
     let pg13 = ContentRestriction::from_max_rating("PG-13");
     assert!(
-        find_all_visible(&db.pool, Some(&pg13), Some(&allowed))
-            .await
-            .expect("restricted")
-            .is_empty(),
+        find_all_visible(
+            &db.pool,
+            Some(&pg13),
+            Some(&allowed),
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("restricted")
+        .is_empty(),
         "an artist whose only track exceeds the ceiling must not be listed"
     );
     let err = find_by_id_visible(&db.pool, artist, Some(&pg13), Some(&allowed))

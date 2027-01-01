@@ -133,6 +133,7 @@ describe("PeopleListPage", () => {
     await vi.waitFor(() => {
       expect(peopleMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ role: "actor", offset: 0 }),
+        { signal: expect.any(AbortSignal) },
       );
     });
   });

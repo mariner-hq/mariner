@@ -73,7 +73,7 @@ function AlbumContent({ id }: { id: string }) {
             <ErrorState title={strings.music.tracksUnavailable} action={<Button variant="outline" onClick={() => void tracks.refetch()}>{strings.error.retry}</Button>} />
           ) : tracks.isSuccess && tracks.total === 0 ? (
             <EmptyState title={strings.music.noTracks} />
-          ) : tracks.hasMore && <LoadMoreButton loading={tracks.isFetching} onLoadMore={tracks.loadMore} />}
+          ) : tracks.hasMore && <LoadMoreButton recovery={tracks.recovery} loading={tracks.isFetching} onLoadMore={tracks.loadMore} />}
         </section>
       </div>
     </div>

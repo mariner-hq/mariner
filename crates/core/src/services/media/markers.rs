@@ -527,11 +527,14 @@ impl MarkerAnalysisService {
     pub async fn failed_by_library(
         &self,
         library_id: LibraryId,
+        page: crate::PageWindow,
     ) -> Result<Vec<mariner_db::models::marker_analysis::FailedAnalysisRow>, MarkerServiceError>
     {
         Ok(
-            mariner_db::models::marker_analysis::find_failed_by_library_id(&self.pool, library_id)
-                .await?,
+            mariner_db::models::marker_analysis::find_failed_by_library_id(
+                &self.pool, library_id, page,
+            )
+            .await?,
         )
     }
 

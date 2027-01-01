@@ -57,15 +57,15 @@ export function usePeopleList(sort: string, roles: string[]) {
   return usePaginatedQuery<PersonResponse>({
     queryKey: personKeys.list(sort, roles),
     enabled: true,
-    pageSize: PEOPLE_PER_PAGE,
-    queryFn: async (offset) => {
+    identity: (person) => person.id,
+    queryFn: async (offset, _cursor, signal) => {
       const page = assertOk(
         await client.people.list.get({
           limit: PEOPLE_PER_PAGE,
           offset,
           ...peopleSortParams(sort),
           ...(roles.length > 0 ? { role: roles.join(",") } : {}),
-        }),
+        }, { signal }),
       );
       // The endpoint names its array `people`; the shared pager expects `items`.
       return { items: page.people, total: page.total, offset: page.offset };

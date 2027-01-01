@@ -91,7 +91,7 @@ pub async fn search_by_name_like(
          WHERE p.name LIKE '%' || ",
     );
     builder.push_bind(query);
-    builder.push(" || '%' ORDER BY cc.credit_count DESC, p.name ASC LIMIT ");
+    builder.push(" || '%' ORDER BY cc.credit_count DESC, p.name ASC, p.id ASC LIMIT ");
     builder.push_bind(cap);
 
     let rows: Vec<PersonWithCredits> = builder
@@ -136,7 +136,7 @@ pub async fn find_paginated_by_credit_count(
     push_role_filter(&mut builder, roles);
     builder.push(" ");
     builder.push(order_by(sort));
-    builder.push(" LIMIT ");
+    builder.push(", p.id ASC LIMIT ");
     builder.push_bind(limit);
     builder.push(" OFFSET ");
     builder.push_bind(offset);

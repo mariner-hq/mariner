@@ -23,7 +23,7 @@ export function GenrePage() {
   const filters = filterParams(search);
   const navigate = useNavigate();
   const { data: genre, isLoading: genreLoading } = useGenre(id);
-  const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
+  const { items, total, hasMore, loadMore, recovery, isLoading, isFetching, isError, refetch } =
     useBrowseEntries({ kind: "genre", id }, sort, filters);
 
   // Ambient backdrop echoes the first tagged item with art (never blank while any poster exists).
@@ -116,7 +116,7 @@ export function GenrePage() {
 
       {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

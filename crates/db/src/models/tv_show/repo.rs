@@ -25,17 +25,28 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Presentable shows, ordered by title and capped at `limit` — the related-shows
-/// row never transfers the whole show table.
-pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvShow>, ModelError> {
+/// Apply grants and presentation rules before taking the page and lookahead.
+pub async fn find_page(
+    pool: &SqlitePool,
+    library: Option<LibraryId>,
+    allowed: Option<&[LibraryId]>,
+    restriction: Option<&ContentRestriction>,
+    page: mariner_types::PageWindow,
+) -> Result<Vec<TvShow>, ModelError> {
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, library_id, title, provider_id, provider, \
              poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows ts WHERE 1 = 1",
     );
     push_metadata_present_show(&mut builder);
-    builder.push(" ORDER BY ts.title LIMIT ");
-    builder.push_bind(limit);
+    if let Some(id) = library {
+        builder.push(" AND ts.library_id = ").push_bind(id);
+    }
+    push_show_library_filter(&mut builder, allowed);
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ORDER BY ts.title, ts.id LIMIT ");
+    builder.push_bind(page.fetch_limit());
+    builder.push(" OFFSET ").push_bind(page.offset());
     builder
         .build_query_as::<TvShow>()
         .fetch_all(pool)

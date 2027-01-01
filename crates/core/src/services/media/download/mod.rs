@@ -652,16 +652,25 @@ impl DownloadService {
         user_id: UserId,
         restriction: Option<&ContentRestriction>,
         is_admin: bool,
+        page: crate::PageWindow,
     ) -> Result<Vec<DownloadWithJob>, DownloadServiceError> {
-        let rows = download::find_active_by_user(&self.pool, user_id.clone(), Self::now()).await?;
-        let visible = self
-            .filter_viewable(rows, &user_id, is_admin, restriction)
-            .await?;
+        let visible = download::find_active_by_user(
+            &self.pool,
+            user_id,
+            Self::now(),
+            is_admin,
+            restriction,
+            page,
+        )
+        .await?;
         self.attach_jobs(visible).await
     }
 
-    pub async fn list_all_admin(&self) -> Result<Vec<DownloadWithUser>, DownloadServiceError> {
-        Ok(download::list_all(&self.pool).await?)
+    pub async fn list_all_admin(
+        &self,
+        page: crate::PageWindow,
+    ) -> Result<Vec<DownloadWithUser>, DownloadServiceError> {
+        Ok(download::list_all(&self.pool, page).await?)
     }
 
     /// The route's authorization gate: `is_admin` bypasses ownership, but item
@@ -922,67 +931,6 @@ impl DownloadService {
                 download,
             })
             .collect())
-    }
-
-    async fn filter_viewable(
-        &self,
-        rows: Vec<Download>,
-        user_id: &UserId,
-        is_admin: bool,
-        restriction: Option<&ContentRestriction>,
-    ) -> Result<Vec<Download>, DownloadServiceError> {
-        if rows.is_empty() {
-            return Ok(rows);
-        }
-        let item_ids: Vec<ItemId> = rows.iter().map(|row| row.media_item_id.clone()).collect();
-        let library_by_item: std::collections::HashMap<ItemId, crate::LibraryId> =
-            media_item::find_by_ids(&self.pool, &item_ids)
-                .await
-                .map_err(DownloadServiceError::from)?
-                .into_iter()
-                .map(|item| (item.id.clone(), item.library_id))
-                .collect();
-        let granted = if is_admin {
-            None
-        } else {
-            Some(
-                access::granted_library_ids(&self.pool, user_id)
-                    .await
-                    .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?,
-            )
-        };
-        // One bulk rating query: this list is polled every 2–5 s while active.
-        let ratings = if restriction.is_some() {
-            Some(
-                media_item::find_restriction_ratings_bulk(&self.pool, &item_ids)
-                    .await
-                    .map_err(DownloadServiceError::from)?,
-            )
-        } else {
-            None
-        };
-        let mut visible = Vec::with_capacity(rows.len());
-        for row in rows {
-            let Some(library_id) = library_by_item.get(&row.media_item_id) else {
-                continue;
-            };
-            if let (Some(restriction), Some(ratings)) = (restriction, ratings.as_ref()) {
-                let allowed = ratings.get(&row.media_item_id).is_none_or(|ratings| {
-                    restriction.allows(ratings.item_rating.as_deref())
-                        && restriction.allows(ratings.show_rating.as_deref())
-                });
-                if !allowed {
-                    continue;
-                }
-            }
-            if let Some(granted) = &granted
-                && !granted.contains(library_id)
-            {
-                continue;
-            }
-            visible.push(row);
-        }
-        Ok(visible)
     }
 
     async fn item_access_allowed(

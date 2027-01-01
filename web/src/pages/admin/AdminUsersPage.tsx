@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
-import { useAdminUsers, useDeleteUser, useLastActiveByUser } from "@/hooks/use-admin-users";
+import { useAdminUsers, useDeleteUser } from "@/hooks/use-admin-users";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { profileKindLabel } from "@/features/profile/lib/kind-label";
@@ -24,7 +24,6 @@ type UserResponse = components["schemas"]["UserResponse"];
 export function AdminUsersPage() {
   const { data: users = [], isPending, isError, refetch } = useAdminUsers();
   const { data: currentUser } = useCurrentUser();
-  const lastActiveByUser = useLastActiveByUser();
   const deleteUser = useDeleteUser();
   const [addOpen, setAddOpen] = useState(false);
   const [addFormKey, setAddFormKey] = useState(0);
@@ -102,7 +101,7 @@ export function AdminUsersPage() {
               // Delete-self guard: an admin must never remove the account they are
               // signed in as (the last-admin lockout would strand the server).
               const isSelf = user.id === currentUser?.id;
-              const lastActive = lastActiveByUser.get(user.id);
+              const lastActive = user.last_seen_at;
               return (
                 <TableRow key={user.id}>
                   <TableCell>
@@ -132,7 +131,7 @@ export function AdminUsersPage() {
                     {user.profile.max_content_rating ?? strings.admin.users.unrestricted}
                   </TableCell>
                   <TableCell className="text-on-surface-variant">
-                    {lastActive !== undefined ? formatRelativeTime(lastActive) : strings.admin.users.neverActive}
+                    {lastActive != null ? formatRelativeTime(lastActive) : strings.admin.users.neverActive}
                   </TableCell>
                   <TableCell className="text-on-surface-variant">{formatDate(user.created_at)}</TableCell>
                   <TableCell className="text-end">

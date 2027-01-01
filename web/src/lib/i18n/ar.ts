@@ -473,6 +473,7 @@ export const arStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "لا توجد مكتبات بعد",
     emptyNoLibrariesBody:
       "عندما يمنحك مالك الخادم صلاحية الوصول إلى مكتبة، ستظهر وسائطك هنا.",
+    pageInterrupted: "توقف التحميل. حاول مرة أخرى.",
     loadMore: "تحميل المزيد",
     shows: (n: number) =>
       pluralizeAr(n, "مسلسل واحد", "مسلسلان", "مسلسلات", "مسلسلًا", "مسلسل"),

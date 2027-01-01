@@ -106,13 +106,14 @@ export const smartPlaylistKeys = {
 };
 
 export const activityKeys = {
-  feed: ["activity", "feed"] as const,
+  feed: (page: number) => ["activity", "feed", page] as const,
   /** The admin overview's real recent-activity list — its own root so it can never collide
    *  with the mock `feed` rows. Keyed by limit: different page sizes must not share a payload. */
   recent: (limit: number) => ["activity", "recent", limit] as const,
 };
 
 export const downloadKeys = {
+  page: (offset: number) => ["downloads", "page", offset] as const,
   all: ["downloads"] as const,
   tiers: (itemId: string) => ["downloads", "tiers", itemId] as const,
 };
@@ -163,6 +164,7 @@ export const systemKeys = {
 };
 
 export const sessionKeys = {
+  page: (offset: number) => ["sessions", offset] as const,
   all: ["sessions"] as const,
 };
 
@@ -210,6 +212,7 @@ export const jobKeys = {
 };
 
 export const adminDownloadKeys = {
+  page: (offset: number) => ["admin", "downloads", offset] as const,
   all: ["admin", "downloads"] as const,
 };
 

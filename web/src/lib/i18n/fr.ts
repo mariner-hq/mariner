@@ -456,6 +456,7 @@ export const frStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "Aucune bibliothèque pour l'instant",
     emptyNoLibrariesBody:
       "Lorsque le propriétaire du serveur vous accordera l'accès à une bibliothèque, vos médias apparaîtront ici.",
+    pageInterrupted: "Chargement interrompu. Réessayez.",
     loadMore: "Charger plus",
     shows: (n: number) => `${n} ${n === 1 ? "série" : "séries"}`,
   },

@@ -106,9 +106,14 @@ async fn list_users(
 
     // One composition call: the service joins accounts and profiles.
     let users = state.user_service.list_users_with_profiles().await?;
+    let activity = state.auth_service.last_active_by_user().await?;
     let dtos: Vec<dto::UserResponse> = users
         .iter()
-        .map(|(user, profile)| dto::UserResponse::from_user_and_profile(user, profile))
+        .map(|(user, profile)| {
+            let mut response = dto::UserResponse::from_user_and_profile(user, profile);
+            response.last_seen_at = activity.get(&user.id).copied();
+            response
+        })
         .collect();
     Ok(Json(dtos))
 }

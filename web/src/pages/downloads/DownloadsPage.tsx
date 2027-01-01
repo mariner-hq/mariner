@@ -1,3 +1,5 @@
+import { PAGE_SIZE } from "@/lib/list-page";
+import { PageLinks } from "@/components/ui/PageLinks";
 import { Download, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/Badge";
@@ -129,8 +131,9 @@ function DownloadRowItem({
 
 /** Downloads manager: prepared copies with live state, Save when ready, and
  *  cancel/retry for the job behind them. */
-export function DownloadsPage() {
-  const { data: downloads = [], isLoading, isError, refetch } = useDownloads();
+export function DownloadsPage({ page = 1 }: { page?: number }) {
+  const { data, isLoading, isError, refetch } = useDownloads((page - 1) * PAGE_SIZE);
+  const downloads = data?.items ?? [];
   const deleteDownload = useDeleteDownload();
   const cancelDownload = useCancelDownload();
   const retryDownload = useRetryDownload();
@@ -178,6 +181,7 @@ export function DownloadsPage() {
         </ul>
       )}
 
+      <PageLinks to="/downloads" page={page} hasMore={data?.has_more ?? false} />
       {(deleteDownload.isError || cancelDownload.isError || retryDownload.isError) && (
         <p role="alert" className="mt-4 text-label-md text-error">
           {strings.downloads.actionFailed}

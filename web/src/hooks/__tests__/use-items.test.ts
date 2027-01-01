@@ -381,6 +381,21 @@ describe("useToggleFavorite", () => {
 });
 
 describe("useSearchResults (API-backed, M3+M4)", () => {
+  it("discards the last search page when a refresh reaches the end earlier", async () => {
+    const first = { items: [makeMovieEntry({ id: "a" })], total: 2, offset: 0, limit: 1, people: [] };
+    searchGetMock.mockResolvedValueOnce(apiOk(first))
+      .mockResolvedValueOnce(apiOk({ ...first, offset: 1, items: [makeMovieEntry({ id: "b" })] }))
+      .mockResolvedValueOnce(apiOk({ ...first, total: 1 }));
+    const { result } = renderHookWithProvider(() => useSearchResults("shrink"));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    await act(async () => { await result.current.refetch(); });
+    await waitFor(() => expect(result.current.items).toEqual(first.items));
+    expect(result.current.hasMore).toBe(false);
+    expect(searchGetMock).toHaveBeenCalledTimes(3);
+  });
+
   it("fetches search results from the API without a type filter", async () => {
     const items = [
       makeMovieEntry({ id: "item-1", title: "Example Title" }),
@@ -395,7 +410,7 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
     expect(result.current.items).toEqual(items);
     expect(result.current.total).toBe(2);
     // One request per query — tabs filter client-side, so no `type` is sent.
-    expect(searchGetMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 });
+    expect(searchGetMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 }, { signal: expect.any(AbortSignal) });
   });
 
   it("is disabled (does not fetch) when the query is empty", () => {
@@ -473,7 +488,7 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
       q: "matrix",
       limit: ITEMS_PER_PAGE,
       offset: ITEMS_PER_PAGE,
-    });
+    }, { signal: expect.any(AbortSignal) });
     expect(result.current.people).toEqual(people);
   });
 });

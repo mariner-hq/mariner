@@ -29,7 +29,7 @@ export function PersonPage() {
     items: credits,
     total,
     hasMore,
-    loadMore,
+    loadMore, recovery,
     isLoading: creditsLoading,
     isFetching,
     isError,
@@ -131,7 +131,7 @@ export function PersonPage() {
 
       {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

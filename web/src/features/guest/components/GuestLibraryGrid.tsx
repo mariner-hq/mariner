@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/PosterCard";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -21,28 +21,11 @@ export function GuestLibraryGrid({
   libraryId: string | null;
 }) {
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
+  const query = useSearch({ strict: false }).q ?? "";
   const debouncedQuery = useDebouncedValue(query, 300);
-  const { data, status, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } =
+  const { items: entries, isPending, isError, refetch, loadMore, hasMore, isFetching, recovery } =
     useGuestLibraryItems(token, libraryId, debouncedQuery.trim());
 
-  if (status === "pending") {
-    return <LoadingState label={strings.common.loading} />;
-  }
-  if (status === "error") {
-    return (
-      <ErrorState
-        title={strings.error.generic}
-        action={
-          <Button variant="outline" onClick={() => void refetch()}>
-            {strings.error.retry}
-          </Button>
-        }
-      />
-    );
-  }
-
-  const entries = data.pages.flatMap((page) => page.items);
   const searching = debouncedQuery.trim().length > 0;
 
   return (
@@ -55,14 +38,30 @@ export function GuestLibraryGrid({
         <Input
           type="search"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            const q = event.target.value || undefined;
+            if (libraryId) {
+              void navigate({ to: "/share/$token/library/$libraryId", params: { token, libraryId }, search: { q }, replace: true });
+            } else {
+              void navigate({ to: "/share/$token", params: { token }, search: { q }, replace: true });
+            }
+          }}
           placeholder={strings.guest.searchPlaceholder}
           aria-label={strings.guest.searchPlaceholder}
           className="ps-9"
         />
       </div>
 
-      {entries.length === 0 ? (
+      {isPending ? <LoadingState label={strings.common.loading} /> : isError ? (
+        <ErrorState
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      ) : entries.length === 0 ? (
         <EmptyState
           title={searching ? strings.guest.noResults : strings.guest.browseTitle}
           body={searching ? strings.guest.noResultsBody : strings.guest.landingBody}
@@ -102,15 +101,9 @@ export function GuestLibraryGrid({
             })}
           </div>
 
-          {hasNextPage && (
+          {hasMore && query.trim() === debouncedQuery.trim() && (
             <div className="flex justify-center">
-              <Button
-                variant="outline"
-                onClick={() => void fetchNextPage()}
-                disabled={isFetchingNextPage}
-              >
-                {isFetchingNextPage ? strings.common.loading : strings.guest.loadMore}
-              </Button>
+              <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
             </div>
           )}
         </>

@@ -6,7 +6,9 @@ use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::AuthUser;
 use crate::routes::dto;
-use axum::extract::{Path, State};
+use crate::routes::dto::PageResponse;
+use crate::routes::pagination::PaginationParams;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -258,8 +260,9 @@ async fn get_stats(
 #[utoipa::path(
     get,
     path = "/api/v1/me/sessions",
+    params(PaginationParams),
     responses(
-        (status = 200, description = "The caller's sessions", body = Vec<dto::SessionResponse>),
+        (status = 200, description = "The caller's sessions", body = PageResponse<dto::SessionResponse>),
         (status = 401, description = "Authentication required"),
     ),
     tag = "me"
@@ -267,15 +270,21 @@ async fn get_stats(
 async fn list_own_sessions(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-) -> Result<Json<Vec<dto::SessionResponse>>, ApiError> {
-    let sessions = state.auth_service.list_sessions_for_user(auth.id()).await?;
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PageResponse<dto::SessionResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
+    let sessions = state
+        .auth_service
+        .list_sessions_for_user(auth.id(), page)
+        .await?;
     let current_session_id = auth.session_id;
-    Ok(Json(
+    Ok(Json(PageResponse::from_rows(
         sessions
             .iter()
             .map(|s| dto::SessionResponse::from_session(s, &current_session_id))
             .collect(),
-    ))
+        page,
+    )))
 }
 
 /// Revoke one of the caller's own sessions by its opaque id. A foreign id is
@@ -688,8 +697,15 @@ mod tests {
 
         let (status, body) = call(&app, "GET", "/api/v1/me/sessions", Some(&first), None).await;
         assert_eq!(status, StatusCode::OK);
-        let sessions = body.as_array().unwrap();
+        let sessions = body["items"].as_array().unwrap();
         assert_eq!(sessions.len(), 2, "only the caller's sessions");
+        for (index, expected) in sessions.iter().enumerate() {
+            let path = format!("/api/v1/me/sessions?offset={index}&limit=1");
+            let (status, page) = call(&app, "GET", &path, Some(&first), None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(page["items"], serde_json::json!([expected]));
+            assert_eq!(page["has_more"], index == 0);
+        }
         assert!(
             sessions
                 .iter()

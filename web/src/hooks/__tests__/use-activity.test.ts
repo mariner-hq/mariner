@@ -47,8 +47,8 @@ describe("use-activity hooks", () => {
     const { result } = renderHookWithProvider(() => useActivityFeed());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(activityFeedMock).toHaveBeenCalledWith({ per_page: 50 });
-    expect(result.current.data).toEqual([
+    expect(activityFeedMock).toHaveBeenCalledWith({ page: 0, per_page: 20 });
+    expect(result.current.data?.entries).toEqual([
       { id: "evt-1", kind: "playback", title: eventLabel("stream.started"), time: 1_700_000_000 },
       { id: "evt-2", kind: "scan", title: eventLabel("library.scanned"), time: 1_700_000_100 },
       // Names without a natural icon category fall back to `scan`.

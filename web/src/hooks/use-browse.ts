@@ -6,7 +6,7 @@ import { client } from "@/lib/client";
 import { browseKeys } from "@/lib/query-keys";
 import { surfaces } from "@/lib/surfaces";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
-import type { LibraryItemResponse } from "@/lib/library-item";
+import { entryId, type LibraryItemResponse } from "@/lib/library-item";
 import type { components } from "@/types/api";
 import { parseSortList, sortToken, toFilterNode, type FilterParams } from "@/lib/browse-model";
 
@@ -19,6 +19,7 @@ function browseRequest(
   sort: string,
   filters: FilterParams,
   offset: number,
+  cursor?: string,
 ) {
   // Mixed listings must exclude hidden kinds before pagination so counts
   // and page boundaries agree with the visible cards.
@@ -29,25 +30,25 @@ function browseRequest(
     scope,
     filter: toFilterNode(excluded.size ? { ...filters, kind_not_in: [...excluded].join(",") } : filters),
     sorts: parseSortList(sort).map(sortToken),
-    offset,
+    ...(cursor ? { cursor } : { offset }),
     limit: BROWSE_PAGE_SIZE,
   };
 }
 
 /** Structured summary entries (movies/music/TV with episode counts) for a
- *  scope, server-sorted and filtered with local offset accumulation. */
+ *  scope, server-sorted and filtered with cursor or offset continuation. */
 export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filters: FilterParams) {
   const scopeId = scope.id ?? "";
   return usePaginatedQuery<LibraryItemResponse>({
     queryKey: browseKeys.entries(scope.kind, scopeId, sort, filters),
     // A scoped query has nothing to ask for until its id resolves.
     enabled: scope.kind === "all" || scopeId.length > 0,
-    pageSize: BROWSE_PAGE_SIZE,
-    queryFn: async (offset) => {
+    identity: entryId,
+    queryFn: async (offset, cursor, signal) => {
       const page = assertOk(
-        await client.browse.list.post(browseRequest(scope, sort, filters, offset)),
+        await client.browse.list.post(browseRequest(scope, sort, filters, offset, cursor), { signal }),
       );
-      return { items: page.items, total: page.total, offset: page.offset };
+      return page;
     },
   });
 }
@@ -58,14 +59,14 @@ export function useBrowseFavorites(sort: string, filters: FilterParams) {
   return usePaginatedQuery<components["schemas"]["ItemSummaryResponse"]>({
     queryKey: browseKeys.favorites(sort, filters),
     enabled: true,
-    pageSize: BROWSE_PAGE_SIZE,
-    queryFn: async (offset) => {
+    identity: (item) => item.id,
+    queryFn: async (offset, cursor, signal) => {
       const page = assertOk(
         await client.browse.favorites.post(
-          browseRequest({ kind: "favorites" }, sort, filters, offset),
+          browseRequest({ kind: "favorites" }, sort, filters, offset, cursor), { signal },
         ),
       );
-      return { items: page.items, total: page.total, offset: page.offset };
+      return page;
     },
   });
 }

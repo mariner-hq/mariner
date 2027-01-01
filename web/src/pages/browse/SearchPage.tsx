@@ -64,8 +64,10 @@ export function SearchPage() {
   const trimmed = query.trim();
   const debouncedQuery = useDebouncedValue(trimmed);
 
-  const { items: results, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
-    useSearchResults(debouncedQuery);
+  const { items: results, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, recovery, data: page } =
+    useSearchResults(debouncedQuery, (entry) =>
+      (surfaces.music || entry.kind !== "music") && (filter === "all" || entry.kind === filter),
+    );
   const items = results.filter((item) => surfaces.music || item.kind !== "music");
 
   // Tabs filter the single response client-side — switching never refetches.
@@ -160,7 +162,7 @@ export function SearchPage() {
           </div>
         </div>
 
-        <div className="overflow-y-auto p-5 md:p-8">
+        <div key={`${debouncedQuery}:${filter}`} data-scroll-restoration-id="search-results" className="overflow-y-auto p-5 md:p-8">
           {metaReady && suggestion && (
             <p className="mb-3 text-body-md text-on-surface-variant">
               {strings.search.didYouMean}{" "}
@@ -208,7 +210,7 @@ export function SearchPage() {
               </div>
             )
           ) : visibleItems.length === 0 ? (
-            items.length === 0 ? (
+            items.length === 0 && !hasMore ? (
               people.length === 0 ? (
                 <EmptyState title={strings.search.noResults} body={strings.search.noResultsBody} />
               ) : (
@@ -222,7 +224,7 @@ export function SearchPage() {
                   }
                 />
               )
-            ) : hasMore ? (
+            ) : hasMore && trimmed === debouncedQuery ? (
               // The combined list is still paginating: a tab with no matches on
               // the loaded page may have them later, so don't claim "no results"
               // (and keep load-more).
@@ -230,7 +232,7 @@ export function SearchPage() {
                 title={strings.search.noResultsTabYet(TAB_LABELS[filter])}
                 body={strings.search.noResultsTabYetBody}
                 action={
-                  <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+                  <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
                 }
               />
             ) : (
@@ -256,9 +258,9 @@ export function SearchPage() {
                   />
                 ))}
               </div>
-              {hasMore && (
+              {hasMore && trimmed === debouncedQuery && (
                 <div className="flex justify-center">
-                  <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+                  <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
                 </div>
               )}
             </div>

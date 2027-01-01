@@ -285,7 +285,7 @@ pub async fn find_needs_review_movies(
          WHERE l.type = 'movie' AND mi.missing_since IS NULL \
            AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1 \
                 OR mm.poster_url IS NULL) \
-         ORDER BY mi.updated_at DESC LIMIT ?1 OFFSET ?2",
+         ORDER BY mi.updated_at DESC, mi.id DESC LIMIT ?1 OFFSET ?2",
         limit,
         offset
     )

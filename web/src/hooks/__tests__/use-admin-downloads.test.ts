@@ -58,12 +58,12 @@ beforeEach(() => {
 
 describe("use-admin-downloads hooks", () => {
   it("useAdminDownloads returns the admin download rows", async () => {
-    adminListGetMock.mockResolvedValue(apiOk(DOWNLOADS));
+    adminListGetMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
 
     const { result } = renderHookWithProvider(() => useAdminDownloads());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toEqual(DOWNLOADS);
+    expect(result.current.data?.items).toEqual(DOWNLOADS);
   });
 
   it("useDeleteAdminDownload deletes by id and invalidates the list and storage", async () => {

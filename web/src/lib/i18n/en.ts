@@ -444,6 +444,7 @@ export const enStrings = {
     emptyAction: "Scan now",
     emptyNoLibrariesTitle: "No libraries yet",
     emptyNoLibrariesBody: "When the server owner grants you access to a library, your media will show up here.",
+    pageInterrupted: "Loading was interrupted. Try again.",
     loadMore: "Load more",
     shows: (n: number) => `${n} shows`,
   },

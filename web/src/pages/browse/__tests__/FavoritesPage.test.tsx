@@ -65,6 +65,7 @@ describe("FavoritesPage", () => {
     expect((await screen.findAllByText("Example Title")).length).toBeGreaterThan(0);
     expect(favoritesMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "favorites" }, offset: 0 }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -82,6 +83,7 @@ describe("FavoritesPage", () => {
     expect((await screen.findAllByText("Last One")).length).toBeGreaterThan(0);
     expect(favoritesMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ offset: BROWSE_PAGE_SIZE }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 });

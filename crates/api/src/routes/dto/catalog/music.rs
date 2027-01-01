@@ -34,6 +34,7 @@ pub struct ArtistSummary {
 /// An artist with their albums attached — the artist-detail response.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ArtistDetailResponse {
+    pub offset: i64,
     pub artist: ArtistResponse,
     #[schema(required)]
     pub albums: Vec<AlbumResponse>,
@@ -78,8 +79,14 @@ impl AlbumResponse {
 
 impl ArtistDetailResponse {
     /// Build an `ArtistDetailResponse` from a domain artist and their albums.
-    pub fn from_artist_and_albums(artist: &Artist, album_count: i64, albums: &[Album]) -> Self {
+    pub fn from_artist_and_albums(
+        artist: &Artist,
+        album_count: i64,
+        albums: &[Album],
+        offset: i64,
+    ) -> Self {
         ArtistDetailResponse {
+            offset,
             artist: ArtistResponse::from_artist(artist, album_count),
             albums: albums.iter().map(AlbumResponse::from_album).collect(),
         }

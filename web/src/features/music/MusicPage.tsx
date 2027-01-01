@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { RouteFallback } from "@/components/ui/RouteFallback";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { useMusicArtists } from "@/features/music/hooks/use-music";
 import { useHomeFeed } from "@/hooks/use-items";
 import { RECENT_SORT } from "@/lib/browse-model";
@@ -76,11 +77,11 @@ export function MusicPage() {
       {artists.isError && (
         <ErrorState title={strings.music.artistsUnavailable} action={<Button variant="outline" onClick={() => void artists.refetch()}>{strings.error.retry}</Button>} />
       )}
-      {artists.data && artists.data.length > 0 && (
+      {artists.items.length > 0 && (
         <section className="space-y-4">
           <h2 className="text-headline-md font-headline-md">{strings.music.artists}</h2>
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {artists.data.map((artist) => (
+            {artists.items.map((artist) => (
               <li key={artist.id}>
                 <Link
                   to="/artist/$id"
@@ -95,7 +96,8 @@ export function MusicPage() {
           </ul>
         </section>
       )}
-      {feed.isSuccess && artists.isSuccess && libraries.length === 0 && artists.data.length === 0 && (
+      {artists.hasMore && <LoadMoreButton loading={artists.isFetching} recovery={artists.recovery} onLoadMore={artists.loadMore} />}
+      {feed.isSuccess && artists.isSuccess && libraries.length === 0 && artists.items.length === 0 && (
         <EmptyState title={strings.music.empty} body={strings.music.emptyBody} />
       )}
     </div>

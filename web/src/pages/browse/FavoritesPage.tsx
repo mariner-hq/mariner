@@ -19,7 +19,7 @@ export function FavoritesPage() {
   const search = useSearch({ from: "/auth-guard/shell/favorites" });
   const { sort, view } = search;
   const filters = filterParams(search);
-  const { items, total, hasMore, loadMore, isLoading, isPending, isFetching, isError, refetch } =
+  const { items, total, hasMore, loadMore, recovery, isLoading, isPending, isFetching, isError, refetch } =
     useBrowseFavorites(sort, filters);
 
   // Episodes rarely carry their own poster, so when the list lacks one the wash resolves the
@@ -120,7 +120,7 @@ export function FavoritesPage() {
       )}
       {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

@@ -149,24 +149,28 @@ export async function run(ctx, options) {
     }
   }
 
-  const downloads = await client.request({ path: '/api/v1/downloads' });
-  metrics.observe({
-    scenario: key,
-    op: 'jobs.downloads',
-    result: downloads,
-    expectedStatuses: [200],
-  });
-  if (downloads.status === 200 && Array.isArray(downloads.json)) {
-    const createdSet = new Set(created);
-    const relevant =
-      createdSet.size > 0
-        ? downloads.json.filter((download) => createdSet.has(download.id))
-        : downloads.json;
-    const tally = new Map();
-    for (const download of relevant) {
+  const remaining = new Set(created);
+  const tally = new Map();
+  // Only collect this run's downloads. Bound the scan even under concurrent
+  // inserts by other clients; never walk an account's entire history.
+  for (let offset = 0; offset < Math.max(created.length, 1); offset += 100) {
+    const downloads = await client.request({ path: `/api/v1/downloads?limit=100&offset=${offset}` });
+    metrics.observe({
+      scenario: key,
+      op: 'jobs.downloads',
+      result: downloads,
+      expectedStatuses: [200],
+    });
+    if (downloads.status !== 200 || !Array.isArray(downloads.json?.items)) break;
+    for (const download of downloads.json.items) {
+      if (!remaining.delete(download.id)) continue;
       const status = String(download.status ?? 'unknown');
       tally.set(status, (tally.get(status) ?? 0) + 1);
     }
+    if (!downloads.json.has_more || remaining.size === 0) break;
+  }
+  if (remaining.size) notes.push(`jobs: ${remaining.size} created downloads absent from sampled pages`);
+  if (tally.size) {
     notes.push(
       'jobs: downloads from this run by status — ' +
         [...tally.entries()]

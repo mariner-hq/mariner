@@ -35,7 +35,7 @@ export function SmartPlaylistDetailPage() {
   const { view } = search;
   const navigate = useNavigate();
   const { data: playlist, isPending } = useSmartPlaylist(id);
-  const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
+  const { items, total, hasMore, loadMore, recovery, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
   const deletePlaylist = useDeleteSmartPlaylist();
   const [deleteOpen, setDeleteOpen] = useState(false);
   // Stored rules carry ids; the summary reads names.
@@ -155,7 +155,7 @@ export function SmartPlaylistDetailPage() {
 
       {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

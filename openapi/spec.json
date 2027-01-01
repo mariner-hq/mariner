@@ -32,7 +32,7 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Page size, default 50, max 100",
+            "description": "Page size, default 20, max 100",
             "required": false,
             "schema": {
               "type": "integer",
@@ -72,16 +72,35 @@
         ],
         "summary": "Every download across all users (expired included). Admin only.",
         "operationId": "list_admin_downloads",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "All downloads with owning user",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AdminDownloadResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_AdminDownloadResponse"
                 }
               }
             }
@@ -374,7 +393,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Page size (default 25, max 200); 0 = all",
+            "description": "Page size (default 20, max 100)",
             "required": false,
             "schema": {
               "type": "integer",
@@ -578,7 +597,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Page size (default 50, max 200)",
+            "description": "Page size (default 20, max 100)",
             "required": false,
             "schema": {
               "type": "integer",
@@ -1199,7 +1218,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Rows per page, 1..=100 (default 25)",
+            "description": "Rows per page, 1..=100 (default 20)",
             "required": true,
             "schema": {
               "type": "integer",
@@ -2070,18 +2089,37 @@
         "tags": [
           "music"
         ],
-        "summary": "List all artists, ordered by name, each with its album count.",
+        "summary": "List artists, ordered by name, each with its album count.",
         "operationId": "list_artists",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "List of artists with album counts",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ArtistResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_ArtistResponse"
                 }
               }
             }
@@ -2114,6 +2152,26 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],
@@ -2177,6 +2235,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -2185,10 +2263,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AlbumResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_AlbumResponse"
                 }
               }
             }
@@ -3510,16 +3585,35 @@
         ],
         "summary": "The caller's downloads, newest first, with live preparation state.",
         "operationId": "list_downloads",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The caller's downloads",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DownloadResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_DownloadResponse"
                 }
               }
             }
@@ -8338,6 +8432,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -9225,16 +9339,35 @@
         ],
         "summary": "The caller's own sessions, newest first. The raw bearer token is never\nserialized; the opaque id is the revocation key.",
         "operationId": "list_own_sessions",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The caller's sessions",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SessionResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_SessionResponse"
                 }
               }
             }
@@ -10814,16 +10947,35 @@
         "summary": "List every session (expired included) with its owning user. Admin only.",
         "description": "The caller's own session is flagged `is_current` so the UI can badge\n\"this device\" and warn before self-revoking.",
         "operationId": "list_sessions",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "All sessions with owning user",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SessionResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_SessionResponse"
                 }
               }
             }
@@ -12232,9 +12384,19 @@
             }
           },
           {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
-            "description": "Maximum shows to return (1-100). Absent = every matching show",
+            "description": "Maximum items to return (default: 20, max: 100).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -12248,10 +12410,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ShowSummaryResponse"
-                  }
+                  "$ref": "#/components/schemas/PageResponse_ShowSummaryResponse"
                 }
               }
             }
@@ -14499,6 +14658,7 @@
         "type": "object",
         "description": "An artist with their albums attached — the artist-detail response.",
         "required": [
+          "offset",
           "artist",
           "albums"
         ],
@@ -14511,6 +14671,10 @@
           },
           "artist": {
             "$ref": "#/components/schemas/ArtistResponse"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -18019,7 +18183,10 @@
           "total_processed",
           "completed",
           "failed",
-          "failed_seasons"
+          "failed_seasons",
+          "offset",
+          "limit",
+          "has_more"
         ],
         "properties": {
           "completed": {
@@ -18040,6 +18207,17 @@
               "$ref": "#/components/schemas/FailedMarkerAnalysisDto"
             },
             "description": "Failed (show, season) rows — the D-7 \"surfaced for investigation\" list."
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
           },
           "queue_depth": {
             "type": "integer",
@@ -18559,6 +18737,721 @@
             "type": "string"
           },
           "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageResponse_AdminDownloadResponse": {
+        "type": "object",
+        "description": "A bounded operational listing. No global count is needed for next/previous.",
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A download row as exposed to admins (any user, expired included).",
+              "required": [
+                "id",
+                "item_id",
+                "title",
+                "estimated_bytes",
+                "file_exists",
+                "ready",
+                "status",
+                "created_at",
+                "user_id",
+                "username",
+                "tier_name",
+                "container",
+                "video_codec"
+              ],
+              "properties": {
+                "container": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "device_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "device_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "estimated_bytes": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "expires_at": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "`None` means the copy never expires (`downloads.ttl_seconds = 0`)."
+                },
+                "file_exists": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "item_id": {
+                  "type": "string"
+                },
+                "ready": {
+                  "type": "boolean"
+                },
+                "size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Artifact size once prepared (`None` while queued/preparing)."
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`."
+                },
+                "subtitle_track_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tier_name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "video_codec": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageResponse_AlbumResponse": {
+        "type": "object",
+        "description": "A bounded operational listing. No global count is needed for next/previous.",
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A music album as exposed over the API.",
+              "required": [
+                "id",
+                "artist_id",
+                "title",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "artist_id": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "provider_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageResponse_ArtistResponse": {
+        "type": "object",
+        "description": "A bounded operational listing. No global count is needed for next/previous.",
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A music artist as exposed over the API — includes album count for UI badges.",
+              "required": [
+                "id",
+                "name",
+                "album_count",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "album_count": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "created_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "updated_at": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageResponse_DownloadResponse": {
+        "type": "object",
+        "description": "A bounded operational listing. No global count is needed for next/previous.",
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A download as exposed over the API: artifact + live preparation state.",
+              "required": [
+                "id",
+                "user_id",
+                "media_item_id",
+                "title",
+                "status",
+                "tier_name",
+                "container",
+                "video_codec",
+                "audio_codec",
+                "hdr",
+                "delivered_mode",
+                "estimated_bytes",
+                "created_at"
+              ],
+              "properties": {
+                "audio_codec": {
+                  "type": "string"
+                },
+                "container": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "delivered_mode": {
+                  "type": "string",
+                  "description": "Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`)."
+                },
+                "device_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The device that requested it (cosmetic snapshot)."
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The preparation's failure reason, when it failed."
+                },
+                "estimated_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Admission estimate (also the reservation while unfinished)."
+                },
+                "expires_at": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "`None` means the copy never expires (`downloads.ttl_seconds = 0`).\nSending `i64::MAX` would overflow JS `Date` in the web client."
+                },
+                "file_size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "hdr": {
+                  "type": "boolean",
+                  "description": "Whether HDR/10-bit output was requested."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "media_item_id": {
+                  "type": "string"
+                },
+                "progress": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DownloadProgressResponse"
+                    }
+                  ]
+                },
+                "ready_at": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`."
+                },
+                "subtitle_track_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tier_name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string",
+                  "description": "The media item's effective display title."
+                },
+                "user_id": {
+                  "type": "string"
+                },
+                "video_codec": {
+                  "type": "string"
+                },
+                "waiting_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`playback_active` when the preparation is parked behind playback."
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageResponse_SessionResponse": {
+        "type": "object",
+        "description": "A bounded operational listing. No global count is needed for next/previous.",
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One session as exposed to the admin device list.\n\nCarries the opaque session `id` (the revoke key) and **never** the raw\nbearer token — the token lives only in the httpOnly cookie and the\nserver-side table.",
+              "required": [
+                "id",
+                "user_id",
+                "username",
+                "last_seen_at",
+                "created_at",
+                "expires_at",
+                "is_current"
+              ],
+              "properties": {
+                "browser": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "device_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The device this session belongs to, when known."
+                },
+                "device_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Auto-derived device label (\"Chrome on macOS\"); null when unrecognised."
+                },
+                "device_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "User-set device name, when the owner renamed it."
+                },
+                "display_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expires_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "id": {
+                  "type": "string",
+                  "description": "Opaque session id — the key for `DELETE /sessions/{id}`."
+                },
+                "is_current": {
+                  "type": "boolean",
+                  "description": "True when this is the requesting admin's own session."
+                },
+                "last_seen_at": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Unix seconds of the session's last recorded activity."
+                },
+                "platform": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "user_id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageResponse_ShowSummaryResponse": {
+        "type": "object",
+        "description": "A bounded operational listing. No global count is needed for next/previous.",
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A show card as returned by listing endpoints: scalar show metadata only,\nwithout episodes or aggregated credits. Detail reads use `ShowResponse`.",
+              "required": [
+                "id",
+                "library_id",
+                "title",
+                "needs_review",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "average_runtime": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Average episode runtime in minutes."
+                },
+                "backdrop_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Landscape artwork — the poster stays the universal fallback."
+                },
+                "content_rating": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "first_aired": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "First air date (unix seconds)."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_aired": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Last air date (unix seconds)."
+                },
+                "library_id": {
+                  "type": "string"
+                },
+                "mariner_popularity": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double",
+                  "description": "Normalized Mariner attention score (0–100) aggregated across all sources."
+                },
+                "mariner_score": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double",
+                  "description": "Normalized Mariner quality score (0–100) aggregated across all sources."
+                },
+                "needs_review": {
+                  "type": "boolean",
+                  "description": "True when any present episode still needs human review."
+                },
+                "next_aired": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Next air date (unix seconds)."
+                },
+                "original_country": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Country of origin."
+                },
+                "original_language": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Original language (BCP 47-ish code, e.g. \"en\")."
+                },
+                "original_network": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "First broadcast network."
+                },
+                "overview": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "poster_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "score": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double",
+                  "description": "Provider popularity/score signal."
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Broadcast status (\"Ended\", \"Returning Series\", …)."
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "year": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
             "type": "integer",
             "format": "int64"
           }
@@ -22331,6 +23224,14 @@
           "is_admin": {
             "type": "boolean",
             "description": "Whether this account has admin privileges."
+          },
+          "last_seen_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Most recent session activity, populated on the admin user list only."
           },
           "profile": {
             "$ref": "#/components/schemas/ProfileResponse",

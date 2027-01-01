@@ -3,7 +3,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { smartPlaylistKeys } from "@/lib/query-keys";
-import type { LibraryItemResponse } from "@/lib/library-item";
+import { entryId, type LibraryItemResponse } from "@/lib/library-item";
 import type { components } from "@/types/api";
 
 export type SmartPlaylistRequest = components["schemas"]["SmartPlaylistRequest"];
@@ -33,10 +33,10 @@ export function useSmartPlaylistItems(id: string) {
   return usePaginatedQuery<LibraryItemResponse>({
     queryKey: smartPlaylistKeys.items(id),
     enabled: id.length > 0,
-    pageSize: ITEMS_PER_PAGE,
-    queryFn: async (offset) => {
-      const page = assertOk(await client.smart_playlists.items.get(id, { limit: ITEMS_PER_PAGE, offset }));
-      return page;
+    identity: entryId,
+    queryFn: async (offset, _cursor, signal) => {
+      const page = assertOk(await client.smart_playlists.items.get(id, { limit: ITEMS_PER_PAGE, offset }, { signal }));
+      return { items: page.items, offset: page.offset, total: page.total };
     },
   });
 }

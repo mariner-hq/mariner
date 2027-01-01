@@ -906,10 +906,12 @@ erDiagram
   hidden row never reaches a count, an ordering, or a card. Pages are **keyset-first**: a
   single-key sort mints an opaque `next_cursor` carrying the last row's
   `(sort value, result_kind, result_id)` position, and the next request seeks
-  past it (each union branch capped at one page) instead of sorting the whole
+  past it (each union branch capped at one page plus one lookahead row) instead of sorting the whole
   union with `OFFSET`. Multi-key and per-show aggregate sorts (`size`,
   `episode_count`, `season_count`) keep `OFFSET` and never mint a cursor. A
-  malformed or sort-mismatched cursor is a 422.
+  malformed or sort-mismatched cursor is a 422. The lookahead row proves a
+  continuation exists, including when the last page is exactly full.
+  [Pagination](pagination.md) inventories the list contracts and web behavior.
 - **Movie affinity:** `browse_query/related.rs` checks the source and applies visibility before limiting franchise, top billing and genre lookups, reserving regional genre capacity. After ranking, a fresh read snapshot rechecks the source, role, grants, profile ceiling and winners against the same effective card data it returns (at most 20). `media_metadata.movie_match_evidence` belongs to the guarded full upsert and dies with the row. The historical registry has one owner per remote key and cannot attribute older aliases to a specific match or a second edition. A same-key partial refresh preserves omitted alias namespaces; changing the direct match replaces them. Older rows use direct identity until regular enrichment or scheduled refresh supplies evidence and membership; no migration-time fetch.
 - **Series affinity:** `GET /api/v1/shows/{id}/related` uses the parent series for show, season and episode pages. `browse_query/related_shows.rs` groups live episode memberships by show and library before limiting visible series. Repeated roles and genres count once. The shared ranker uses direct provider identities for shows, without inferring cross-provider aliases from historical registry rows. Source, candidates and cards share a read snapshot.
   Browse and the admin health queue share the unmatched predicate: no provider

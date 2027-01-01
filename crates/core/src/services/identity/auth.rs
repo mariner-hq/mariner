@@ -154,16 +154,26 @@ impl AuthService {
     }
 
     /// List every session (expired included) with its owner's name.
-    pub async fn list_sessions(&self) -> Result<Vec<SessionWithUser>, ServiceError> {
-        Ok(session::list_all(&self.pool).await?)
+    pub async fn list_sessions(
+        &self,
+        page: crate::PageWindow,
+    ) -> Result<Vec<SessionWithUser>, ServiceError> {
+        Ok(session::list_all(&self.pool, page).await?)
+    }
+
+    pub async fn last_active_by_user(
+        &self,
+    ) -> Result<std::collections::HashMap<UserId, i64>, ServiceError> {
+        Ok(session::last_active_by_user(&self.pool).await?)
     }
 
     /// List one account's own sessions (expired included).
     pub async fn list_sessions_for_user(
         &self,
         user_id: UserId,
+        page: crate::PageWindow,
     ) -> Result<Vec<SessionWithUser>, ServiceError> {
-        Ok(session::list_for_user(&self.pool, user_id).await?)
+        Ok(session::list_for_user(&self.pool, user_id, page).await?)
     }
 
     /// Revoke a session by opaque id; the next request with its token fails.
@@ -461,7 +471,7 @@ mod tests {
         let _token_b = auth.create_session(b.id.clone()).await.expect("session b");
 
         let rows = auth
-            .list_sessions_for_user(a.id.clone())
+            .list_sessions_for_user(a.id.clone(), crate::PageWindow::default())
             .await
             .expect("list own");
         assert_eq!(rows.len(), 1);

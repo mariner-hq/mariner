@@ -41,6 +41,9 @@ impl ProfileResponse {
 /// are never included.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct UserResponse {
+    /// Most recent session activity, populated on the admin user list only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen_at: Option<i64>,
     pub id: String,
     pub username: String,
     /// Display name; null when the user hasn't set one.
@@ -62,6 +65,7 @@ impl UserResponse {
         profile: &mariner_core::Profile,
     ) -> Self {
         UserResponse {
+            last_seen_at: None,
             id: user.id.to_string(),
             username: user.username.clone(),
             display_name: user.display_name.clone(),

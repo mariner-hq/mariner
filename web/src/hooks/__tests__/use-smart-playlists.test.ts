@@ -86,7 +86,7 @@ describe("useSmartPlaylistItems", () => {
     expect(result.current.items).toHaveLength(1);
     expect(result.current.total).toBe(1);
     expect(result.current.hasMore).toBe(false);
-    expect(itemsGetMock).toHaveBeenCalledWith("pl-1", { limit: PAGE_SIZE, offset: 0 });
+    expect(itemsGetMock).toHaveBeenCalledWith("pl-1", { limit: PAGE_SIZE, offset: 0 }, { signal: expect.any(AbortSignal) });
   });
 
   it("loadMore appends the next page", async () => {

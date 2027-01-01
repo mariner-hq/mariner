@@ -63,13 +63,13 @@ afterEach(() => {
 
 describe("use-download hooks", () => {
   it("useDownloads maps rows to the page shape with the real title and tier", async () => {
-    downloadsListMock.mockResolvedValue(apiOk(DOWNLOADS));
+    downloadsListMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
 
     const { result } = renderHookWithProvider(() => useDownloads());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(downloadsListMock).toHaveBeenCalledWith({});
-    expect(result.current.data).toEqual([
+    expect(downloadsListMock).toHaveBeenCalledWith({ offset: 0, limit: 20 });
+    expect(result.current.data?.items).toEqual([
       {
         id: "dl-1",
         title: "Example Title",
@@ -113,7 +113,7 @@ describe("use-download hooks", () => {
   });
 
   it("refetches the list when a download.updated hint arrives", async () => {
-    downloadsListMock.mockResolvedValue(apiOk(DOWNLOADS));
+    downloadsListMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
 
     const { result } = renderHookWithProvider(() => useDownloads());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -133,7 +133,7 @@ describe("use-download hooks", () => {
   });
 
   it("refetches on reconnect to heal hints missed while the stream was down", async () => {
-    downloadsListMock.mockResolvedValue(apiOk(DOWNLOADS));
+    downloadsListMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
 
     const { result } = renderHookWithProvider(() => useDownloads());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));

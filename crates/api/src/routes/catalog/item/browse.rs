@@ -413,9 +413,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::OK);
             let body = body_json(res).await;
             let items = body["items"].as_array().expect("items array");
-            if items.is_empty() {
-                break;
-            }
+            assert_eq!(items.len(), 1, "no phantom continuation on exact multiples");
             titles.push(items[0]["item"]["title"].as_str().unwrap().to_owned());
             cursor = body["next_cursor"].as_str().map(str::to_owned);
             if cursor.is_none() {

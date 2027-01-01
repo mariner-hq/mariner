@@ -194,9 +194,16 @@ async fn request_download_queues_one_job_and_dedupes() {
     assert_eq!(second.download.id, first.download.id);
     assert_eq!(second.job.expect("job").id, job.id);
 
-    let rows = download::find_active_by_user(&db.pool, user.id, now_secs())
-        .await
-        .expect("rows");
+    let rows = download::find_active_by_user(
+        &db.pool,
+        user.id,
+        now_secs(),
+        true,
+        None,
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("rows");
     assert_eq!(rows.len(), 1, "one row per dedupe key");
 }
 
@@ -223,9 +230,16 @@ async fn admission_refuses_over_the_per_user_cap_without_leaving_a_row() {
         .expect_err("the estimate exceeds a one-byte cap");
     assert!(matches!(error, DownloadServiceError::UserQuotaExceeded(_)));
 
-    let rows = download::find_active_by_user(&db.pool, user.id.clone(), now_secs())
-        .await
-        .expect("rows");
+    let rows = download::find_active_by_user(
+        &db.pool,
+        user.id.clone(),
+        now_secs(),
+        true,
+        None,
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("rows");
     assert!(rows.is_empty(), "a refused request must not leave a row");
 }
 
@@ -320,9 +334,16 @@ async fn the_cache_budget_evicts_the_oldest_ready_copy() {
     assert!(removed >= 1, "the budget forces one eviction");
     assert!(!ids[0].1.exists(), "the oldest artifact was evicted");
     assert!(ids[1].1.exists(), "the newer artifact survives");
-    let rows = download_repo::find_active_by_user(&db.pool, user.id, now)
-        .await
-        .expect("rows");
+    let rows = download_repo::find_active_by_user(
+        &db.pool,
+        user.id,
+        now,
+        true,
+        None,
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("rows");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, ids[1].0);
 }
@@ -444,10 +465,17 @@ async fn a_deleted_download_does_not_block_requesting_it_again() {
         .await
         .expect("delete");
     assert!(
-        download::find_active_by_user(&db.pool, user.id.clone(), now)
-            .await
-            .expect("rows")
-            .is_empty()
+        download::find_active_by_user(
+            &db.pool,
+            user.id.clone(),
+            now,
+            true,
+            None,
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("rows")
+        .is_empty()
     );
 
     let view = service
@@ -466,10 +494,17 @@ async fn a_deleted_download_does_not_block_requesting_it_again() {
         "a terminal job must not coalesce a new request"
     );
     assert_eq!(
-        download::find_active_by_user(&db.pool, user.id, now)
-            .await
-            .expect("rows")
-            .len(),
+        download::find_active_by_user(
+            &db.pool,
+            user.id,
+            now,
+            true,
+            None,
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("rows")
+        .len(),
         1
     );
 }
@@ -714,7 +749,12 @@ async fn listing_filters_ratings_in_one_bulk_check() {
     let restriction = ContentRestriction::from_max_rating("PG-13");
     let service = service(&db);
     let rows = service
-        .list_for_user(user.id.clone(), Some(&restriction), true)
+        .list_for_user(
+            user.id.clone(),
+            Some(&restriction),
+            true,
+            crate::PageWindow::default(),
+        )
         .await
         .expect("list");
     assert_eq!(rows.len(), 1, "only the PG-13-safe item remains");

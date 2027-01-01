@@ -85,7 +85,7 @@ describe("SearchPage", () => {
     searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
     renderSearchPage("/search?q=example");
     await waitFor(() =>
-      expect(searchMock).toHaveBeenCalledWith({ q: "example", limit: 20, offset: 0 }),
+      expect(searchMock).toHaveBeenCalledWith({ q: "example", limit: 20, offset: 0 }, { signal: expect.any(AbortSignal) }),
     );
     expect(
       screen.queryByRole("button", { name: strings.browse.filterUnmatched }),
@@ -125,7 +125,7 @@ describe("SearchPage", () => {
     // The API query is debounced 300ms — nothing fires synchronously.
     expect(searchMock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0));
-    expect(searchMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 });
+    expect(searchMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 }, { signal: expect.any(AbortSignal) });
   });
 
   it("fires immediately on direct navigation with a query", async () => {
@@ -156,7 +156,7 @@ describe("SearchPage", () => {
     const suggestion = await screen.findByRole("button", { name: "avatar" });
     fireEvent.click(suggestion);
 
-    await waitFor(() => expect(searchMock).toHaveBeenCalledWith({ q: "avatar", limit: 20, offset: 0 }));
+    await waitFor(() => expect(searchMock).toHaveBeenCalledWith({ q: "avatar", limit: 20, offset: 0 }, { signal: expect.any(AbortSignal) }));
   });
 
   it("shows the empty state when nothing matches", async () => {

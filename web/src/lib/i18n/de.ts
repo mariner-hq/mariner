@@ -457,6 +457,7 @@ export const deStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "Noch keine Mediatheken",
     emptyNoLibrariesBody:
       "Sobald der Serverbesitzer dir Zugriff auf eine Mediathek gewährt, erscheinen deine Medien hier.",
+    pageInterrupted: "Laden unterbrochen. Versuche es erneut.",
     loadMore: "Mehr laden",
     shows: (n: number) => `${n} ${n === 1 ? "Serie" : "Serien"}`,
   },

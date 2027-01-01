@@ -105,7 +105,7 @@ describe("LibraryPage", () => {
         expect.objectContaining({ field: "kind", value: { type: "text_list", value: [section] } }),
         expect.objectContaining({ field: "library", value: { type: "text_list", value: ["archive"] } }),
       ]) }),
-    })));
+    }), { signal: expect.any(AbortSignal) }));
     expect(router.state.location.search).toMatchObject({ section, library_in: "archive" });
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.click(await screen.findByRole("link", { name: strings.shell.nav.libraries }));
@@ -163,6 +163,7 @@ describe("LibraryPage", () => {
     expect((await screen.findAllByText("Test Movie")).length).toBeGreaterThan(0);
     expect(browseListMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "library", id: "lib-movies" } }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -336,6 +337,7 @@ describe("LibraryPage", () => {
     await vi.waitFor(() => {
       expect(browseListMock).toHaveBeenCalledWith(
         expect.objectContaining({ offset: BROWSE_PAGE_SIZE }),
+        { signal: expect.any(AbortSignal) },
       );
     });
   });

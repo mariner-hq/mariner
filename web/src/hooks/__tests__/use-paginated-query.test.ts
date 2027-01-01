@@ -1,12 +1,157 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { renderHookWithProvider } from "@/test/render-page";
 
 const KEY = ["paginated-regression"] as const;
 
 describe("usePaginatedQuery", () => {
+  it("uses has_more for uncounted pages and stops on a full final page", async () => {
+    const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+      queryKey: KEY, enabled: true, identity: String,
+      queryFn: async (offset) => ({ offset, items: [String(offset)], has_more: offset === 0 }),
+    }));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toEqual(["0", "1"]));
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  it("follows a fresh cursor even when overlap exhausts the raw count", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce({ offset: 0, items: ["a"], total: 2, next_cursor: "first" })
+      .mockResolvedValueOnce({ offset: 0, items: ["a"], total: 2, next_cursor: "second" })
+      .mockResolvedValueOnce({ offset: 0, items: ["b"], total: 2 });
+    const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+      queryKey: KEY, enabled: true, identity: String, queryFn: fetch,
+    }));
+    await waitFor(() => expect(result.current.page?.next_cursor).toBe("first"));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.page?.next_cursor).toBe("second"));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toEqual(["a", "b"]));
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  it("restores every page and trims four rows to three then two on refresh", async () => {
+    let tail = ["c", "d"];
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const useList = () => usePaginatedQuery<string>({
+      queryKey: KEY,
+      enabled: true,
+      identity: String,
+      queryFn: async (offset) => ({
+        offset, total: offset ? 2 + tail.length : 4, items: offset ? tail : ["a", "b"],
+      }),
+    });
+    const first = renderHook(useList, { wrapper });
+    await waitFor(() => expect(first.result.current.hasMore).toBe(true));
+    act(() => first.result.current.loadMore());
+    await waitFor(() => expect(first.result.current.items).toHaveLength(4));
+    first.unmount();
+    const { result } = renderHook(useList, { wrapper });
+    expect(result.current.items).toEqual(["a", "b", "c", "d"]);
+    for (tail of [["c"], []]) {
+      await act(async () => { await result.current.refetch(); });
+      await waitFor(() => expect(result.current.items).toEqual(["a", "b", ...tail]));
+      expect(result.current.total).toBe(2 + tail.length);
+      expect(result.current.hasMore).toBe(false);
+    }
+  });
+
+  it("coalesces triggers, keeps items on failure and retries the same cursor", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce({ offset: 0, items: ["a"], total: 3, next_cursor: "after-a" })
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ offset: 0, items: ["a", "b"], total: 3 });
+    const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+      queryKey: KEY, enabled: true, identity: String, queryFn: fetch,
+    }));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => {
+      result.current.loadMore();
+      result.current.loadMore();
+    });
+    await waitFor(() => expect(result.current.recovery).toBe(true));
+    expect(result.current.items).toEqual(["a"]);
+    expect(result.current.isError).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toEqual(["a", "b"]));
+    for (const n of [2, 3]) expect(fetch).toHaveBeenNthCalledWith(n, 1, "after-a", expect.any(AbortSignal));
+    expect(result.current.recovery).toBe(false);
+  });
+
+  it("stops automatic loading after two pages without growth and escapes a repeated cursor", async () => {
+    const fetch = vi.fn(async (offset: number) => ({
+      items: ["same"], offset, total: 10, next_cursor: "loop",
+    }));
+    const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+      queryKey: KEY, enabled: true, identity: String, queryFn: fetch,
+    }));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    for (const offset of [1, 2]) {
+      act(() => result.current.loadMore());
+      await waitFor(() => expect(result.current.page?.offset).toBe(offset));
+    }
+    expect(fetch).toHaveBeenLastCalledWith(2, undefined, expect.any(AbortSignal));
+    expect(result.current.items).toEqual(["same"]);
+    expect(result.current.recovery).toBe(true);
+  });
+
+  it("aborts an obsolete append and ignores its late result after filtering", async () => {
+    let finish = () => {};
+    const late = new Promise<void>((resolve) => { finish = resolve; });
+    let append: AbortSignal | undefined;
+    const { result, rerender } = renderHookWithProvider((filter: string) => usePaginatedQuery<string>({
+      queryKey: [...KEY, filter], enabled: true, identity: String,
+      queryFn: async (offset, _cursor, signal) => {
+        if (!offset) return { offset, total: 2, items: [filter] };
+        append = signal;
+        await late;
+        return { offset, total: 2, items: ["obsolete"] };
+      },
+    }), String("before"));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => result.current.loadMore());
+    rerender("after");
+    await waitFor(() => expect(result.current.items).toEqual(["after"]));
+    expect(append?.aborted).toBe(true);
+    await act(async () => { finish(); });
+    expect(result.current.items).toEqual(["after"]);
+  });
+
+  it("stops a stalled append after ten seconds and permits an explicit retry", async () => {
+    const expiry = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(expiry.signal);
+    try {
+      const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+        queryKey: KEY, enabled: true, identity: String,
+        queryFn: async (offset, _cursor, signal) => {
+          if (offset) {
+            await new Promise<void>((_, reject) => {
+              signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
+            });
+          }
+          return { offset, total: 3, items: ["first"] };
+        },
+      }));
+      await waitFor(() => expect(result.current.hasMore).toBe(true));
+      act(() => result.current.loadMore());
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      act(() => expiry.abort());
+      await waitFor(() => expect(result.current.recovery).toBe(true));
+      expect(result.current.items).toEqual(["first"]);
+      expect(result.current.hasMore).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("does not duplicate a page when the latest page refetches", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) =>
@@ -22,7 +167,7 @@ describe("usePaginatedQuery", () => {
         usePaginatedQuery<string>({
           queryKey: KEY,
           enabled: true,
-          pageSize: 2,
+          identity: (value) => value,
           queryFn: fetchPage,
         }),
       { wrapper },
@@ -33,18 +178,17 @@ describe("usePaginatedQuery", () => {
     act(() => result.current.loadMore());
     await waitFor(() => expect(result.current.items).toEqual(["a", "b", "c", "d"]));
 
-    // A refetch (window focus after the staleTime, retries) hands `query.data`
-    // a new reference — the append effect must not re-append the loaded page.
+    // A refresh of the series must not re-append the loaded page.
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: [...KEY, 2] });
+      await queryClient.refetchQueries({ queryKey: KEY });
     });
 
     expect(result.current.items).toEqual(["a", "b", "c", "d"]);
   });
 
   // A warm-cache remount must render the cached items on the FIRST render, or the
-  // loading gate flashes an empty grid before the merge effect fills it.
-  it("seeds the accumulator from cached page 0 so a remount skips the empty flash", async () => {
+  // loading gate flashes an empty grid before the cached page appears.
+  it("renders cached page zero synchronously on remount", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client: queryClient }, children);
@@ -59,7 +203,7 @@ describe("usePaginatedQuery", () => {
       usePaginatedQuery<string>({
         queryKey: KEY,
         enabled: true,
-        pageSize: 2,
+        identity: (value) => value,
         queryFn: fetchPage,
       });
 
@@ -67,7 +211,7 @@ describe("usePaginatedQuery", () => {
     await waitFor(() => expect(first.result.current.items).toEqual(["a", "b"]));
     first.unmount();
 
-    // Remount with the same key — the lazy initializer must read the warm cache
+    // Remount with the same key — the query must read the warm cache
     // synchronously (no await, no act).
     const second = renderHook(usePage, { wrapper });
     expect(second.result.current.items).toEqual(["a", "b"]);
@@ -90,7 +234,7 @@ describe("usePaginatedQuery", () => {
         usePaginatedQuery<string>({
           queryKey: KEY,
           enabled: true,
-          pageSize: 2,
+          identity: (value) => value,
           queryFn: fetchPage,
         }),
       { wrapper },
@@ -101,7 +245,7 @@ describe("usePaginatedQuery", () => {
     // Page 0's refetch is the fresh truth and must replace the stale list.
     items = ["a", "b", "x"];
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: [...KEY, 0] });
+      await queryClient.refetchQueries({ queryKey: KEY });
     });
 
     await waitFor(() => expect(result.current.items).toEqual(["a", "b", "x"]));
@@ -123,7 +267,7 @@ describe("usePaginatedQuery", () => {
         usePaginatedQuery<string>({
           queryKey: KEY,
           enabled: true,
-          pageSize: 2,
+          identity: (value) => value,
           queryFn: fetchPage,
         }),
       { wrapper },
@@ -136,7 +280,7 @@ describe("usePaginatedQuery", () => {
     // A refetch of the loaded page 2 must swap its slice, not duplicate it.
     later = ["c2", "d2"];
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: [...KEY, 2] });
+      await queryClient.refetchQueries({ queryKey: KEY });
     });
 
     await waitFor(() => expect(result.current.items).toEqual(["a", "b", "c2", "d2"]));

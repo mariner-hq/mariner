@@ -79,9 +79,16 @@ async fn active_list_excludes_expired_rows() {
     expired_new.expires_at = now - 1;
     insert(&db.handle, &expired_new).await.expect("expired");
 
-    let rows = find_active_by_user(&db.pool, user, now)
-        .await
-        .expect("list");
+    let rows = find_active_by_user(
+        &db.pool,
+        user,
+        now,
+        true,
+        None,
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("list");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, live.id);
 }
@@ -260,7 +267,9 @@ async fn admin_list_joins_the_owner_name() {
         .await
         .expect("insert");
 
-    let rows = list_all(&db.pool).await.expect("list");
+    let rows = list_all(&db.pool, mariner_types::PageWindow::default())
+        .await
+        .expect("list");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].username, "downloader");
     assert_eq!(rows[0].user_id, user);

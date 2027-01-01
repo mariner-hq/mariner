@@ -319,9 +319,15 @@ async fn visible_album_reads_omit_albums_with_only_ungranted_tracks() {
     .await;
 
     let allowed = [granted.id.clone()];
-    let albums = find_by_artist_id_visible(&db.pool, artist_id, None, Some(&allowed))
-        .await
-        .expect("visible albums");
+    let albums = find_by_artist_id_visible(
+        &db.pool,
+        artist_id,
+        None,
+        Some(&allowed),
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("visible albums");
     assert_eq!(
         albums.len(),
         1,
@@ -361,10 +367,16 @@ async fn visible_album_reads_include_album_after_the_library_is_granted() {
     // Granted nothing: the album does not exist to this viewer.
     let no_grants: [LibraryId; 0] = [];
     assert!(
-        find_by_artist_id_visible(&db.pool, artist_id.clone(), None, Some(&no_grants))
-            .await
-            .expect("no grants")
-            .is_empty()
+        find_by_artist_id_visible(
+            &db.pool,
+            artist_id.clone(),
+            None,
+            Some(&no_grants),
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("no grants")
+        .is_empty()
     );
     let err = find_by_id_visible(&db.pool, album.clone(), None, Some(&no_grants))
         .await
@@ -373,9 +385,15 @@ async fn visible_album_reads_include_album_after_the_library_is_granted() {
 
     // Granted the library: the album appears and resolves by id.
     let allowed = [lib.id.clone()];
-    let albums = find_by_artist_id_visible(&db.pool, artist_id, None, Some(&allowed))
-        .await
-        .expect("granted");
+    let albums = find_by_artist_id_visible(
+        &db.pool,
+        artist_id,
+        None,
+        Some(&allowed),
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("granted");
     assert_eq!(albums.len(), 1);
     assert_eq!(albums[0].id, album);
     assert!(
@@ -463,19 +481,31 @@ async fn visible_album_reads_respect_the_content_ceiling() {
     let allowed = [lib.id.clone()];
 
     assert_eq!(
-        find_by_artist_id_visible(&db.pool, artist_id.clone(), None, Some(&allowed))
-            .await
-            .expect("unrestricted")
-            .len(),
+        find_by_artist_id_visible(
+            &db.pool,
+            artist_id.clone(),
+            None,
+            Some(&allowed),
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("unrestricted")
+        .len(),
         1
     );
 
     let pg13 = ContentRestriction::from_max_rating("PG-13");
     assert!(
-        find_by_artist_id_visible(&db.pool, artist_id, Some(&pg13), Some(&allowed))
-            .await
-            .expect("restricted")
-            .is_empty(),
+        find_by_artist_id_visible(
+            &db.pool,
+            artist_id,
+            Some(&pg13),
+            Some(&allowed),
+            mariner_types::PageWindow::default()
+        )
+        .await
+        .expect("restricted")
+        .is_empty(),
         "an album whose only track exceeds the ceiling must not be listed"
     );
     let err = find_by_id_visible(&db.pool, album, Some(&pg13), Some(&allowed))

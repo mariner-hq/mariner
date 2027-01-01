@@ -1,3 +1,4 @@
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -12,13 +13,13 @@ import { strings } from "@/lib/strings";
 export function GuestSeasonPage() {
   const { token, seasonId } = useParams({ from: "/share/$token/season/$seasonId" });
   const navigate = useNavigate();
-  const { data, status, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } =
+  const { items: episodes, isPending, isError, refetch, loadMore, hasMore, isFetching, recovery, total } =
     useGuestSeasonItems(token, seasonId);
 
-  if (status === "pending") {
+  if (isPending) {
     return <LoadingState label={strings.common.loading} className="min-h-screen" />;
   }
-  if (status === "error") {
+  if (isError) {
     return (
       <ErrorState
         title={strings.error.generic}
@@ -32,8 +33,6 @@ export function GuestSeasonPage() {
     );
   }
 
-  const episodes = data.pages.flatMap((page) => page.items);
-  const total = data.pages[0]?.total ?? episodes.length;
 
   return (
     <GuestFrame token={token} title={strings.show.episodesCount(total)}>
@@ -62,15 +61,9 @@ export function GuestSeasonPage() {
               />
             ))}
           </div>
-          {hasNextPage && (
+          {hasMore && (
             <div className="flex justify-center">
-              <Button
-                variant="outline"
-                onClick={() => void fetchNextPage()}
-                disabled={isFetchingNextPage}
-              >
-                {isFetchingNextPage ? strings.common.loading : strings.guest.loadMore}
-              </Button>
+              <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
             </div>
           )}
         </div>

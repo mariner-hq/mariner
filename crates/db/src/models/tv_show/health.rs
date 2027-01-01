@@ -359,7 +359,7 @@ pub async fn find_needs_review_shows_paginated(
                          AND (mm.media_item_id IS NULL \
                               OR mm.provider = 'fallback' \
                               OR mm.needs_review = 1)) \
-         ORDER BY s.updated_at DESC LIMIT ?1 OFFSET ?2",
+         ORDER BY s.updated_at DESC, s.id DESC LIMIT ?1 OFFSET ?2",
         limit,
         offset
     )

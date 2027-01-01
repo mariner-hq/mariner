@@ -22,7 +22,10 @@ pub struct FailedAnalysisRow {
 pub async fn find_failed_by_library_id(
     pool: &SqlitePool,
     library_id: crate::LibraryId,
+    page: mariner_types::PageWindow,
 ) -> Result<Vec<FailedAnalysisRow>, ModelError> {
+    let limit = page.fetch_limit();
+    let offset = page.offset();
     sqlx::query_as!(
         FailedAnalysisRow,
         "SELECT ma.show_id AS \"show_id!: ShowId\", \
@@ -38,8 +41,10 @@ pub async fn find_failed_by_library_id(
          JOIN tv_shows ts ON ts.id = ma.show_id \
          WHERE ma.status = 'failed' \
            AND ts.library_id = ?1 \
-         ORDER BY ma.updated_at DESC, ma.show_id ASC, ma.season_id ASC",
-        library_id
+         ORDER BY ma.updated_at DESC, ma.show_id ASC, ma.season_id ASC LIMIT ?2 OFFSET ?3",
+        library_id,
+        limit,
+        offset
     )
     .fetch_all(pool)
     .await

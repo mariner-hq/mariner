@@ -56,7 +56,7 @@ export function LibraryPage() {
   const libraries = available.filter(({ type }) => section ? type === section : surfaces.music || type !== "music");
   const current = libraries.find((l) => l.id === library) ?? libraries.at(0);
   const libraryId = current?.id ?? "";
-  const { items: entries, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
+  const { items: entries, total, hasMore, loadMore, recovery, isLoading, isFetching, isError, refetch } =
     useBrowseEntries(section && current ? { kind: "all" } : { kind: "library", id: libraryId },
       sort, section ? { ...filters, kind_in: section } : filters);
   const progressMap = useProgressMap();
@@ -244,7 +244,7 @@ export function LibraryPage() {
 
       {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

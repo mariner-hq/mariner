@@ -84,6 +84,7 @@ describe("CollectionDetailPage", () => {
     expect(screen.getAllByText("Example Show").length).toBeGreaterThan(0);
     expect(browseListMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "collection", id: "col-1" } }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 

@@ -31,7 +31,7 @@ export function PeopleListPage() {
     items: people = [],
     total,
     hasMore,
-    loadMore,
+    loadMore, recovery,
     isLoading,
     isFetching,
     isError,
@@ -53,7 +53,6 @@ export function PeopleListPage() {
     void navigate({ to: "/person/$id", params: { id }, search: DEFAULT_BROWSE_SEARCH });
   }
 
-  console.log("PEOPLE-STATE", { len: people.length, total, isLoading, isFetching, isError, view });
   const contentLoading = gridIsLoading(people.length, { isLoading, isFetching, total });
 
   return (
@@ -144,7 +143,7 @@ export function PeopleListPage() {
       )}
       {hasMore && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

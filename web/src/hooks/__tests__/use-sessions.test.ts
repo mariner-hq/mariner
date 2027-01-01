@@ -57,13 +57,13 @@ afterEach(() => {
 });
 
 describe("use-sessions hooks", () => {
-  it("useSessions returns every session from the API", async () => {
-    sessionsMock.mockResolvedValue(apiOk(SESSIONS));
+  it("useSessions returns a session page from the API", async () => {
+    sessionsMock.mockResolvedValue(apiOk({ items: SESSIONS, offset: 0, limit: 20, has_more: false }));
 
     const { result } = renderHookWithProvider(() => useSessions());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toEqual(SESSIONS);
+    expect(result.current.data?.items).toEqual(SESSIONS);
   });
 
   it("useSessions surfaces an API error with no data", async () => {
@@ -89,7 +89,7 @@ describe("use-sessions hooks", () => {
   });
 
   it("useRevokeSession revokes the session by id and refetches the list", async () => {
-    sessionsMock.mockResolvedValue(apiOk(SESSIONS));
+    sessionsMock.mockResolvedValue(apiOk({ items: SESSIONS, offset: 0, limit: 20, has_more: false }));
     revokeMock.mockResolvedValue(apiOk(undefined));
 
     const { result } = renderHookWithProvider(() => ({

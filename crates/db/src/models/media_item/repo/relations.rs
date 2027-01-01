@@ -110,7 +110,7 @@ pub async fn find_by_season_id_paginated(
     builder.push(" WHERE mi.season_id = ");
     builder.push_bind(params.season_id.clone());
     push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY mi.episode_number LIMIT ");
+    builder.push(" ORDER BY mi.episode_number, mi.id LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);
@@ -162,7 +162,7 @@ pub async fn find_by_show_id_paginated(
     builder.push(" WHERE ts.show_id = ");
     builder.push_bind(params.show_id.clone());
     push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY ts.season_number, mi.episode_number LIMIT ");
+    builder.push(" ORDER BY ts.season_number, mi.episode_number, mi.id LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);
@@ -217,7 +217,7 @@ pub async fn find_by_album_id_paginated(
     builder.push_bind(params.album_id.clone());
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY mi.track_number LIMIT ");
+    builder.push(" ORDER BY mi.track_number, mi.id LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);
@@ -273,7 +273,7 @@ pub async fn find_by_artist_id_paginated(
     builder.push_bind(params.artist_id.clone());
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY a.title, mi.track_number LIMIT ");
+    builder.push(" ORDER BY a.title, mi.track_number, mi.id LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);

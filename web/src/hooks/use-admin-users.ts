@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminUserKeys, authKeys } from "@/lib/query-keys";
-import { useSessions } from "@/hooks/use-sessions";
+import { useSseEvents } from "@/hooks/use-event-source";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
@@ -11,6 +11,9 @@ type UpdateUserRequest = components["schemas"]["UpdateUserRequest"];
 
 /** Admin user list — `GET /api/v1/users` (admin only). */
 export function useAdminUsers() {
+  const queryClient = useQueryClient();
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
+  useSseEvents(["session.revoked"], refresh, refresh);
   return useQuery({
     queryKey: adminUserKeys.all,
     queryFn: async () => assertOk(await client.users.list.get()),
@@ -86,18 +89,4 @@ export function useDeleteUser() {
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
     },
   });
-}
-
-/** Most recent recorded activity per user for the "Last active" column — the
- *  real `last_seen_at`, not the session start; users with no sessions fall back. */
-export function useLastActiveByUser(): Map<string, number> {
-  const { data: sessions } = useSessions();
-  const lastActive = new Map<string, number>();
-  for (const session of sessions ?? []) {
-    const previous = lastActive.get(session.user_id);
-    if (previous === undefined || session.last_seen_at > previous) {
-      lastActive.set(session.user_id, session.last_seen_at);
-    }
-  }
-  return lastActive;
 }
