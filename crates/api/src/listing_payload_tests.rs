@@ -68,6 +68,8 @@ async fn post_created(app: &Router, uri: &str, token: &str, body: Value) -> Valu
     response
 }
 
+mod pagination;
+
 struct Fixture {
     state: crate::AppState,
     token: String,

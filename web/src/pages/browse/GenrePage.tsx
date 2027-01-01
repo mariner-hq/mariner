@@ -1,4 +1,4 @@
-import { useListingVisit } from "@/hooks/use-listing-visit";
+import { listingNavigation, useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -34,7 +34,7 @@ export function GenrePage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
-      state: next.view ? { listingVisit: visit } : {},
+      state: listingNavigation(visit, next),
       to: "/genre/$id",
       params: { id }, search: {
         sort: merged.sort,

@@ -528,14 +528,16 @@ impl MarkerAnalysisService {
         &self,
         library_id: LibraryId,
         page: crate::PageWindow,
-    ) -> Result<Vec<mariner_db::models::marker_analysis::FailedAnalysisRow>, MarkerServiceError>
-    {
-        Ok(
+    ) -> Result<
+        crate::Page<mariner_db::models::marker_analysis::FailedAnalysisRow>,
+        MarkerServiceError,
+    > {
+        Ok(page.finish(
             mariner_db::models::marker_analysis::find_failed_by_library_id(
                 &self.pool, library_id, page,
             )
             .await?,
-        )
+        ))
     }
 
     /// Shared by every clone, so the captured executor becomes queue-aware once

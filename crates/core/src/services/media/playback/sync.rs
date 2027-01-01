@@ -4,10 +4,10 @@ use super::{
     ContentRestriction, ItemId, ModelError, PlaybackService, PlaybackState, ServiceError, UserId,
 };
 use crate::PlaybackMutationId;
+use mariner_db::models::library;
 use mariner_db::models::playback_state::{
     self, PlaybackChange, PlaybackMutation, PlaybackSnapshot,
 };
-use mariner_db::models::{library, technical_info};
 use std::collections::HashSet;
 
 pub const BATCH_LIMIT: usize = 50;
@@ -140,6 +140,36 @@ impl PlaybackSync {
 }
 
 impl PlaybackService {
+    async fn watched_eligible(&self, media: &super::MediaItem) -> Result<bool, ServiceError> {
+        if media.missing_since.is_some() {
+            return Ok(false);
+        }
+        let kind = library::find_by_id(&self.pool, media.library_id.clone())
+            .await?
+            .r#type;
+        Ok(matches!(
+            kind,
+            library::LibraryType::Movie | library::LibraryType::Tv
+        ))
+    }
+
+    /// Only for an item already authorized for this viewer by the catalog.
+    /// Standalone files in TV libraries share the episode policy.
+    pub async fn watched_detail(
+        &self,
+        user: &UserId,
+        media: &super::MediaItem,
+    ) -> Result<Option<PlaybackSync>, ServiceError> {
+        if !self.watched_eligible(media).await? {
+            return Ok(None);
+        }
+        let current = playback_state::snapshot(&self.pool, user, &media.id).await?;
+        Ok(Some(PlaybackSync::from_snapshot(
+            current,
+            SyncOutcome::Current,
+        )))
+    }
+
     pub async fn launch(
         &self,
         user: &UserId,
@@ -239,7 +269,7 @@ impl PlaybackService {
         let change = match request {
             SyncRequest::Progress(_, _, sample) | SyncRequest::Replay(_, _, sample) => {
                 let Some(params) = self
-                    .position_update(&user, &item, sample.position, sample.duration)
+                    .position_update(&user, &media, sample.position, sample.duration)
                     .await?
                 else {
                     return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::BelowFloor));
@@ -254,27 +284,24 @@ impl PlaybackService {
                 PlaybackChange::Save { params, replay }
             }
             SyncRequest::Watched(..) => {
-                let kind = library::find_by_id(&self.pool, media.library_id)
-                    .await?
-                    .r#type;
-                if !matches!(kind, library::LibraryType::Movie | library::LibraryType::Tv) {
-                    return Err(ModelError::InvalidModel("expected a movie or episode").into());
+                if !self.watched_eligible(&media).await? {
+                    return Err(
+                        ModelError::InvalidModel("expected a movie or TV library item").into(),
+                    );
                 }
                 // Manual completion uses server-known seconds only. A 0/0
                 // snapshot can be watched without inventing time credit.
-                let duration =
-                    technical_info::find_optional_by_media_item_id(&self.pool, item.clone())
-                        .await?
-                        .and_then(|info| info.duration_seconds)
-                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-                        .or_else(|| {
-                            before
-                                .state
-                                .as_ref()
-                                .map(|state| state.duration_seconds)
-                                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-                        })
-                        .unwrap_or_default();
+                let duration = self
+                    .current_duration(&media)
+                    .await?
+                    .or_else(|| {
+                        before
+                            .state
+                            .as_ref()
+                            .map(|state| state.duration_seconds)
+                            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                    })
+                    .unwrap_or_default();
                 PlaybackChange::Save {
                     params: super::UpsertPlaybackState {
                         user_id: user.clone(),

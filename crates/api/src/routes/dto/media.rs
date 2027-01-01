@@ -92,6 +92,8 @@ pub struct TechnicalInfoResponse {
     pub probe_attempts: i64,
     #[schema(required)]
     pub audio_tracks: Vec<AudioTrackResponse>,
+    /// Authenticated HLS starts accept absolute audio track indices.
+    pub hls_audio_selection: bool,
     /// Suggested absolute stream index for this viewer, if any.
     pub preferred_audio_index: Option<i64>,
     #[schema(required)]
@@ -118,16 +120,17 @@ impl From<mariner_core::services::ProbeStatus> for ProbeStateResponse {
 }
 
 impl TechnicalInfoResponse {
-    /// Attach server-wide HDR output capability (from boot probes).
-    pub fn with_hdr_output(mut self, available: bool, codec: Option<String>) -> Self {
-        self.hdr_output_available = available;
-        self.hdr_output_codec = codec;
-        self
+    pub fn from_detail(detail: &TechnicalInfoDetail, include_error: bool) -> Self {
+        Self::for_viewer(detail, include_error, Default::default())
     }
 
     /// `include_error` gates the raw probe error (admins only); state and
     /// attempts are safe for every viewer.
-    pub fn from_detail(detail: &TechnicalInfoDetail, include_error: bool) -> Self {
+    pub fn for_viewer(
+        detail: &TechnicalInfoDetail,
+        include_error: bool,
+        playback: mariner_core::services::technical_info::ViewerPlayback,
+    ) -> Self {
         TechnicalInfoResponse {
             summary: detail
                 .summary
@@ -142,8 +145,8 @@ impl TechnicalInfoResponse {
                 .summary
                 .as_ref()
                 .is_some_and(|summary| summary.is_high_bit_depth()),
-            hdr_output_available: false,
-            hdr_output_codec: None,
+            hdr_output_available: playback.hdr_output_available,
+            hdr_output_codec: playback.hdr_output_codec,
             probe_error: detail.probe.error.clone().filter(|_| include_error),
             probe_attempts: detail.probe.attempts,
             audio_tracks: detail
@@ -151,7 +154,8 @@ impl TechnicalInfoResponse {
                 .iter()
                 .map(AudioTrackResponse::from_track)
                 .collect(),
-            preferred_audio_index: None,
+            preferred_audio_index: playback.preferred_audio_index,
+            hls_audio_selection: playback.hls_audio_selection,
             subtitle_tracks: detail
                 .subtitle_tracks
                 .iter()

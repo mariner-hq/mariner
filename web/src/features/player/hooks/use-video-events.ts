@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 
@@ -10,7 +11,7 @@ import { PARTY_SEEK_LAND_BAND_SECONDS } from "@/features/party/lib/party-constan
 import { strings } from "@/lib/strings";
 
 interface VideoEventsParams {
-  recoveryTarget?: RefObject<number | null>;
+  source: SourceTransition;
   videoRef: RefObject<HTMLVideoElement | null>;
   /** Only dep that changes with the item — re-wires the listeners per item. */
   activeItemId: string;
@@ -27,8 +28,6 @@ interface VideoEventsParams {
   liveRef: RefObject<LiveState>;
   totalDurationRef: RefObject<number>;
   modeRef: RefObject<PlaybackMode>;
-  pendingSeekRef: RefObject<number | null>;
-  autoPlayRef: RefObject<boolean>;
   setNextUpVisible: (value: boolean) => void;
   /** Runs once when playback ends with no next episode; the provider owns the
    *  profile `on_finish` routing. */
@@ -45,7 +44,7 @@ interface VideoEventsParams {
  * bind time so changing the slider never re-wires the listeners.
  */
 export function useVideoEvents({
-  recoveryTarget,
+  source,
   videoRef,
   activeItemId,
   persistPosition,
@@ -59,8 +58,6 @@ export function useVideoEvents({
   liveRef,
   totalDurationRef,
   modeRef,
-  pendingSeekRef,
-  autoPlayRef,
   setNextUpVisible,
   onFinished,
   seekHoldRef,
@@ -83,11 +80,11 @@ export function useVideoEvents({
       dispatch({ type: "play" });
     };
     const onPause = () => {
-      if (recoveryTarget?.current != null && (modeRef.current === "hls" || pendingSeekRef.current !== null)) return;
+      if (source.pending(modeRef.current)) return;
       dispatch({ type: "pause" });
     };
     const onTimeUpdate = () => {
-      if (recoveryTarget?.current != null) return;
+      if (source.position != null) return;
       positionRef.current = video.currentTime;
       const contentPosition = video.currentTime + liveRef.current.startSeconds;
       const hold = seekHoldRef.current;
@@ -132,16 +129,12 @@ export function useVideoEvents({
       // Direct play/remux apply the resume position once metadata is here (HLS
       // already starts at the right place), then start playback.
       if (modeRef.current === "direct" || modeRef.current === "remux") {
-        if (pendingSeekRef.current != null) {
-          video.currentTime = pendingSeekRef.current;
-          positionRef.current = pendingSeekRef.current;
-          if (recoveryTarget) recoveryTarget.current = null;
-          pendingSeekRef.current = null;
+        const { seek, play } = source.nativeReady();
+        if (seek !== null) {
+          video.currentTime = seek;
+          positionRef.current = seek;
         }
-        if (autoPlayRef.current) {
-          // canplay repeats after seeks and stalls. Consume this source's start
-          // request even if play() rejects; only a new gesture should retry it.
-          autoPlayRef.current = false;
+        if (play) {
           void attemptPlay(video)?.catch(() => {
             // Autoplay blocked (or not ready yet) — the play button stays visible.
           });
@@ -153,7 +146,7 @@ export function useVideoEvents({
       dispatch({ type: "volume", volume: Math.round(video.volume * 100), muted: video.muted });
     };
     const onEnded = () => {
-      if (recoveryTarget?.current != null) return;
+      if (source.position != null) return;
       dispatch({ type: "ended" });
       // Save the end position so the server marks the item completed.
       const total = totalDurationRef.current;
@@ -202,7 +195,7 @@ export function useVideoEvents({
     };
   }, [
     activeItemId,
-    recoveryTarget,
+    source,
     persistPosition,
     persistPositionEnabled,
     onPlaybackStart,
@@ -215,8 +208,6 @@ export function useVideoEvents({
     liveRef,
     totalDurationRef,
     modeRef,
-    pendingSeekRef,
-    autoPlayRef,
     setNextUpVisible,
     seekHoldRef,
     seekHoldUntilRef,

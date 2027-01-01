@@ -13,7 +13,8 @@ pub struct PlaybackGrantResponse {
 }
 
 impl PlaybackGrantResponse {
-    pub fn new(item: &ItemId, grant: IssuedGrant, interval: u64, anchor: f64) -> Self {
+    pub fn new(item: &ItemId, grant: IssuedGrant, interval: u64) -> Self {
+        let anchor = grant.start_seconds;
         Self {
             grant_id: grant.id.to_string(),
             playback_url: format!(

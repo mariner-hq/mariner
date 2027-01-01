@@ -72,6 +72,33 @@ function renderSeasonPage(id = "season-1") {
 }
 
 describe("SeasonPage", () => {
+  it.each([101, 201])("reaches all %i episodes even with tied numbers", async total => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
+    const rows = Array.from({ length: total }, (_, i) =>
+      makeItem({ id: `e${i}`, title: `Show ${i}`, episode_number: 1 }));
+    for (let offset = 0; offset < total; offset += 100) {
+      seasonItemsMock.mockResolvedValueOnce(apiOk({ items: rows.slice(offset, offset + 100), total, offset, limit: 100 }));
+    }
+    renderSeasonPage();
+    for (let offset = 100; offset < total; offset += 100) {
+      fireEvent.click(await screen.findByText(strings.pagination.loadMore));
+      expect((await screen.findAllByText(`Show ${offset}`)).length).toBeGreaterThan(0);
+    }
+    expect(screen.getAllByText("Show 0").length).toBeGreaterThan(0);
+    expect(screen.queryByText(strings.pagination.loadMore)).toBeNull();
+  });
+
+  it("distinguishes a failed episode read from an empty season", async () => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
+    seasonItemsMock.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
+    renderSeasonPage();
+    const retry = await screen.findByText(strings.error.retry);
+    expect(screen.queryByText(strings.library.emptyBody)).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText(strings.library.emptyBody)).toBeInTheDocument();
+  });
+
   it("renders the season's info and its episodes", async () => {
     seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
     seasonItemsMock.mockResolvedValue(

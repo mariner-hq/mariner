@@ -177,8 +177,8 @@ impl AuthService {
     pub async fn list_sessions(
         &self,
         page: crate::PageWindow,
-    ) -> Result<Vec<SessionWithUser>, ServiceError> {
-        Ok(session::list_all(&self.pool, page).await?)
+    ) -> Result<crate::Page<SessionWithUser>, ServiceError> {
+        Ok(page.finish(session::list_all(&self.pool, page).await?))
     }
 
     /// List one account's own sessions (expired included).
@@ -186,8 +186,8 @@ impl AuthService {
         &self,
         user_id: UserId,
         page: crate::PageWindow,
-    ) -> Result<Vec<SessionWithUser>, ServiceError> {
-        Ok(session::list_for_user(&self.pool, user_id, page).await?)
+    ) -> Result<crate::Page<SessionWithUser>, ServiceError> {
+        Ok(page.finish(session::list_for_user(&self.pool, user_id, page).await?))
     }
 
     /// Revoke a session by opaque id; the next request with its token fails.
@@ -488,8 +488,8 @@ mod tests {
             .list_sessions_for_user(a.id.clone(), crate::PageWindow::default())
             .await
             .expect("list own");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].user_id, a.id);
+        assert_eq!(rows.items.len(), 1);
+        assert_eq!(rows.items[0].user_id, a.id);
 
         let session_a = mariner_db::models::session::find_by_token(&db.pool, &token_a)
             .await

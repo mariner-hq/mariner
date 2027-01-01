@@ -1,8 +1,33 @@
 use super::*;
 
+/// Authenticated detail only. Eligible files include standalone TV library items.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WatchedDetailResponse {
+    pub eligible: bool,
+    /// Current viewer state without a launch, null for missing or non-video items.
+    #[schema(required)]
+    pub snapshot: Option<crate::routes::dto::PlaybackSyncResponse>,
+}
+
+impl WatchedDetailResponse {
+    pub fn from_snapshot(
+        current: Option<&mariner_core::services::playback::PlaybackSync>,
+        viewer: &mariner_core::UserId,
+    ) -> Self {
+        Self {
+            eligible: current.is_some(),
+            snapshot: current
+                .map(|s| crate::routes::dto::PlaybackSyncResponse::from_sync(s, viewer)),
+        }
+    }
+}
+
 /// A media item with its effective metadata merged in.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ItemResponse {
+    /// Present on authenticated GET /items/{id} only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watched: Option<WatchedDetailResponse>,
     pub id: String,
     pub library_id: String,
     pub path: String,
@@ -242,6 +267,7 @@ impl ItemResponse {
             mariner_score: meta.and_then(|m| m.mariner_score),
             mariner_popularity: meta.and_then(|m| m.mariner_popularity),
             trailers: Vec::new(),
+            watched: None,
             companies: Vec::new(),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
             genres: Vec::new(),

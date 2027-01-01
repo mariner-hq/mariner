@@ -29,8 +29,9 @@ export function useSmartPlaylist(id: string) {
 
 /** Items and shows matching a saved filter, cached as offset pages
  *  ("Load more" appends); episodes collapse into their show. */
-export function useSmartPlaylistItems(id: string) {
+export function useSmartPlaylistItems(id: string, visit?: string) {
   return usePaginatedQuery<LibraryItemResponse>({
+    visit,
     queryKey: smartPlaylistKeys.items(id),
     enabled: id.length > 0,
     identity: entryId,

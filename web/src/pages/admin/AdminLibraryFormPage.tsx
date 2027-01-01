@@ -4,6 +4,7 @@ import { FolderOpen, HardDrive, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { Select } from "@/components/ui/Select";
 import { useCreateLibrary, useDetectedFolders, useLibrary, useUpdateLibrary } from "@/hooks/use-libraries";
 import { apiErrorMessage, isApiError } from "@/lib/api";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
@@ -150,20 +151,15 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
             <label htmlFor="lib-language" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
               {strings.admin.libraries.language}
             </label>
-            <select
+            <Select
+              options={languageOptions}
+              placeholder={strings.admin.libraries.languageDefault}
               id="lib-language"
               aria-describedby="lib-language-hint"
               value={language}
               onChange={(event) => setLanguage(event.target.value)}
               className={adminInputClasses}
-            >
-              <option value="">{strings.admin.libraries.languageDefault}</option>
-              {languageOptions.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            />
             <p id="lib-language-hint" className="text-label-md text-on-surface-variant">
               {strings.admin.libraries.languageHint}
             </p>

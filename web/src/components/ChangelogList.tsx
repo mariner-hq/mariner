@@ -1,26 +1,22 @@
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import { ErrorState } from "@/components/ui/ErrorState";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useChangelog } from "@/hooks/use-meta";
+import type { Release } from "@/lib/changelog";
 import { activeLocale, localizedLabel, strings } from "@/lib/strings";
 
 const dates = new Intl.DateTimeFormat(activeLocale, { dateStyle: "long", timeZone: "UTC" });
 
 /** Placeholder releases while the feed loads — same card rhythm as the list. */
-function ChangelogSkeleton() {
+export function ChangelogSkeleton() {
   return (
     <div className="space-y-4" aria-hidden="true">
-      {Array.from({ length: 2 }).map((_, release) => (
-        // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
+      {["latest", "previous"].map(release => (
         <div key={release} className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
           <div className="flex items-center gap-3">
             <Skeleton className="h-5 w-20 rounded-full" />
             <Skeleton className="h-6 w-40" />
           </div>
           <div className="mt-4 space-y-2">
-            {Array.from({ length: 3 }).map((__, line) => (
-              // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
+            {["heading", "summary", "details"].map(line => (
               <Skeleton key={line} className="h-4 w-3/4" />
             ))}
           </div>
@@ -30,26 +26,7 @@ function ChangelogSkeleton() {
   );
 }
 
-export function ChangelogList() {
-  const { data: releases, isLoading, isError, refetch } = useChangelog();
-
-  if (isLoading) return <ChangelogSkeleton />;
-
-  if (isError) {
-    return (
-      <ErrorState
-        role="status"
-        title={strings.changelog.loadError}
-        action={
-          <Button variant="outline" size="sm" onClick={() => void refetch()}>
-            {strings.changelog.retry}
-          </Button>
-        }
-      />
-    );
-  }
-
-  const entries = releases ?? [];
+export function ChangelogList({ entries }: { entries: readonly Release[] }) {
   if (entries.length === 0) {
     return <p className="text-body-md text-on-surface-variant">{strings.changelog.empty}</p>;
   }

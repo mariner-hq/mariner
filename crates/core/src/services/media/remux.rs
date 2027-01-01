@@ -195,9 +195,17 @@ impl GrowingRemux {
             // The job writes the header within ~100 ms; on failure it removes the
             // partial and exits, which bounds this wait.
             let mut file = loop {
+                // Only an open issued after publication can establish that
+                // the finished job left no output. The file may appear while
+                // the first open's NotFound result waits on the executor.
+                let final_open = self.exited();
                 match tokio::fs::File::open(&path).await {
                     Ok(f) => break f,
-                    Err(_) if self.exited() => return,
+                    Err(error) if final_open => {
+                        let _ = tx.send(Err(error)).await;
+                        return;
+                    }
+                    Err(_) if self.exited() => continue,
                     Err(_) => tokio::select! {
                         _ = tx.closed() => return,
                         _ = tokio::time::sleep(REMUX_GROW_POLL) => {}
@@ -207,19 +215,28 @@ impl GrowingRemux {
 
             let mut buf = vec![0u8; REMUX_GROW_CHUNK];
             loop {
+                // EOF from a read started before publication can predate
+                // the final write. Drain once more after observing exit.
+                let final_read = self.exited();
                 let n = match file.read(&mut buf).await {
                     Ok(n) => n,
-                    Err(_) => return,
+                    Err(error) => {
+                        let _ = tx.send(Err(error)).await;
+                        return;
+                    }
                 };
                 if n == 0 {
                     // Current EOF: regular-file reads re-check the size, so a
                     // growing file yields more next time; only the job's exit ends
                     // the stream.
-                    if self.exited() {
+                    if final_read {
                         if !self.succeeded() {
                             let _ = tx.send(Err(std::io::Error::other("remux failed"))).await;
                         }
                         return;
+                    }
+                    if self.exited() {
+                        continue;
                     }
                     // A disconnect is only observable on send, so select on
                     // `tx.closed` too — a dropped receiver must free this task and
@@ -895,6 +912,38 @@ mod tests {
     use super::*;
     use crate::ItemId;
     use std::time::Duration;
+
+    #[test]
+    fn completed_remux_is_read_even_when_first_open_missed_the_file() {
+        use futures_util::StreamExt;
+        // One blocking worker orders the first open before the producer. Keep
+        // the async executor parked until the producer has published completion.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("growing.mp4");
+            let job = InFlightRemux::new(CancellationToken::new());
+            let mut stream = growing_handle(path.clone(), &job).into_stream();
+            tokio::task::yield_now().await;
+            let (done, ready) = std::sync::mpsc::channel();
+            tokio::task::spawn_blocking(move || {
+                std::fs::write(path, [9; 1024]).unwrap();
+                job.success.store(true, Ordering::Release);
+                job.exited.store(true, Ordering::Release);
+                done.send(()).unwrap();
+            });
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(
+                stream.next().await.transpose().unwrap(),
+                Some(vec![9; 1024])
+            );
+            assert!(stream.next().await.is_none());
+        });
+    }
 
     /// Copies the source to the output (no ffmpeg) after a brief yield, so the
     /// spawned task and the test can interleave.

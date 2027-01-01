@@ -1130,8 +1130,9 @@ export interface paths {
         put?: never;
         /**
          * List the viewer's favorited media items for a compound query.
-         * @description Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes
-         *     surface directly rather than rolling up into their show.
+         * @description The request must include a valid scope. The route always searches the
+         *     viewer's favorites regardless of that scope. Episodes appear as individual
+         *     `ItemSummaryResponse` entries.
          */
         post: operations["browse_favorites"];
         delete?: never;
@@ -2079,7 +2080,7 @@ export interface paths {
          *     reset on ordinary restart or download removal. Use a fresh mutation UUID per
          *     immutable request and retry with exactly the same payload. Probed duration wins;
          *     profile save and completion thresholds apply when received (defaults 5% and 95%).
-         *     Use watched for explicit movie/episode completion and reset for unwatched.
+         *     Use watched for present movie and TV library files, including standalone extras, and reset for unwatched.
          *     Both require the current revision and supersede earlier playback starts.
          *     Watched credits one transition, with zero seconds if duration is unknown.
          *     An identical last accepted mutation
@@ -5433,6 +5434,7 @@ export interface components {
             vote_average?: number | null;
             /** Format: int64 */
             vote_count?: number | null;
+            watched?: null | components["schemas"]["WatchedDetailResponse"];
             /** Format: int64 */
             year?: number | null;
         };
@@ -6608,7 +6610,7 @@ export interface components {
             mode: components["schemas"]["PlaybackGrantMode"];
             /**
              * Format: double
-             * @description Remux anchor. Direct players seek with Range.
+             * @description Remux anchor in seconds, capped at 315576000. Direct players seek with Range.
              */
             start_seconds?: number | null;
             video_codec: string;
@@ -7591,6 +7593,8 @@ export interface components {
             hdr_output_codec?: string | null;
             /** @description Whether the primary video stream is higher than 8-bit depth. */
             high_bit_depth: boolean;
+            /** @description Authenticated HLS starts accept absolute audio track indices. */
+            hls_audio_selection: boolean;
             /**
              * Format: int64
              * @description Suggested absolute stream index for this viewer, if any.
@@ -7950,6 +7954,11 @@ export interface components {
         ValidateProviderCredentialRequest: {
             key: string;
         };
+        /** @description Authenticated detail only. Eligible files include standalone TV library items. */
+        WatchedDetailResponse: {
+            eligible: boolean;
+            snapshot: null | components["schemas"]["PlaybackSyncResponse"];
+        };
         /** @description One webhook config as exposed over the API. */
         WebhookConfigResponse: {
             /** Format: int64 */
@@ -8037,6 +8046,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_AdminDownloadResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Admin only */
@@ -10074,6 +10092,15 @@ export interface operations {
                     "application/json": components["schemas"]["PageResponse_ArtistResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -10109,6 +10136,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtistDetailResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Artist not found */
@@ -10164,6 +10200,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_AlbumResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Artist not found */
@@ -11022,7 +11067,7 @@ export interface operations {
                     "application/json": components["schemas"]["PaginatedItemsResponse"];
                 };
             };
-            /** @description Invalid filter or sort */
+            /** @description Invalid scope, filter, or sort */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11554,6 +11599,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_DownloadResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };
@@ -13361,6 +13415,8 @@ export interface operations {
                 client_session_id?: string;
                 /** @description Absolute audio track_index from technical-info. Omit for legacy selection. */
                 audio_index?: number;
+                /** @description TV alias for audio_index. Supply only one spelling. */
+                audio_track_index?: number;
                 /** @description Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead. */
                 subtitle_track_id?: string;
                 /** @description Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default. */
@@ -13382,6 +13438,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HlsSessionResponse"];
+                };
+            };
+            /** @description Malformed query or both audio_index and audio_track_index supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Authentication required */
@@ -15593,6 +15658,15 @@ export interface operations {
                     "application/json": components["schemas"]["MarkerStatusResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -16382,6 +16456,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_SessionResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Authentication required */
@@ -17792,6 +17875,15 @@ export interface operations {
                     "application/json": components["schemas"]["PageResponse_SessionResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -19118,6 +19210,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_ShowSummaryResponse"];
+                };
+            };
+            /** @description Malformed query, including invalid offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Internal server error */

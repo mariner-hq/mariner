@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { collectionKeys } from "@/lib/query-keys";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -35,6 +36,31 @@ beforeEach(() => {
 });
 
 describe("CollectionPickerDialog", () => {
+  it("keeps the existing choices and draft when a membership refresh fails", async () => {
+    const { queryClient } = renderWithProvider(
+      <CollectionPickerDialog open onOpenChange={() => {}} targetKind="item" targetId="item-1" />,
+    );
+    await screen.findByText("Sci-Fi");
+    const input = screen.getByLabelText(strings.collections.nameLabel);
+    fireEvent.change(input, { target: { value: "New collection" } });
+    listGetMock.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: collectionKeys.all });
+    });
+    expect(await screen.findByText(strings.error.retry)).toBeVisible();
+    expect(screen.getByText("Sci-Fi")).toBeVisible();
+    expect(input).toHaveValue("New collection");
+  });
+
+  it("retries a failed membership read without implying an empty library", async () => {
+    listGetMock.mockRejectedValueOnce(new Error("offline"));
+    renderWithProvider(<CollectionPickerDialog open onOpenChange={() => {}} targetKind="item" targetId="item-1" />);
+    const retry = await screen.findByText(strings.error.retry);
+    expect(screen.queryByText(strings.collections.emptyTitle)).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText("Sci-Fi")).toBeVisible();
+  });
+
   it("preserves the draft after failed creation and reports a separate membership failure", async () => {
     listPostMock.mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
       .mockResolvedValueOnce(apiOk({ id: "col-new" }));

@@ -94,6 +94,10 @@ pub const HOME_ORDERING_KEY: &str = "home.ordering";
 
 /// Per-profile interface language override; `""` means match the device/default.
 pub const UI_LANGUAGE_KEY: &str = "interface.language";
+pub const PREFERRED_AUDIO_LANGUAGE_KEY: &str = "playback.preferred_audio_language";
+
+/// Deprecated v0.5 profile flag. Installation setup is exclusively admin-owned.
+pub const SETUP_COMPLETION_KEY: &str = "onboarding.setup_completed";
 
 // One literal supplies both the registry's JSON and the typed playback default.
 macro_rules! playback_percent {
@@ -166,7 +170,7 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     SAVE_PERCENT,
     COMPLETION_PERCENT,
     PreferenceDef {
-        key: "playback.preferred_audio_language",
+        key: PREFERRED_AUDIO_LANGUAGE_KEY,
         kind: PreferenceKind::Language,
         default_json: "\"\"",
         section: PreferenceSection::Playback,
@@ -202,6 +206,13 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     },
     PreferenceDef {
         key: "onboarding.tour_completed",
+        kind: PreferenceKind::Bool,
+        default_json: "false",
+        section: PreferenceSection::Onboarding,
+        hidden: true,
+    },
+    PreferenceDef {
+        key: SETUP_COMPLETION_KEY,
         kind: PreferenceKind::Bool,
         default_json: "false",
         section: PreferenceSection::Onboarding,

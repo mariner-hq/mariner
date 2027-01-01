@@ -199,6 +199,7 @@ async fn update_markers(
     params(("id" = String, Path, description = "Library id"), PaginationParams),
     responses(
         (status = 200, description = "Marker analysis status", body = MarkerStatusResponse),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "Library not found", body = ErrorBody),
@@ -222,15 +223,12 @@ async fn get_markers_status(
         ApiError::ServiceUnavailable("marker analysis is not configured on this server".into())
     })?;
     let page = mariner_core::PageWindow::from(params);
-    let failed_seasons = analysis
-        .failed_by_library(library_id, page)
-        .await?
-        .iter()
-        .map(FailedMarkerAnalysisDto::from_row)
-        .collect();
+    let mariner_core::Page { items: rows, info } =
+        analysis.failed_by_library(library_id, page).await?;
+    let failed_seasons = rows.iter().map(FailedMarkerAnalysisDto::from_row).collect();
     Ok(Json(MarkerStatusResponse::from_parts(
         &analysis.status(),
-        PageResponse::from_rows(failed_seasons, page),
+        PageResponse::from_rows(failed_seasons, info),
     )))
 }
 
@@ -774,7 +772,15 @@ mod tests {
         db.handle
             .scaffold_tv_hierarchy(
                 tv.id.clone(),
-                vec![("Failing Show".to_string(), 1, "Failing Show".to_string())],
+                (1..=21)
+                    .map(|number| {
+                        (
+                            "Failing Show".to_string(),
+                            number,
+                            "Failing Show".to_string(),
+                        )
+                    })
+                    .collect(),
             )
             .await
             .expect("scaffold show + season");
@@ -784,23 +790,22 @@ mod tests {
             .into_iter()
             .next()
             .expect("one show");
-        let season = tv_season::find_by_show_id(&db.pool, show.id.clone())
+        let seasons = tv_season::find_by_show_id(&db.pool, show.id.clone())
             .await
-            .expect("find seasons")
-            .into_iter()
-            .next()
-            .expect("one season");
-        mariner_core::models::marker_analysis::mark_failed(
-            &db.handle,
-            &show.id,
-            season.id,
-            "hash".into(),
-            1,
-            3,
-            "ffmpeg failed".into(),
-        )
-        .await
-        .expect("mark failed");
+            .expect("find seasons");
+        for season in seasons {
+            mariner_core::models::marker_analysis::mark_failed(
+                &db.handle,
+                &show.id,
+                season.id,
+                "hash".into(),
+                1,
+                3,
+                "ffmpeg failed".into(),
+            )
+            .await
+            .expect("mark failed");
+        }
 
         let svc = MarkerAnalysisService::new(
             db.pool.clone(),
@@ -839,19 +844,19 @@ mod tests {
         let failed = body["failed_seasons"]
             .as_array()
             .expect("failed_seasons array");
-        assert_eq!(failed.len(), 1);
+        assert_eq!(failed.len(), 20);
         assert_eq!(failed[0]["show_title"], "Failing Show");
-        assert_eq!(failed[0]["season_number"], 1);
+        assert!(failed.iter().all(|row| row["season_number"].is_number()));
         assert_eq!(failed[0]["last_error"], "ffmpeg failed");
         assert_eq!(body["limit"], 20);
-        assert_eq!(body["has_more"], false);
+        assert_eq!(body["has_more"], true);
 
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/v1/libraries/{}/markers-status?limit=999&offset=1",
+                        "/api/v1/libraries/{}/markers-status?limit=999&offset=21",
                         tv.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
@@ -863,7 +868,7 @@ mod tests {
         let page = body_json(res).await;
         assert_eq!(page["failed_seasons"], serde_json::json!([]));
         assert_eq!(page["limit"], 100);
-        assert_eq!(page["offset"], 1);
+        assert_eq!(page["offset"], 21);
         assert_eq!(page["has_more"], false);
 
         let res = app

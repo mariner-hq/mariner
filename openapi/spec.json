@@ -7,7 +7,7 @@
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/api/v1/activity-feed": {
@@ -101,6 +101,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_AdminDownloadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -2227,6 +2237,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -2285,6 +2305,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ArtistDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -2367,6 +2397,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_AlbumResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -3243,7 +3283,7 @@
           "browse"
         ],
         "summary": "List the viewer's favorited media items for a compound query.",
-        "description": "Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes\nsurface directly rather than rolling up into their show.",
+        "description": "The request must include a valid scope. The route always searches the\nviewer's favorites regardless of that scope. Episodes appear as individual\n`ItemSummaryResponse` entries.",
         "operationId": "browse_favorites",
         "requestBody": {
           "content": {
@@ -3267,7 +3307,7 @@
             }
           },
           "422": {
-            "description": "Invalid filter or sort",
+            "description": "Invalid scope, filter, or sort",
             "content": {
               "application/json": {
                 "schema": {
@@ -3926,6 +3966,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_DownloadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -6378,6 +6428,16 @@
             }
           },
           {
+            "name": "audio_track_index",
+            "in": "query",
+            "description": "TV alias for audio_index. Supply only one spelling.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "subtitle_track_id",
             "in": "query",
             "description": "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.",
@@ -6403,6 +6463,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HlsSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query or both audio_index and audio_track_index supplied",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -7501,7 +7571,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset clears current progress and completion,\nreturning null state while retaining lifetime plays, watch statistics and revision. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nprofile save and completion thresholds apply when received (defaults 5% and 95%).\nUse watched for explicit movie/episode completion and reset for unwatched.\nBoth require the current revision and supersede earlier playback starts.\nWatched credits one transition, with zero seconds if duration is unknown.\nAn identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.\nFor every intent, send expected_viewer from discovery to fence account changes.\nOmission or null is supported for compatibility: the write is scoped solely\nto the currently authenticated account, with no account-change protection.",
+        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset clears current progress and completion,\nreturning null state while retaining lifetime plays, watch statistics and revision. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nprofile save and completion thresholds apply when received (defaults 5% and 95%).\nUse watched for present movie and TV library files, including standalone extras, and reset for unwatched.\nBoth require the current revision and supersede earlier playback starts.\nWatched credits one transition, with zero seconds if duration is unknown.\nAn identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.\nFor every intent, send expected_viewer from discovery to fence account changes.\nOmission or null is supported for compatibility: the write is scoped solely\nto the currently authenticated account, with no account-change protection.",
         "operationId": "put_playback_sync",
         "parameters": [
           {
@@ -9212,6 +9282,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -10115,6 +10195,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_SessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -11916,6 +12006,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -13347,6 +13447,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_ShowSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query, including invalid offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -18139,6 +18249,17 @@
             ],
             "format": "int64"
           },
+          "watched": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WatchedDetailResponse",
+                "description": "Present on authenticated GET /items/{id} only."
+              }
+            ]
+          },
           "year": {
             "type": [
               "integer",
@@ -21080,7 +21201,7 @@
               "null"
             ],
             "format": "double",
-            "description": "Remux anchor. Direct players seek with Range."
+            "description": "Remux anchor in seconds, capped at 315576000. Direct players seek with Range."
           },
           "video_codec": {
             "type": "string"
@@ -23639,6 +23760,7 @@
           "hdr_output_available",
           "probe_attempts",
           "audio_tracks",
+          "hls_audio_selection",
           "subtitle_tracks"
         ],
         "properties": {
@@ -23662,6 +23784,10 @@
           "high_bit_depth": {
             "type": "boolean",
             "description": "Whether the primary video stream is higher than 8-bit depth."
+          },
+          "hls_audio_selection": {
+            "type": "boolean",
+            "description": "Authenticated HLS starts accept absolute audio track indices."
           },
           "preferred_audio_index": {
             "type": [
@@ -24472,6 +24598,30 @@
         "properties": {
           "key": {
             "type": "string"
+          }
+        }
+      },
+      "WatchedDetailResponse": {
+        "type": "object",
+        "description": "Authenticated detail only. Eligible files include standalone TV library items.",
+        "required": [
+          "eligible",
+          "snapshot"
+        ],
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "snapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaybackSyncResponse",
+                "description": "Current viewer state without a launch, null for missing or non-video items."
+              }
+            ]
           }
         }
       },

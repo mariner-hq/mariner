@@ -1,6 +1,7 @@
 import { snapshot } from "./playback-snapshot";
+import * as directPlay from "@/features/player/lib/direct-play";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { authSession } from "@/test/mocks/auth";
 import { authKeys } from "@/lib/query-keys";
 import { useEffect, useRef } from "react";
@@ -449,6 +450,90 @@ describe("PlayerProvider", () => {
     expect(hls?.config?.startPosition).toBe(0);
   });
 
+  it.each([true, false])("keeps fallback HLS when audio metadata recovers (playing: %s)", async (playing) => {
+    const api = setupApi();
+    const info = api("items.technical_info.get");
+    info.mockRejectedValue(new Error("probe unavailable"));
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    const mint = api("streaming.items.hls.get");
+    expect(mint.mock.calls[0]?.[1]).toMatchObject({ start_seconds: 0 });
+    expect(mint.mock.calls[0]?.[1]).not.toHaveProperty("audio_index");
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    setMediaState(2590, 85);
+    if (!playing) fireEvent.pause(video);
+    await waitFor(() => expect(resultRef.current?.state.playing).toBe(playing));
+    const first = hlsMockRef.current;
+    const load = vi.spyOn(video, "load");
+    const saves = api("playback.items.playback_sync.put");
+    const saved = saves.mock.calls.length;
+    playSpy.mockClear();
+    info.mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 4,
+      audio_tracks: [
+        { track_index: 1, language: "eng", codec: "aac", channels: 2 },
+        { track_index: 4, language: "fra", codec: "ac3", channels: 6 },
+      ],
+      summary: { container: "matroska", video_codec: "h264", audio_codec: "aac", duration_seconds: 2590 },
+    }));
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await waitFor(() => expect(resultRef.current?.audioTracks).toHaveLength(2));
+    expect(mint).toHaveBeenCalledOnce();
+    expect(first?.destroy).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(saves).toHaveBeenCalledTimes(saved);
+    expect(video.currentTime).toBe(85);
+    expect(resultRef.current?.state.position).toBe(85);
+    expect(resultRef.current?.state.playing).toBe(playing);
+    expect(resultRef.current?.activeAudio).toBeNull();
+
+    // Let the paused case exercise rollback to the original unmapped stream.
+    if (!playing) mint.mockResolvedValueOnce({ error: { code: "forbidden", message: "denied" } });
+    act(() => resultRef.current?.actions.setAudio("4"));
+    await waitFor(() => expect(mint.mock.calls[1]?.[1]).toMatchObject({ audio_index: 4, start_seconds: 85 }));
+    if (!playing) {
+      await waitFor(() => expect(mint.mock.calls[2]?.[1]).toMatchObject({ start_seconds: 85 }));
+      expect(mint.mock.calls[2]?.[1]).not.toHaveProperty("audio_index");
+      expect(await screen.findByText(strings.player.audioSwitchFailed)).toBeInTheDocument();
+    }
+    await waitForHls(resultRef);
+    expect(resultRef.current?.activeAudio).toBe(playing ? "4" : null);
+    expect(resultRef.current?.state.position).toBe(85);
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+    act(() => resultRef.current?.actions.open("item-2"));
+    await waitFor(() => expect(mint).toHaveBeenLastCalledWith("item-2", expect.objectContaining({
+      audio_index: 4, start_seconds: 0,
+    })));
+  });
+
+  it("keeps the active HLS reader and playhead when the network reconnects", async () => {
+    const api = setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    fireEvent.canPlay(videoEl());
+    fireEvent.play(videoEl());
+    setMediaState(2590, 85);
+    const first = hlsMockRef.current;
+    const mint = api("streaming.items.hls.get");
+    mint.mockResolvedValue({ data: mockHlsSession({
+      session_id: "replacement",
+      master_playlist_url: "/api/v1/hls/replacement/master.m3u8",
+    }) });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(hlsMockRef.current).toBe(first);
+    expect(videoEl().currentTime).toBe(85);
+  });
+
   it("waits for the master playlist before handing the URL to hls.js", async () => {
     setupApi();
     let resolveReady!: (ready: boolean) => void;
@@ -623,6 +708,25 @@ describe("PlayerProvider", () => {
     if (fail) expect(videoEl().currentTime).toBe(92);
     expect(playSpy).not.toHaveBeenCalled();
     expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+  });
+
+  it("plans a manual stereo to multichannel switch using the selected codec and channels", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const plan = vi.spyOn(directPlay, "explainPlaybackMode");
+    api("items.technical_info.get").mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 1,
+      audio_tracks: [
+        { track_index: 1, codec: "aac", channels: 2 },
+        { track_index: 7, codec: "ac3", channels: 6 },
+      ],
+      summary: { container: "mp4", video_codec: "h264", audio_codec: "aac", audio_channels: 2, duration_seconds: 2590 },
+    }));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    fireEvent.canPlay(videoEl());
+    act(() => resultRef.current?.actions.setAudio("7"));
+    expect(plan).toHaveBeenLastCalledWith(videoEl(), expect.objectContaining({ audio_codec: "ac3", audio_channels: 6 }), true);
   });
 
   it("returns to the working audio after a failed switch", async () => {

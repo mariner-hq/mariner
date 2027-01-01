@@ -67,6 +67,7 @@ timestamped filename in version order:
 | `20261228000001_lifetime_plays.sql` | independent progress resets and monthly watch credits |
 | `20261230000002_installation_state.sql` | singleton installation state with a nullable setup completion timestamp |
 | `20270101000008_session_pagination.sql` | newest-first session indexes for all accounts and per-account pages |
+| `20270101000009_audio_track_metadata.sql` | nullable audio track title and default, commentary and visual impairment flags, initially false for existing tracks |
 
 Note: the 0.1.0–0.2.1 releases shipped the 18-file baseline with the old
 `scripts/schema/0.1.0.schema` comment line; the migration runner reconciles that

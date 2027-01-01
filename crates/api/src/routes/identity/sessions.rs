@@ -35,6 +35,7 @@ pub fn router() -> Router<crate::AppState> {
     params(PaginationParams),
     responses(
         (status = 200, description = "All sessions with owning user", body = PageResponse<SessionResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
     )
@@ -47,14 +48,17 @@ async fn list_sessions(
     let page = mariner_core::PageWindow::from(params);
     require_admin(&auth)?;
 
-    let sessions = service.list_sessions(page).await?;
+    let mariner_core::Page {
+        items: sessions,
+        info,
+    } = service.list_sessions(page).await?;
     let current_session_id = auth.session_id;
     Ok(Json(PageResponse::from_rows(
         sessions
             .iter()
             .map(|s| SessionResponse::from_session(s, &current_session_id))
             .collect(),
-        page,
+        info,
     )))
 }
 

@@ -41,28 +41,35 @@ function renderPanel() {
       open
       onClose={vi.fn()}
       initialTab="quality"
-      qualities={qualities}
-      activeQuality="0"
-      onQualityChange={vi.fn()}
-      qualityControllable
-      explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      audioTracks={[]}
-      activeAudio={null}
-      onAudioChange={vi.fn()}
-      subtitleTracks={subtitles}
-      activeSubtitle={null}
-      onSubtitleChange={vi.fn()}
-      subtitleOffset={0}
-      onSubtitleOffsetChange={vi.fn()}
-      subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-      onSubtitleStyleChange={vi.fn()}
-      chapters={[]}
-      onChapterSelect={vi.fn()}
+      quality={{ qualities, activeQuality: "0", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+      audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+      subtitles={{ subtitleTracks: subtitles, activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+      chapters={{ chapters: [], onSelect: vi.fn() }}
     />,
   );
 }
 
 describe("SettingsPanel", () => {
+  it("reopens Quality after selecting Audio and closing", () => {
+    const panel = (open: boolean) => (
+      <SettingsPanel
+        open={open}
+        onClose={vi.fn()}
+        initialTab="quality"
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: null, controllable: true }}
+        audio={{ audioTracks: [{ id: "1", label: "English", channels: "2" }], activeAudio: "1", onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
+      />
+    );
+    const { rerender } = render(panel(true));
+    fireEvent.click(screen.getByRole("tab", { name: strings.player.audio }));
+    expect(screen.getByText("English")).toBeVisible();
+    rerender(panel(false));
+    rerender(panel(true));
+    expect(screen.getByRole("tab", { name: strings.player.quality })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("moves focus into the panel on open (useModalFocus)", () => {
     renderPanel();
 
@@ -94,23 +101,10 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="audio"
-        qualities={qualities}
-        activeQuality="0"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[{ id: "aac", label: "AAC 2.0", channels: "2.0" }]}
-        activeAudio="aac"
-        onAudioChange={vi.fn()}
-        subtitleTracks={subtitles}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "0", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [{ id: "aac", label: "AAC 2.0", channels: "2.0" }], activeAudio: "aac", onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
     expect(screen.getByRole("tab", { name: strings.player.audio })).toBeInTheDocument();
@@ -123,23 +117,10 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="quality"
-        qualities={qualities}
-        activeQuality="0"
-        onQualityChange={vi.fn()}
-        qualityControllable
-        explanation={{ mode: "direct", reason: "direct_supported" }}
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={[]}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "0", onQualityChange: vi.fn(), explanation: { mode: "direct", reason: "direct_supported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: [], activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
 
@@ -154,23 +135,10 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="subtitles"
-        qualities={qualities}
-        activeQuality="auto"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={subtitles}
-        activeSubtitle="sub-1"
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0.5}
-        onSubtitleOffsetChange={onSubtitleOffsetChange}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: "sub-1", onSubtitleChange: vi.fn(), subtitleOffset: 0.5, onSubtitleOffsetChange, subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
 
@@ -204,23 +172,10 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="subtitles"
-        qualities={qualities}
-        activeQuality="auto"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={[]}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: [], activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
 
@@ -235,49 +190,21 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="quality"
-        qualities={qualities}
-        activeQuality="auto"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={subtitles}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
-    // The drawer renders null while closed but stays mounted — local tab state
-    // survives, so the next open must re-sync to its requested tab.
     rerender(
       <SettingsPanel
         open={false}
         onClose={vi.fn()}
         initialTab="quality"
-        qualities={qualities}
-        activeQuality="auto"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={subtitles}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
     rerender(
@@ -285,23 +212,10 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="subtitles"
-        qualities={qualities}
-        activeQuality="auto"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={subtitles}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={vi.fn()}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: null, onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange: vi.fn() }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
 
@@ -316,23 +230,10 @@ describe("SettingsPanel", () => {
         open
         onClose={vi.fn()}
         initialTab="subtitles"
-        qualities={qualities}
-        activeQuality="auto"
-        onQualityChange={vi.fn()}
-        explanation={{ mode: "hls", reason: "codec_unsupported" }}
-      qualityControllable
-        audioTracks={[]}
-        activeAudio={null}
-        onAudioChange={vi.fn()}
-        subtitleTracks={subtitles}
-        activeSubtitle="sub-1"
-        onSubtitleChange={vi.fn()}
-        subtitleOffset={0}
-        onSubtitleOffsetChange={vi.fn()}
-        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
-        onSubtitleStyleChange={onSubtitleStyleChange}
-        chapters={[]}
-        onChapterSelect={vi.fn()}
+        quality={{ qualities, activeQuality: "auto", onQualityChange: vi.fn(), explanation: { mode: "hls", reason: "codec_unsupported" }, controllable: true }}
+        audio={{ audioTracks: [], activeAudio: null, onAudioChange: vi.fn() }}
+        subtitles={{ subtitleTracks: subtitles, activeSubtitle: "sub-1", onSubtitleChange: vi.fn(), subtitleOffset: 0, onSubtitleOffsetChange: vi.fn(), subtitleStyle: DEFAULT_SUBTITLE_STYLE, onSubtitleStyleChange }}
+        chapters={{ chapters: [], onSelect: vi.fn() }}
       />,
     );
 

@@ -1,3 +1,4 @@
+import { SourceTransition } from "@/features/player/lib/source-transition";
 import { describe, expect, it, vi } from "vitest";
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
@@ -31,8 +32,7 @@ function Harness({
     positionRef: { current: 0 },
     totalDurationRef: { current: duration },
     modeRef: { current: "direct" as const },
-    pendingSeekRef: { current: null as number | null },
-    autoPlayRef: { current: false },
+    source: new SourceTransition(),
     setNextUpVisible: vi.fn(),
     seekHoldRef: { current: null as number | null },
     seekHoldUntilRef: { current: 0 },
@@ -50,8 +50,7 @@ function Harness({
     liveRef,
     totalDurationRef: refs.totalDurationRef,
     modeRef: refs.modeRef,
-    pendingSeekRef: refs.pendingSeekRef,
-    autoPlayRef: refs.autoPlayRef,
+    source: refs.source,
     setNextUpVisible: refs.setNextUpVisible,
     onFinished,
     seekHoldRef: refs.seekHoldRef,

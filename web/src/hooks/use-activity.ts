@@ -81,10 +81,6 @@ export const RECENT_ACTIVITY_EVENT_NAMES = [
   "stream.started",
 ] as const satisfies readonly EventName[];
 
-/** Root prefix of `activityKeys.recent(limit)`: one invalidation reaches whichever
- *  page size is mounted. */
-const RECENT_ACTIVITY_ROOT = ["activity", "recent"] as const;
-
 /**
  * The admin overview's "Recent activity": newest `limit` entries, keyed by limit so
  * page sizes are separate cache entries. Live-updates on the low-frequency feed
@@ -93,7 +89,7 @@ const RECENT_ACTIVITY_ROOT = ["activity", "recent"] as const;
 export function useRecentActivity(limit = 5, options?: { refetchInterval?: number | false }) {
   const queryClient = useQueryClient();
   const invalidate = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: RECENT_ACTIVITY_ROOT });
+    void queryClient.invalidateQueries({ queryKey: activityKeys.recentRoot });
   }, [queryClient]);
   useSseEvents(RECENT_ACTIVITY_EVENT_NAMES, invalidate, invalidate);
   return useQuery({
@@ -116,10 +112,10 @@ export function useActivityEntries(page = 1) {
   const entries = cached?.entries ?? feed?.entries ?? EMPTY_FEED;
 
   const markAllRead = useCallback(() => {
-    queryClient.setQueryData<typeof feed>(activityKeys.feed(page), (current) =>
+    queryClient.setQueriesData<typeof feed>({ queryKey: activityKeys.feeds }, (current) =>
       current && { ...current, entries: current.entries.map((entry) => (entry.unread ? { ...entry, unread: false } : entry)) },
     );
-  }, [queryClient, page]);
+  }, [queryClient]);
 
   return { entries, markAllRead, isLoading, isError, refetch, hasMore: feed?.hasMore ?? false };
 }

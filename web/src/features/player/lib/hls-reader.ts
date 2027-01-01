@@ -1,49 +1,66 @@
 import { client } from "@/lib/client";
 import { clientSessionId } from "@/features/player/lib/client-session";
 
-// One solo reader per tab. Two overlapping starts can return the same
-// producer id, even across a provider remount. Wait for the newer start
-// to identify its producer before detaching an obsolete response.
 interface Reader {
+  itemId: string;
+  audioIndex?: number;
   sessionId?: string;
 }
 
-let current: Reader | undefined;
-let tabId: string | undefined;
-const obsolete = new Set<string>();
+// The server caps concurrent producers at 64. If more stale responses
+// accumulate during one unresolved mint, leave older ambiguous ids to
+// server cleanup. Guessing which producer won can detach a playing tab.
+const MAX_DEFERRED = 64;
 
-function drain() {
-  if (current && !current.sessionId) return;
-  for (const id of obsolete) {
-    if (id !== current?.sessionId) {
+function tabReaders(clientId: string) {
+  let current: Reader | undefined;
+  const deferred = new Map<string, Reader>();
+
+  function drain() {
+    for (const [id, reader] of deferred) {
+      // These fields participate in producer identity. The requested start
+      // does not suffice: different anchors can clamp to the same window.
+      if (current && !current.sessionId && current.itemId === reader.itemId &&
+          current.audioIndex === reader.audioIndex) continue;
+      deferred.delete(id);
+      if (id === current?.sessionId) continue;
       void client.streaming.hls.deleteById.delete(
-        id, { client_session_id: tabId }, { keepalive: true },
+        id, { client_session_id: clientId }, { keepalive: true },
       ).catch(() => {
         // The server also reaps abandoned readers if the network is down.
       });
     }
+    if (deferred.size > MAX_DEFERRED) {
+      const oldest = deferred.keys().next();
+      if (!oldest.done) deferred.delete(oldest.value);
+    }
   }
-  obsolete.clear();
+
+  return (itemId: string, audioIndex?: number) => {
+    if (current?.sessionId) deferred.set(current.sessionId, current);
+    const reader: Reader = { itemId, audioIndex };
+    current = reader;
+    drain();
+    return {
+      clientId,
+      release() {
+        if (current !== reader) return;
+        current = undefined;
+        if (reader.sessionId) deferred.set(reader.sessionId, reader);
+        drain();
+      },
+      accept(sessionId: string) {
+        reader.sessionId = sessionId;
+        if (current !== reader) deferred.set(sessionId, reader);
+        drain();
+      },
+    };
+  };
 }
 
-export function claimHlsReader() {
-  if (current?.sessionId) obsolete.add(current.sessionId);
-  const reader: Reader = {};
-  current = reader;
-  tabId ??= clientSessionId();
-  function release() {
-    if (current !== reader) return;
-    current = undefined;
-    if (reader.sessionId) obsolete.add(reader.sessionId);
-    drain();
-  }
-  return {
-    clientId: tabId,
-    release,
-    accept(sessionId: string) {
-      reader.sessionId = sessionId;
-      if (current !== reader) obsolete.add(sessionId);
-      drain();
-    },
-  };
+// Ownership outlives a provider remount, including when storage is disabled.
+let claim: ReturnType<typeof tabReaders> | undefined;
+export function claimHlsReader(itemId: string, audioIndex?: number) {
+  claim ??= tabReaders(clientSessionId());
+  return claim(itemId, audioIndex);
 }

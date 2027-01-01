@@ -6,12 +6,13 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useCachedAlbumCovers, useMusicArtist } from "@/features/music/hooks/use-music";
 import { strings } from "@/lib/strings";
 
 export function ArtistPage() {
   const { id } = useParams({ from: "/auth-guard/shell/artist/$id" });
-  const artist = useMusicArtist(id);
+  const artist = useMusicArtist(id, useListingVisit());
   const covers = useCachedAlbumCovers();
 
   if (artist.isLoading) return <RouteFallback />;

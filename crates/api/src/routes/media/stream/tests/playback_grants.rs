@@ -3,6 +3,111 @@ use axum::body::to_bytes;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+#[tokio::test]
+async fn stream_started_once_per_grant_even_across_ranges() {
+    let db = test_support::test_db().await;
+    let (mut state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    state
+        .events
+        .subscribe(mariner_core::event_subscribers::SseSubscriber::new(tx));
+    let app = crate::create_router(state, vec![]);
+    for expected in 1..=2 {
+        let (url, _) = mint(&app, &item, &token, DIRECT).await;
+        assert_eq!(send(&app, Request::head(&url), "").await.status(), 200);
+        assert_eq!(
+            send(&app, Request::get(&url).header(RANGE, "bytes=5000-"), "")
+                .await
+                .status(),
+            416
+        );
+        assert_eq!(rx.len(), expected - 1);
+        for range in ["bytes=0-9", "bytes=10-19", "bytes=10-19"] {
+            assert_eq!(
+                send(&app, Request::get(&url).header(RANGE, range), "")
+                    .await
+                    .status(),
+                206
+            );
+        }
+        assert_eq!(rx.len(), expected);
+    }
+}
+
+#[tokio::test]
+async fn stream_started_requires_successful_response_and_dedups_ranges() {
+    let db = test_support::test_db().await;
+    let (mut state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    state
+        .events
+        .subscribe(mariner_core::event_subscribers::SseSubscriber::new(tx));
+    let app = crate::create_router(state, vec![]);
+    let url = format!("/api/v1/items/{item}/stream?playback_sync=true");
+    for (range, status, count) in [
+        ("bytes=2000-", 416, 0),
+        ("bytes=0-9", 206, 1),
+        ("bytes=10-19", 206, 1),
+    ] {
+        assert_eq!(
+            send(
+                &app,
+                Request::get(&url)
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header(RANGE, range),
+                ""
+            )
+            .await
+            .status(),
+            status
+        );
+        assert_eq!(rx.len(), count);
+    }
+}
+
+#[tokio::test]
+async fn grant_anchor_matches_delivery_limit() {
+    let db = test_support::test_db().await;
+    let (mut state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let (tx, mut rx) = tokio::sync::broadcast::channel(16);
+    state
+        .events
+        .subscribe(mariner_core::event_subscribers::SseSubscriber::new(tx));
+    let app = crate::create_router(state, vec![]);
+    let (url,_) = mint(
+        &app,&item,&token,
+        r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","start_seconds":1e30}"#,
+    ).await;
+    assert!(url.ends_with("start_seconds=315576000"));
+    let seek = url.replace("start_seconds=315576000", "start_seconds=1e30");
+    assert_eq!(send(&app, Request::get(&seek), "").await.status(), 200);
+    let event = rx.try_recv().unwrap();
+    assert_eq!(event.name, "stream.started");
+    let data: Value = serde_json::from_str(&event.payload).unwrap();
+    assert_eq!(data["position_seconds"], 315576000.0);
+}
+
+#[tokio::test]
+async fn audio_metadata_distinguishes_missing_from_io_failure() {
+    let db = test_support::test_db().await;
+    let (state, item, token, _cache, dir) = remux_test_state(&db, &[9; 1024]).await;
+    let app = crate::create_router(state, vec![]);
+    let path = dir.path().join("movie.mkv");
+    std::fs::remove_file(&path).unwrap();
+    let get = || {
+        Request::get(format!(
+            "/api/v1/items/{item}/stream?container=mp4&audio_codec=aac&audio_index=1"
+        ))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+    };
+    assert_eq!(send(&app, get(), "").await.status(), 404);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert_eq!(send(&app, get(), "").await.status(), 500);
+    }
+}
+
 const DIRECT: &str =
     r#"{"mode":"direct","container":"matroska","video_codec":"h264","audio_codec":"aac"}"#;
 const REMUX: &str = r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","start_seconds":42}"#;

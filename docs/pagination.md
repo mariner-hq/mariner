@@ -22,7 +22,8 @@ row only if a successor exists. Offset-only sorts use the number of raw
 rows consumed and `total`. Do not advance on failure.
 
 For lists without a total, `PageWindow` supplies the offset and SQL lookahead
-limit. `PageResponse` strips the extra row and returns `items`, `offset`,
+limit. Services call `PageWindow::finish` before enrichment to trim the
+extra row and preserve continuation. `PageResponse` returns `items`, `offset`,
 `limit`, `has_more`. The generated OpenAPI types define each item shape.
 Marker status retains its counters and names its array `failed_seasons`.
 

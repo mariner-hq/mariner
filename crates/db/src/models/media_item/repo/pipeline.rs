@@ -395,7 +395,7 @@ pub async fn adjacent_episode(
             )
             .fetch_optional(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))
+            .map_err(ModelError::from)
         };
     }
     match direction {

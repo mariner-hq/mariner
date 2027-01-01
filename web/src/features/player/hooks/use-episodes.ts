@@ -1,8 +1,11 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { useSeasonPages } from "@/hooks/use-season-pages";
 import { useEffect } from "react";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { playerKeys } from "@/lib/query-keys";
+import { useProtectedViewer } from "@/hooks/use-auth";
+import { validSnapshot } from "@/lib/playback-sync";
 
 /** Both playback and manual navigation observe the same forward query.
  * A failed lookup must settle promptly for end-of-media handling; manual
@@ -33,42 +36,34 @@ export function useEpisodeSeasons(showId: string) {
   });
 }
 
-// One read-only playback snapshot batch per catalog page.
-const PAGE_SIZE = 50;
-
 export function useEpisodes(seasonId: string, currentId: string | null) {
-  const query = useInfiniteQuery({
-    queryKey: playerKeys.episodes(seasonId),
-    initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) =>
-      assertOk(await client.shows.seasons.items.get(seasonId, {
-        offset: pageParam, limit: PAGE_SIZE, presentable_only: true,
-      }, { signal })),
-    getNextPageParam: ({ offset, items, total }) => {
-      const next = offset + items.length;
-      return items.length && next < total ? next : undefined;
-    },
-  });
-  const { data, fetchNextPage, hasNextPage, fetchStatus, isError } = query;
-  // Only walk as far as the playing row. Other seasons load on demand.
+  const query = useSeasonPages(seasonId, "player");
+  const { items, loadMore, hasMore, recovery } = query;
+  const locating = Boolean(currentId && hasMore && !recovery && !items.some(item => item.id === currentId));
   useEffect(() => {
-    if (!currentId || !hasNextPage || fetchStatus !== "idle" || isError) return;
-    if (!data?.pages.some(page => page.items.some(item => item.id === currentId))) {
-      void fetchNextPage();
-    }
-  }, [currentId, data, fetchNextPage, hasNextPage, fetchStatus, isError]);
-  return query;
+    if (locating) loadMore();
+  }, [locating, loadMore]);
+  return { ...query, locating };
 }
 
 export function useEpisodeProgress(ids: string[]) {
+  const viewer = useProtectedViewer();
   return useQuery({
-    queryKey: playerKeys.episodeProgress(ids),
-    enabled: ids.length > 0,
+    queryKey: playerKeys.episodeProgress(ids, viewer),
+    enabled: ids.length > 0 && Boolean(viewer),
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
       const result = await client.playback.playback_sync.snapshots.post({ item_ids: ids }, { signal });
-      if (!result.data) throw new Error("Playback snapshots unavailable");
+      if (result.data?.version !== 1 || !Array.isArray(result.data.items)) throw new Error("Playback snapshots unavailable");
+      const missing = new Set(ids);
+      for (const { media_item_id: id, snapshot } of result.data.items) {
+        if (!missing.delete(id) || (snapshot !== null &&
+          (!validSnapshot(snapshot, viewer, id) || snapshot.outcome !== "current"))) {
+          throw new Error("Invalid playback snapshot");
+        }
+      }
+      if (missing.size) throw new Error("Incomplete playback snapshots");
       return result.data;
     },
     select: ({ items }) => new Map(items.map(item => [item.media_item_id, item.snapshot?.state])),

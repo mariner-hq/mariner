@@ -270,10 +270,10 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::ItemId;
     use mariner_core::LibraryType;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use mariner_core::{ItemId, PlaybackMutationId};
     use std::collections::HashMap;
     use tower::util::ServiceExt;
 
@@ -359,7 +359,7 @@ mod tests {
                 let raw = body_json(app.clone().oneshot(legacy).await.unwrap()).await;
                 assert_eq!(raw["position_seconds"], position);
                 assert_eq!(raw["updated_at"], sync["updated_at"]);
-                let stale = json!({"intent":"progress","base_revision":0,"mutation_id":ItemId::new(),"position_seconds":31,"duration_seconds":100});
+                let stale = json!({"intent":"progress","base_revision":0,"mutation_id":PlaybackMutationId::new(),"position_seconds":31,"duration_seconds":100});
                 let conflict = body_json(
                     app.clone()
                         .oneshot(sync_request(&token, &item, Some(stale)))
@@ -407,7 +407,7 @@ mod tests {
         assert_ne!(launch["viewer_id"], read(&viewer).await["viewer_id"]);
         for id in [&item, &denied] {
             let body = json!({"intent":"progress","expected_viewer":launch["viewer_id"],"base_revision":0,
-                "mutation_id":ItemId::new(),"position_seconds":31,"duration_seconds":100});
+                "mutation_id":PlaybackMutationId::new(),"position_seconds":31,"duration_seconds":100});
             let response = app
                 .clone()
                 .oneshot(sync_request(&viewer, id, Some(body)))
@@ -479,7 +479,7 @@ mod tests {
             )
             .await
         };
-        let saved = update(json!({"intent":"progress","position_seconds":98,"duration_seconds":100,"mutation_id":ItemId::new()})).await;
+        let saved = update(json!({"intent":"progress","position_seconds":98,"duration_seconds":100,"mutation_id":PlaybackMutationId::new()})).await;
         assert_json_rejection(batch(json!(false)).await).await;
         let response = batch(json!([missing, item, unseen])).await;
         assert_eq!(response.headers()["cache-control"], "private, no-store");
@@ -491,7 +491,8 @@ mod tests {
         );
         assert_eq!(result["items"][1]["snapshot"]["state"], saved["state"]);
         assert_eq!(result["items"][2]["snapshot"]["revision"], 0);
-        update(json!({"intent":"reset","base_revision":1,"mutation_id":ItemId::new()})).await;
+        update(json!({"intent":"reset","base_revision":1,"mutation_id":PlaybackMutationId::new()}))
+            .await;
         let reset = body_json(batch(json!([item])).await).await;
         assert_eq!(reset["items"][0]["snapshot"]["revision"], 2);
         assert!(reset["items"][0]["snapshot"]["state"].is_null());
@@ -540,7 +541,7 @@ mod tests {
         let progress = |base: Option<i64>, pos: f64, intent: &str| {
             json!({
                 "base_revision":base, "position_seconds":pos,"duration_seconds":100.0,
-                "mutation_id": ItemId::new().to_string(), "intent":intent
+                "mutation_id": PlaybackMutationId::new().to_string(), "intent":intent
             })
         };
         assert_eq!(
@@ -584,8 +585,7 @@ mod tests {
         let mut changed = replay;
         changed["position_seconds"] = json!(22.0);
         assert_eq!(send(Some(changed)).await["outcome"], "conflict");
-        let reset =
-            json!({"mutation_id": ItemId::new().to_string(), "base_revision":3,"intent":"reset"});
+        let reset = json!({"mutation_id": PlaybackMutationId::new().to_string(), "base_revision":3,"intent":"reset"});
         assert_eq!(
             send(Some(reset.clone())).await,
             json!({"viewer_id":viewer,"version":1,"revision":4,"state":null,"outcome":"applied","batch_limit":50,"transport_read_only":true})
@@ -623,7 +623,7 @@ mod tests {
         let viewer = initial["viewer_id"].as_str().unwrap();
         let action = |intent: &str, base: i64| {
             json!({"intent":intent, "base_revision":base,
-            "expected_viewer":viewer, "mutation_id":ItemId::new()})
+            "expected_viewer":viewer, "mutation_id":PlaybackMutationId::new()})
         };
         let first = action("watched", 0);
         let marked = send(Some(first.clone())).await;
@@ -634,7 +634,7 @@ mod tests {
         assert!(send(Some(action("reset", 2))).await["state"].is_null());
         let progress = |base| {
             json!({"intent":"progress","base_revision":base,
-            "mutation_id":ItemId::new(), "position_seconds":30.0,"duration_seconds":100.0})
+            "mutation_id":PlaybackMutationId::new(), "position_seconds":30.0,"duration_seconds":100.0})
         };
         assert_eq!(send(Some(progress(0))).await["outcome"], "conflict");
         assert_eq!(send(Some(progress(3))).await["outcome"], "applied");
@@ -664,7 +664,7 @@ mod tests {
             result["launch_id"].clone()
         };
         let save = async |id: &serde_json::Value, base: i64, pos: f64| {
-            let body = json!({"base_revision":base,"launch_id":id,"mutation_id":ItemId::new(),
+            let body = json!({"base_revision":base,"launch_id":id,"mutation_id":PlaybackMutationId::new(),
                 "intent":"progress","position_seconds":pos,"duration_seconds":603.0});
             body_json(
                 app.clone()
@@ -690,7 +690,8 @@ mod tests {
         }
         assert_eq!(save(&d, 4, 50.0).await["revision"], 5);
         let pending = launch().await;
-        let reset = json!({"intent":"reset","mutation_id":ItemId::new(),"base_revision":5});
+        let reset =
+            json!({"intent":"reset","mutation_id":PlaybackMutationId::new(),"base_revision":5});
         let response = app
             .clone()
             .oneshot(sync_request(&token, &item, Some(reset)))
@@ -715,15 +716,14 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             body_json(response).await
         };
-        let reset =
-            json!({"base_revision":0,"mutation_id": ItemId::new().to_string(),"intent":"reset"});
+        let reset = json!({"base_revision":0,"mutation_id": PlaybackMutationId::new().to_string(),"intent":"reset"});
         let (a, b) = tokio::join!(send(reset.clone()), send(reset));
         assert_eq!(a["revision"], 1);
         assert_eq!(b["revision"], 1);
         let outcomes = [&a["outcome"], &b["outcome"]];
         assert!(outcomes.contains(&&json!("applied")) && outcomes.contains(&&json!("duplicate")));
         let update = |pos| {
-            json!({"base_revision":1,"mutation_id":ItemId::new().to_string(),
+            json!({"base_revision":1,"mutation_id":PlaybackMutationId::new().to_string(),
             "intent":"progress","position_seconds":pos,"duration_seconds":100.0})
         };
         let (a, b) = tokio::join!(send(update(20)), send(update(80)));
@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(domain.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(domain.headers()["content-type"], "application/json");
         assert!(body_json(domain).await["code"].is_string());
-        let update = json!({"base_revision":0,"mutation_id":ItemId::new().to_string(),
+        let update = json!({"base_revision":0,"mutation_id":PlaybackMutationId::new().to_string(),
             "intent":"progress","position_seconds":20,"duration_seconds":100.0});
         for (field, invalid) in [
             ("base_revision", json!(-1)),

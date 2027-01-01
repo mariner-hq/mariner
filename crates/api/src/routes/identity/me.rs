@@ -287,6 +287,7 @@ async fn get_stats(
     params(PaginationParams),
     responses(
         (status = 200, description = "The caller's sessions", body = PageResponse<dto::SessionResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
     ),
     tag = "me"
@@ -297,7 +298,10 @@ async fn list_own_sessions(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<dto::SessionResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let sessions = state
+    let mariner_core::Page {
+        items: sessions,
+        info,
+    } = state
         .auth_service
         .list_sessions_for_user(auth.id(), page)
         .await?;
@@ -307,7 +311,7 @@ async fn list_own_sessions(
             .iter()
             .map(|s| dto::SessionResponse::from_session(s, &current_session_id))
             .collect(),
-        page,
+        info,
     )))
 }
 
@@ -420,18 +424,62 @@ mod tests {
         );
         // Hidden product state is readable but flagged so the settings UI never
         // renders it.
-        let key = "onboarding.tour_completed";
-        let pref = prefs
-            .iter()
-            .find(|p| p["key"] == key)
-            .unwrap_or_else(|| panic!("{key} preference is registered"));
-        assert_eq!(pref["hidden"], true);
-        assert_eq!(pref["value"], false);
+        let hidden = ["onboarding.tour_completed", "onboarding.setup_completed"];
+        for key in hidden {
+            let pref = prefs
+                .iter()
+                .find(|p| p["key"] == key)
+                .unwrap_or_else(|| panic!("{key} preference is registered"));
+            assert_eq!(pref["hidden"], true);
+            assert_eq!(pref["value"], false);
+        }
         assert!(
             prefs
                 .iter()
-                .filter(|p| p["key"] != key)
+                .filter(|p| !hidden.iter().any(|key| p["key"] == *key))
                 .all(|p| p["hidden"] == false)
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_setup_preference_never_controls_installation_setup() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = test_app(state);
+        let auth = Some(token.as_str());
+        let path = "/api/v1/me/preferences/onboarding.setup_completed";
+        let setup = "/api/v1/admin/setup";
+        let (status, body) = call(
+            &app,
+            "PUT",
+            path,
+            auth,
+            Some(serde_json::json!({"value":true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["value"], true);
+        let (_, prefs) = call(&app, "GET", "/api/v1/me/preferences", auth, None).await;
+        assert!(
+            prefs["preferences"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["key"] == "onboarding.setup_completed" && p["value"] == true)
+        );
+        assert_eq!(
+            call(&app, "GET", setup, auth, None).await.1["setup_completed"],
+            false
+        );
+        assert_eq!(
+            call(&app, "PUT", setup, auth, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (status, body) = call(&app, "DELETE", path, auth, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["value"], false);
+        assert_eq!(
+            call(&app, "GET", setup, auth, None).await.1["setup_completed"],
+            true
         );
     }
 

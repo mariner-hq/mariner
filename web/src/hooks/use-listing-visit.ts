@@ -17,3 +17,7 @@ export function listingContext({ location }: { location: ParsedLocation }) {
 export function useListingVisit() {
   return useRouteContext({ strict: false, select: (context) => context.listingVisit });
 }
+
+export function listingNavigation(visit: string | undefined, change: { view?: string }) {
+  return change.view ? { listingVisit: visit } : {};
+}

@@ -12,6 +12,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import {
   useDeleteSmartPlaylist,
   useSmartPlaylist,
@@ -35,7 +36,7 @@ export function SmartPlaylistDetailPage() {
   const { view } = search;
   const navigate = useNavigate();
   const { data: playlist, isPending } = useSmartPlaylist(id);
-  const { items, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
+  const { items, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id, useListingVisit());
   const deletePlaylist = useDeleteSmartPlaylist();
   const [deleteOpen, setDeleteOpen] = useState(false);
   // Stored rules carry ids; the summary reads names.

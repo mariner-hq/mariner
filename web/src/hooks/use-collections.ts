@@ -15,7 +15,7 @@ export function useCollections() {
  *  means `collectionKeys.all` invalidations reach these keys. */
 export function useCollectionsContaining(targetKind: "item" | "show", targetId: string) {
   return useQuery({
-    queryKey: [...collectionKeys.all, "contains", targetKind, targetId] as const,
+    queryKey: collectionKeys.contains(targetKind, targetId),
     enabled: targetId.length > 0,
     queryFn: async () =>
       assertOk(

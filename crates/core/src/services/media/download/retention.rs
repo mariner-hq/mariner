@@ -1,8 +1,11 @@
-//! Retention: expiry, the global cache budget and orphan/temp-file sweeps. The
-//! only artifact-deleting code lives here; it runs on the maintenance task,
-//! never on a request path.
+//! Retention: expiry, the global cache budget and orphan/temp-file sweeps.
+//! The maintenance task and explicit deletion share the cleanup operations.
 
 use super::*;
+use crate::{DownloadId, JobId};
+use mariner_db::models::download::{self};
+use mariner_db::models::job as job_store;
+use std::path::PathBuf;
 
 /// Containers a prepared copy may use (mirrors `CODEC_CANDIDATES`).
 const ARTIFACT_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv"];

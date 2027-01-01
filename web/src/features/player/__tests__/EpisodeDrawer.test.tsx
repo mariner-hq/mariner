@@ -5,6 +5,8 @@ import { EpisodeDrawer } from "@/features/player/components/EpisodeDrawer";
 import { strings } from "@/lib/strings";
 import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
+import { authKeys } from "@/lib/query-keys";
+import { snapshot } from "./playback-snapshot";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -21,6 +23,51 @@ const progress = mock("playback.playback_sync.snapshots.post");
 const season = { id: "s1", show_id: "show", season_number: 1, created_at: 0, updated_at: 0, needs_review: false };
 const other = { ...season, id: "s2", season_number: 2 };
 
+it("abandons a late playing-row lookup on a season change", async () => {
+  let pending: AbortSignal | undefined;
+  items.mockResolvedValueOnce(apiOk({ offset: 0, total: 2, items: [{ id: "one", episode_number: 1 }] }))
+    .mockImplementationOnce((_id, _params, { signal }) => {
+      pending = signal;
+      return new Promise(() => {});
+    })
+    .mockResolvedValueOnce(apiOk({ offset: 0, total: 0, items: [] }));
+  progress.mockResolvedValue(apiOk({ items: [] }));
+  open();
+  await waitFor(() => expect(pending?.aborted).toBe(false));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "s2" } });
+  await screen.findByText(strings.player.noEpisodes);
+  expect(pending?.aborted).toBe(true);
+});
+
+it("observes another season, recovers a timeout and deduplicates overlapping pages without moving focus", async () => {
+  let reveal = () => {};
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(node: HTMLElement) {
+      if (node.querySelector('[role="status"]')) reveal = () => this.callback([{ isIntersecting: true }]);
+    }
+    disconnect() {}
+  });
+  const rows = Array.from({ length: 50 }, (_, i) => ({ id: `${i}`, title: `Row ${i}`, episode_number: i }));
+  items.mockResolvedValueOnce(apiOk({ offset: 0, total: 0, items: [] }))
+    .mockResolvedValueOnce(apiOk({ offset: 0, total: 52, items: rows }))
+    .mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"))
+    .mockResolvedValueOnce(apiOk({ offset: 50, total: 52, items: [rows[49], { id: "tail", title: "Tail", episode_number: 51 }] }));
+  open();
+  await screen.findByText(strings.player.noEpisodes);
+  const select = screen.getByRole("combobox");
+  select.focus();
+  fireEvent.change(select, { target: { value: "s2" } });
+  await screen.findByText("Row 49");
+  act(reveal);
+  await screen.findByText(strings.pagination.pageInterrupted);
+  expect(select).toHaveFocus();
+  fireEvent.click(screen.getByText(strings.pagination.loadMore));
+  await screen.findByText("Tail");
+  expect(screen.getAllByText("Row 49")).toHaveLength(1);
+  expect(items).toHaveBeenCalledTimes(4);
+});
+
 function open() {
   const onSelect = vi.fn();
   const onClose = vi.fn();
@@ -28,8 +75,36 @@ function open() {
   const utils = renderWithProvider(
     <EpisodeDrawer currentId="playing" currentSeason={season} showId="show" onSelect={onSelect} onClose={onClose} />,
   );
+  act(() => { utils.queryClient.setQueryData(authKeys.me, { id: "viewer" }); });
   return { onSelect, onClose, ...utils };
 }
+
+const completed = (id: string) => snapshot({ media_item_id: id, completed: true, position_seconds: 0, duration_seconds: 0, updated_at: 1 });
+
+it("keeps unavailable episodes distinct from malformed progress", async () => {
+  items.mockResolvedValue(apiOk({ offset: 0, total: 2, items: [
+    { id: "one", episode_number: 1, title: "Unknown" }, { id: "two", episode_number: 2, title: "Known" },
+  ] }));
+  progress.mockResolvedValue(apiOk({ version: 1, items: [
+    { media_item_id: "one", snapshot: null }, { media_item_id: "two", snapshot: completed("two") },
+  ] }));
+  open();
+  await screen.findByText(strings.player.episodeWatched);
+  expect(screen.getByRole("button", { name: /Unknown/ })).not.toHaveTextContent(strings.player.episodeWatched);
+  expect(screen.queryByText(strings.player.progressUnavailable, { exact: false })).toBeNull();
+});
+
+it.each([
+  { ...completed("one"), viewer_id: "other" }, completed("wrong"),
+  { ...completed("one"), version: 2 }, { ...completed("one"), revision: -1 },
+  { ...completed("one"), state: { ...completed("one").state, position_seconds: -1 } },
+])("rejects invalid episode progress %#", async invalid => {
+  items.mockResolvedValue(apiOk({ offset: 0, total: 1, items: [{ id: "one", episode_number: 1 }] }));
+  progress.mockResolvedValue(apiOk({ version: 1, items: [{ media_item_id: "one", snapshot: invalid }] }));
+  open();
+  await screen.findByText(strings.player.progressUnavailable, { exact: false });
+  expect(screen.queryByText(strings.player.episodeWatched)).toBeNull();
+});
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -69,10 +144,11 @@ it("locates a playing episode past the first page, reads progress in batches and
   items.mockResolvedValueOnce(apiOk({ offset: 0, total: 1, items: [
       { id: "new", episode_number: 1, title: "New season" },
     ] }));
-  progress.mockResolvedValueOnce(apiOk({ items: [
-    { media_item_id: "episode-0", snapshot: { state: { completed: true } } },
-    { media_item_id: "episode-1", snapshot: { state: { completed: false, position_seconds: 45, duration_seconds: 90 } } },
-  ] })).mockResolvedValue(apiOk({ items: [] }));
+  progress.mockImplementation(({ item_ids }: { item_ids: string[] }) => apiOk({ version: 1,
+    items: item_ids.map(id => ({ media_item_id: id, snapshot: id === "episode-0" ? completed(id)
+      : id === "episode-1" ? snapshot({ media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 90, updated_at: 1 })
+      : null })),
+  }));
   const { onSelect } = open();
   expect(await screen.findByText(strings.player.episodePlaying)).toBeInTheDocument();
   expect(scroll).toHaveBeenCalledOnce();
@@ -114,8 +190,8 @@ it("retries watch history independently and includes episode zero but skips miss
     { id: "missing", episode_number: 1, title: "Missing", missing_since: 10 },
     { id: "extra", episode_number: null, title: "Extra" },
   ] }));
-  progress.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(apiOk({ items: [
-    { media_item_id: "zero", snapshot: { state: { completed: true } } },
+  progress.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(apiOk({ version: 1, items: [
+    { media_item_id: "zero", snapshot: completed("zero") },
   ] }));
   open();
   const retry = await screen.findByText(strings.player.progressUnavailable, { exact: false });
@@ -143,11 +219,17 @@ it.each([true, false])("restores season focus only if the retry still owns it (%
   expect(keepFocus ? screen.getByRole("combobox") : close).toHaveFocus();
 });
 
-it("moves keyboard focus to the first newly loaded episode on the final page", async () => {
+it.each([true, false])("focuses the first appended episode on the final page (progress available: %s)", async available => {
   items.mockResolvedValueOnce(apiOk({ offset: 0, total: 0, items: [] }))
     .mockResolvedValueOnce(apiOk({ offset: 0, total: 2, items: [{ id: "one", episode_number: 1 }] }))
     .mockResolvedValueOnce(apiOk({ offset: 1, total: 2, items: [{ id: "two", episode_number: 2, title: "Finale" }] }));
-  progress.mockResolvedValue(apiOk({ items: [] }));
+  if (available) {
+    progress.mockImplementation(({ item_ids }: { item_ids: string[] }) => apiOk({
+      version: 1, items: item_ids.map(media_item_id => ({ media_item_id, snapshot: null })),
+    }));
+  } else {
+    progress.mockRejectedValue(new Error("offline"));
+  }
   open();
   await screen.findByText(strings.player.noEpisodes);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "s2" } });

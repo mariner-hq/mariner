@@ -1,4 +1,4 @@
-import { useListingVisit } from "@/hooks/use-listing-visit";
+import { listingNavigation, useListingVisit } from "@/hooks/use-listing-visit";
 import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Film } from "lucide-react";
@@ -61,7 +61,7 @@ export function LibraryPage() {
   const { items: entries, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } =
     useBrowseEntries(section && current ? { kind: "all" } : { kind: "library", id: libraryId },
       sort, section ? { ...filters, kind_in: section } : filters, visit);
-  const progressMap = useProgressMap();
+  const progressMap = useProgressMap(user?.id);
   const startScan = useStartScan();
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -71,7 +71,7 @@ export function LibraryPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
-      state: next.view ? { listingVisit: visit } : {},
+      state: listingNavigation(visit, next),
       to: "/library",
       search: {
         library,

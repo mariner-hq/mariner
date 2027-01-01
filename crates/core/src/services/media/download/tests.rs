@@ -3,10 +3,15 @@
 use super::*;
 use crate::LibraryType;
 use crate::events::DomainEvent;
+use crate::parental::ContentRestriction;
+use crate::services::SubtitleService;
 use crate::services::{CancelToken, JobContext, JobOrigin, ProgressReporter};
 use crate::test_support::{
     TestDb, insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db,
 };
+use crate::{DownloadId, ItemId, JobId, UserId};
+use mariner_db::models::download::{self, NewDownload};
+use mariner_db::models::media_item;
 use mariner_db::models::media_metadata::NewMediaMetadata;
 
 async fn seed_item(db: &TestDb, name: &str, rating: Option<&str>) -> (ItemId, tempfile::TempDir) {
@@ -780,10 +785,10 @@ async fn listing_filters_grants_and_both_ratings_before_offset_and_lookahead() {
 
     let restriction = ContentRestriction::from_max_rating("PG-13");
     let service = service(&db);
-    for (offset, expected) in [
-        (0, vec!["first", "second", "third"]),
-        (2, vec!["third"]),
-        (3, vec![]),
+    for (offset, expected, more) in [
+        (0, vec!["first", "second"], true),
+        (2, vec!["third"], false),
+        (3, vec![], false),
     ] {
         let rows = service
             .list_for_user(
@@ -794,9 +799,12 @@ async fn listing_filters_grants_and_both_ratings_before_offset_and_lookahead() {
             )
             .await
             .unwrap();
-        // The third row is the API's lookahead. A denied tail cannot mint another page.
+        // The third visible row signals continuation, but is never enriched.
+        assert!(rows.items.len() <= 2);
+        assert_eq!(rows.info.has_more, more);
         assert_eq!(
-            rows.iter()
+            rows.items
+                .iter()
                 .map(|r| r.download.rendition_hash.as_str())
                 .collect::<Vec<_>>(),
             expected
@@ -807,7 +815,7 @@ async fn listing_filters_grants_and_both_ratings_before_offset_and_lookahead() {
             .list_for_user(user.id.clone(), None, admin, crate::PageWindow::default())
             .await
             .unwrap();
-        assert_eq!(rows.len(), expected);
+        assert_eq!(rows.items.len(), expected);
     }
 }
 

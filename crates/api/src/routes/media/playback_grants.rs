@@ -1,5 +1,5 @@
 //! Bearer-only management and a credentialless native media transport.
-use super::stream::{TranscodeQuery, serve_media};
+use super::stream::{DeliveryOptions, MediaRequest, serve_media};
 use crate::{
     AppState,
     error::{ApiError, ErrorBody},
@@ -24,7 +24,7 @@ use mariner_core::{
     events::StreamStarted,
     services::{
         TranscodeProfile,
-        playback_grants::{Delivery, GrantError, Reader},
+        playback_grants::{Delivery, GrantError, GrantRequest, Reader},
     },
 };
 use serde::Deserialize;
@@ -86,6 +86,8 @@ async fn require_bearer(request: Request, next: Next) -> Response {
 impl From<GrantError> for ApiError {
     fn from(error: GrantError) -> Self {
         match error {
+            GrantError::InvalidAnchor => Self::BadRequest(error.to_string()),
+            GrantError::InvalidInterval => Self::Internal(error.to_string()),
             GrantError::Unauthorized => Self::Model(ModelError::InvalidCredentials),
             GrantError::Unsupported => Self::UnprocessableEntity(error.to_string()),
             GrantError::Busy => Self::ServiceUnavailable(error.to_string()),
@@ -112,16 +114,8 @@ pub struct PlaybackGrantRequest {
     audio_codec: Option<String>,
     /// Absolute audio stream index for remux delivery.
     audio_index: Option<i64>,
-    /// Remux anchor. Direct players seek with Range.
+    /// Remux anchor in seconds, capped at 315576000. Direct players seek with Range.
     start_seconds: Option<f64>,
-}
-
-fn anchor(mode: Delivery, start: Option<f64>) -> Result<f64, ApiError> {
-    let seconds = start.unwrap_or_default();
-    if !seconds.is_finite() || seconds < 0.0 || (mode == Delivery::Direct && seconds != 0.0) {
-        return Err(ApiError::BadRequest("invalid playback anchor".into()));
-    }
-    Ok(seconds)
 }
 
 /// Mint a reusable URL with a signed-in viewer's bearer. Send the native
@@ -150,7 +144,6 @@ pub async fn issue(
         PlaybackGrantMode::Direct => Delivery::Direct,
         PlaybackGrantMode::Remux => Delivery::Remux,
     };
-    let start = anchor(mode, input.start_seconds)?;
     let profile = TranscodeProfile {
         audio_index: input.audio_index,
         container: input.container,
@@ -160,18 +153,17 @@ pub async fn issue(
     let interval = state.config_store.playback_grant_renewal_seconds();
     let issued = state
         .playback_grants
-        .issue(
-            auth.session_id,
-            &auth.session_token,
-            item.clone(),
+        .issue(GrantRequest {
+            session: auth.session_id,
+            bearer: &auth.session_token,
+            item: item.clone(),
             mode,
             profile,
             interval,
-        )
+            start_seconds: input.start_seconds,
+        })
         .await?;
-    Ok(Json(PlaybackGrantResponse::new(
-        &item, issued, interval, start,
-    )))
+    Ok(Json(PlaybackGrantResponse::new(&item, issued, interval)))
 }
 
 /// Renew with the original bearer session. The media URL stays valid without
@@ -281,28 +273,30 @@ async fn media(
             &item,
         )
         .await?;
-    let start = anchor(reader.mode(), query.start_seconds)?;
+    let start = reader.mode().anchor(query.start_seconds)?;
     let first_check = Instant::now() + RECHECK_INTERVAL;
     let (user_id, meta) = reader.authorize().await?;
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-    let request = TranscodeQuery::native(reader.profile(), start);
+
     let probe = method == Method::HEAD;
     let response = tokio::select! {
         biased;
         () = reader.closed() => return Err(GrantError::Unauthorized.into()),
-        result = serve_media(&state.transcode_service, &state.remux_service, item.clone(), meta, range, request, method, true) => result?,
+        result = serve_media(&state.transcode_service, &state.remux_service, MediaRequest {item_id:&item,meta,range_value:range,method,delivery:DeliveryOptions::native(reader.profile(),start)}) => result?,
     };
     if probe || !response.status().is_success() {
         return Ok(response);
     }
-    let _ = state
-        .events
-        .publish(&StreamStarted {
-            user_id,
-            item_id: item,
-            position_seconds: start,
-        })
-        .await;
+    if reader.claim_start() {
+        state
+            .events
+            .publish(&StreamStarted {
+                user_id,
+                item_id: item,
+                position_seconds: start,
+            })
+            .await;
+    }
     Ok(response.map(|body| guarded(body, reader, first_check)))
 }
 

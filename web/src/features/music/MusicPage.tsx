@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { useMusicArtists } from "@/features/music/hooks/use-music";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useHomeFeed } from "@/hooks/use-items";
 import { RECENT_SORT } from "@/lib/browse-model";
 import { browseSearchDefaults } from "@/lib/browse-search";
@@ -16,7 +17,7 @@ import { strings } from "@/lib/strings";
 
 export function MusicPage() {
   const feed = useHomeFeed();
-  const artists = useMusicArtists();
+  const artists = useMusicArtists(useListingVisit());
   const navigate = useNavigate();
   const libraries = feed.data?.libraries.filter((library) => library.type === "music") ?? [];
   const recentTracks = feed.data?.recently_added

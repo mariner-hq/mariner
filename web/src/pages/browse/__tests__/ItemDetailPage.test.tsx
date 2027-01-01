@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { MusicPlaybackContext } from "@/features/player/hooks/use-music-playback";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 
@@ -25,8 +26,9 @@ import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeItem, makeLibrary, makeMovieEntry, makeMusicEntry, makeTvEntry, makeUser } from "@/test/factories";
 import { makeImageVariant } from "@/test/factories/image-variant";
-import { homeKeys } from "@/lib/query-keys";
+import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
+import { snapshot } from "@/features/player/__tests__/playback-snapshot";
 
 const resolve = createClientMocks(clientRef.current!);
 const itemGetMock = resolve("items.getById.get");
@@ -68,7 +70,7 @@ beforeEach(() => {
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell → item/$id,
 // so the page's `useParams({ from: "/auth-guard/shell/item/$id" })` resolves.
-function renderItemDetailPage(id = "item-1") {
+function renderItemDetailPage(id = "item-1", cache?: QueryClient, play?: () => void) {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
@@ -78,10 +80,103 @@ function renderItemDetailPage(id = "item-1") {
     history: createMemoryHistory({ initialEntries: [`/item/${id}`] }),
     defaultNotFoundComponent: NotFoundStub,
   });
-  return { ...renderWithProvider(<RouterProvider router={router} />), router };
+  const view = cache
+    ? render(<QueryClientProvider client={cache}>
+        <MusicPlaybackContext.Provider value={play ? { play, activeId: null, playing: false, toggle: vi.fn() } : null}>
+          <RouterProvider router={router} />
+        </MusicPlaybackContext.Provider>
+      </QueryClientProvider>)
+    : renderWithProvider(<RouterProvider router={router} />);
+  return { ...view, router };
 }
 
 describe("ItemDetailPage", () => {
+  it("resumes a directly opened track after a partial save without visiting Home", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const id = "track-1";
+    const play = vi.fn();
+    authMeMock.mockResolvedValue(apiOk(makeUser({ id: "viewer" })));
+    const library = makeLibrary({ id: "lib-1", type: "music" });
+    cache.setQueryData(libraryKeys.detail(library.id), library);
+    libraryGetMock.mockResolvedValue(apiOk(library));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id, library_id: "lib-1" })));
+    renderItemDetailPage(id, cache, play);
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.play }));
+    expect(play).toHaveBeenCalledWith([id], 0, false);
+    act(() => {
+      cache.setQueryData(itemKeys.playback(id, "viewer"), snapshot({
+        media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 100, updated_at: 1,
+      }, 1));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.resume }));
+    expect(play).toHaveBeenLastCalledWith([id], 0, true);
+    expect(cache.getQueryData(homeKeys.feed)).toBeUndefined();
+  });
+
+  it.each([1, 3])("uses revision 2 from detail over older cache but yields to newer reset at cache revision %i", async revision => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const id = "item-1";
+    cache.setQueryData(itemKeys.playback(id, "viewer"), snapshot(null, revision));
+    const partial = { media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 100, updated_at: 1 };
+    authMeMock.mockResolvedValue(apiOk(makeUser({ id: "viewer" })));
+    itemGetMock.mockResolvedValue(apiOk({ ...makeItem({ id }), watched: { eligible: true, snapshot: snapshot(partial, 2) } }));
+    renderItemDetailPage(id, cache);
+    await screen.findByRole("button", { name: strings.itemActions.markWatched });
+    expect(await screen.findByRole("button", { name: revision < 2 ? strings.detail.resume : strings.detail.play })).toBeEnabled();
+  });
+
+  it("clears a warm Home resume hint on watched and reset without fetching or launching", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const id = "item-1";
+    const partial = { media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 100, updated_at: 1 };
+    const feed = { continue_watching: [makeItem({ id, position_seconds: 45, duration_seconds: 100 })] };
+    const loadHome = vi.fn(async () => feed);
+    await cache.fetchQuery({ queryKey: homeKeys.feed, queryFn: loadHome });
+    const read = resolve("playback.items.playback_sync.get").mockReset();
+    const launch = resolve("playback.items.playback_sync.post").mockReset();
+    const put = resolve("playback.items.playback_sync.put").mockReset()
+      .mockResolvedValueOnce(apiOk({ ...snapshot({ ...partial, completed: true, position_seconds: 100 }, 2), outcome: "applied" }))
+      .mockResolvedValueOnce(apiOk({ ...snapshot(null, 3), outcome: "applied" }));
+    authMeMock.mockResolvedValue(apiOk(makeUser({ id: "viewer" })));
+    itemGetMock.mockResolvedValue(apiOk({ ...makeItem({ id }), watched: { eligible: true, snapshot: snapshot(partial, 1) } }));
+    cache.setQueryData(itemKeys.playback(id, "other"), { ...snapshot(null, 9), viewer_id: "other" });
+    const { router } = renderItemDetailPage(id, cache);
+    const button = (name: string) => screen.findByRole("button", { name });
+    expect(await button(strings.detail.resume)).toBeEnabled();
+    fireEvent.click(await button(strings.itemActions.markWatched));
+    const reset = await button(strings.itemActions.markUnwatched);
+    expect(await button(strings.detail.play)).toBeEnabled();
+    fireEvent.click(reset);
+    await button(strings.itemActions.markWatched);
+    expect(await button(strings.detail.play)).toBeEnabled();
+    expect(screen.queryByRole("button", { name: strings.detail.resume })).toBeNull();
+    expect(cache.getQueryData(itemKeys.playback(id, "viewer"))).toMatchObject({ revision: 3, state: null });
+    expect(cache.getQueryData(homeKeys.feed)).toEqual(feed);
+    expect(loadHome).toHaveBeenCalledOnce();
+    expect(itemGetMock).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(router.state.location.href).toBe("/item/item-1");
+  });
+
+  it("renders watched status directly from a cold detail without library or playback reads", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ id: "viewer" })));
+    libraryGetMock.mockReturnValue(new Promise(() => {}));
+    const read = resolve("playback.items.playback_sync.get");
+    read.mockReset().mockReturnValue(new Promise(() => {}));
+    const launch = resolve("playback.items.playback_sync.post");
+    launch.mockReset();
+    itemGetMock.mockResolvedValue(apiOk({ ...makeItem({ id: "item-1" }), watched: {
+      eligible: true, snapshot: snapshot({ media_item_id: "item-1", completed: true, position_seconds: 0, duration_seconds: 0, updated_at: 1 }),
+    } }));
+    renderItemDetailPage();
+    expect(await screen.findByRole("button", { name: strings.itemActions.markUnwatched })).toBeEnabled();
+    expect(itemGetMock).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
   it("shows a loading skeleton while the item fetch is in flight", async () => {
     itemGetMock.mockReturnValue(new Promise(() => {}));
 

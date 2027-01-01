@@ -4,10 +4,16 @@ import type { components } from "@/types/api";
 import { client } from "@/lib/client";
 import { assertOk, assertSuccess, isApiError, type ApiErrorBody } from "@/lib/api";
 import { authKeys } from "@/lib/query-keys";
+import { useQueryCacheData } from "@/hooks/use-query-cache";
 
 type UserResponse = components["schemas"]["UserResponse"];
 type LoginRequest = components["schemas"]["LoginRequest"];
 type RegisterRequest = components["schemas"]["RegisterRequest"];
+
+/** Subscribe to the protected shell's identity without starting another session request. */
+export function useProtectedViewer() {
+  return useQueryCacheData<UserResponse | null>(authKeys.me)?.id ?? "";
+}
 
 export class SessionRequired extends Error {
   constructor(readonly expired: boolean) {

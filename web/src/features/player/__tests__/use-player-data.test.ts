@@ -11,6 +11,7 @@ import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/cl
 import { useHomeFeed, useProgressMap } from "@/hooks/use-items";
 import {
   useHlsSession,
+  useMarkers,
   useNextUp,
   usePlaybackLaunch,
   useSubtitleTracks,
@@ -67,6 +68,25 @@ beforeEach(() => {
 });
 
 describe("useHlsSession", () => {
+  it("drains a late unrelated reader even while the next mint is stalled", async () => {
+    const detach = mocks("streaming.hls.deleteById.delete");
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    hlsGetMock.mockImplementationOnce(async () => {
+      await held;
+      return apiOk(mockHlsSession());
+    }).mockImplementationOnce(() => new Promise(() => {}));
+    const first = renderHook(() => useHlsSession("first", 0, "hls"), { wrapper: wrapper() });
+    first.unmount();
+    const second = renderHook(() => useHlsSession("other", 0, "hls"), { wrapper: wrapper() });
+    expect(hlsGetMock).toHaveBeenCalledTimes(2);
+    await act(async () => { finish(); });
+    expect(detach).toHaveBeenCalledWith("sess-1", expect.objectContaining({
+      client_session_id: expect.any(String),
+    }), { keepalive: true });
+    second.unmount();
+  });
+
   it.each(["older", "newer"])("keeps a shared producer when the %s request resolves first", async (first) => {
     const detach = mocks("streaming.hls.deleteById.delete");
     let older!: () => void;
@@ -252,6 +272,28 @@ describe("useNextUp", () => {
 
     await waitFor(() => expect(result.current.data).toBeNull());
   });
+});
+
+it("expires overlapping marker polls independently", async () => {
+  vi.useFakeTimers();
+  const get = vi.fn().mockResolvedValue(apiOk({ analysis_status: "pending", markers: [] }));
+  if (!clientRef.current) throw new Error("Missing test client");
+  Object.assign(clientRef.current.items, { markers: { get } });
+  const view = renderHook(() => {
+    useMarkers("a");
+    useMarkers("b");
+  }, { wrapper: wrapper() });
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(get).toHaveBeenCalledWith("a");
+    expect(get).toHaveBeenCalledWith("b");
+    const calls = get.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(get).toHaveBeenCalledTimes(calls);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
 });
 
 describe("usePlaybackLaunch", () => {

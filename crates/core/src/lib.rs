@@ -129,7 +129,7 @@ pub use mariner_types::{
     SeasonId, SessionId, ShareTokenId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId,
     TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };
-pub use mariner_types::{PageWindow, TypeError};
+pub use mariner_types::{Page, PageInfo, PageWindow, TypeError};
 pub use mariner_types::{
     SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_hdr_transfer,
     is_high_bit_depth_pix_fmt, is_hlg_transfer, is_pq_transfer, is_supported_metadata_language,

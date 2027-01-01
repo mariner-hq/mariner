@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onlineManager, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
@@ -6,13 +6,13 @@ import { client } from "@/lib/client";
 import { selectChapters } from "@/features/player/lib/chapters";
 import { claimHlsReader } from "@/features/player/lib/hls-reader";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
-import { itemKeys, playerKeys } from "@/lib/query-keys";
+import { playerKeys } from "@/lib/query-keys";
 import { acceptPlayback } from "@/lib/playback-cache";
 import { validSnapshot } from "@/lib/playback-sync";
 import { playbackWriter } from "@/features/player/lib/playback-writer";
 import { useToast } from "@/components/ui/use-toast";
 import { strings } from "@/lib/strings";
-import { useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { itemDetailOptions, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { useEpisodeNeighbour } from "@/features/player/hooks/use-episodes";
 
 /** Per-item data fetches (session, subtitles, trickplay, up-next, playback state);
@@ -41,7 +41,7 @@ export function useHlsSession(
   const query = useQuery({
     queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr, audioIndex),
     queryFn: startSeconds === null || partyMode ? skipToken : async ({ signal }) => {
-      const reader = claimHlsReader();
+      const reader = claimHlsReader(itemId, audioIndex);
       release.current = reader.release;
       // Cancel query delivery, but let the HTTP response supply the id
       // needed to detach a reader the server may already have registered.
@@ -69,6 +69,9 @@ export function useHlsSession(
     enabled,
     staleTime: 0,
     ...SESSION_SCOPED,
+    // A successful mint owns a live reader. Reminting at the original anchor
+    // on reconnect would replace it while the player is further into the file.
+    refetchOnReconnect: (session) => session.state.data === undefined,
     // A 503 means another session holds the transcode slot (e.g. a tab at the cap)
     // and frees it when done, so wait it out rather than surfacing the failure
     // overlay. Never retry a denied request on the viewer's behalf.
@@ -118,9 +121,8 @@ const MARKER_POLL_ATTEMPTS = 12;
 // A wall-clock window, not an attempt counter, so a re-mount doesn't restart the clock.
 const MARKER_POLL_WINDOW_MS = MARKER_POLL_SECONDS * MARKER_POLL_ATTEMPTS;
 
-/** Item's poll-window start, so a long-lived session doesn't poll forever for a season
- *  that never resolves; resets when the item changes. */
-let markerPoll = { itemId: "", pollStartedAt: 0 };
+// Remounts share the same deadline until the query is collected.
+const markerDeadlines = new WeakMap<object, number>();
 
 export function useMarkers(itemId: string) {
   return useQuery({
@@ -139,10 +141,9 @@ export function useMarkers(itemId: string) {
       const status = query.state.data?.analysis_status;
       // Terminal (or a failed fetch) never opens the clock or schedules another poll.
       if (status !== "absent" && status !== "pending") return false;
-      if (markerPoll.itemId !== itemId) {
-        markerPoll = { itemId, pollStartedAt: Date.now() };
-      }
-      if (Date.now() - markerPoll.pollStartedAt >= MARKER_POLL_WINDOW_MS) return false;
+      const deadline = markerDeadlines.get(query) ?? Date.now() + MARKER_POLL_WINDOW_MS;
+      markerDeadlines.set(query, deadline);
+      if (Date.now() >= deadline) return false;
       return MARKER_POLL_SECONDS;
     },
     ...SESSION_SCOPED,
@@ -154,6 +155,16 @@ export function useNextUp(itemId: string, enabled = true) {
 }
 
 let launchSequence = 0;
+
+function useLaunchKey(itemId: string, viewerId: string) {
+  const [launch, setLaunch] = useState<ReturnType<typeof playerKeys.playbackLaunch>>();
+  useLayoutEffect(() => {
+    setLaunch(itemId ? playerKeys.playbackLaunch(itemId, viewerId, ++launchSequence) : undefined);
+  }, [itemId, viewerId]);
+  // Never expose the previous writer while the new route is committing.
+  return launch?.[1] === itemId && launch[3] === viewerId ? launch : undefined;
+}
+
 const inactive = { begin: () => {}, mutate: () => {}, restart: () => {}, resume: () => {} };
 const MAX_PENDING_ITEMS = 16;
 class OutstandingSaves extends Error {}
@@ -225,10 +236,10 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
       outbox.retire();
     };
   }, [outbox]);
-  const key = useMemo(() => playerKeys.playbackLaunch(itemId, viewerId, ++launchSequence), [itemId, viewerId]);
+  const key = useLaunchKey(itemId, viewerId);
   const query = useQuery({
-    queryKey: key,
-    enabled: Boolean(itemId),
+    queryKey: key ?? playerKeys.playbackLaunch(itemId, viewerId, 0),
+    enabled: key !== undefined,
     staleTime: "static",
     // Registration orders starts across devices. A lost response must not
     // turn a reconnect or focus event into a later start.
@@ -247,19 +258,22 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
   });
   const initial = query.data;
   const writer = useMemo(() => {
-    if (!initial) return;
+    if (!initial || !key) return;
+    const registration = cache.getQueryCache().find({ queryKey: key });
     return playbackWriter(initial, async (body) => {
       const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: outbox.viewerId }, { keepalive: true });
       if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
       return result.response.ok && result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
     }, (snapshot) => {
-      acceptPlayback(cache, itemId, snapshot);
+      if (registration && registration === cache.getQueryCache().find({ queryKey: key })) {
+        acceptPlayback(cache, itemId, snapshot, initial);
+      }
     }, {
       overflow: () => toast.show(strings.player.syncOverflow),
       failed: () => toast.show(strings.player.syncFailed),
       settled: () => outbox.release(itemId),
     });
-  }, [cache, initial, itemId, outbox, toast, viewerId]);
+  }, [cache, initial, itemId, key, outbox, toast, viewerId]);
   useEffect(() => {
     if (writer) return outbox.attach(itemId, writer);
   }, [itemId, outbox, writer]);
@@ -280,9 +294,7 @@ export function usePlayerData(
   partyMode = false,
 ) {
   const { data: item, isLoading: itemLoading, isError: itemError, refetch: refetchItem } = useQuery({
-    queryKey: itemKeys.detail(activeItemId),
-    queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
-    enabled: activeItemId.length > 0,
+    ...itemDetailOptions(activeItemId),
     ...SESSION_SCOPED,
   });
   const {

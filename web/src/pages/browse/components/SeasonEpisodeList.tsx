@@ -2,7 +2,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/PosterCard";
 import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useSeasonItems } from "@/hooks/use-items";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { Button } from "@/components/ui/Button";
+import type { useSeasonItems } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -11,13 +13,15 @@ type SeasonResponse = components["schemas"]["SeasonResponse"];
 /** Episodes without art fall back to the season/show poster. */
 export function SeasonEpisodeList({
   season,
+  query,
   posterFallback,
 }: {
   season: SeasonResponse;
+  query: ReturnType<typeof useSeasonItems>;
   posterFallback?: string | null;
 }) {
   const navigate = useNavigate();
-  const { data: page, isLoading } = useSeasonItems(season.id);
+  const { items: episodes, isLoading, isError, refetch, showFooter, recovery, isFetching, loadMore } = query;
 
   if (isLoading) {
     return (
@@ -29,14 +33,17 @@ export function SeasonEpisodeList({
     );
   }
 
-  const episodes = page?.items ?? [];
-
   return (
     <div className="mt-8">
       <h2 className="text-headline-md font-headline-md text-on-surface">
         {strings.show.seasonMeta(season.season_number)}
       </h2>
-      {episodes.length === 0 ? (
+      {isError ? (
+        <div role="alert">
+          {strings.error.generic}
+          <Button onClick={() => void refetch()}>{strings.error.retry}</Button>
+        </div>
+      ) : episodes.length === 0 ? (
         <p className="mt-3 text-body-md text-on-surface-variant">{strings.library.emptyBody}</p>
       ) : (
         <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
@@ -62,6 +69,7 @@ export function SeasonEpisodeList({
           ))}
         </div>
       )}
+      {showFooter && <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />}
     </div>
   );
 }

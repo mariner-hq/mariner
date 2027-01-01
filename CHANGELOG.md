@@ -13,7 +13,37 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
-## [0.5.0]
+## [0.6.0]: 2027-01-01
+
+### Added
+
+- In the web player, switch audio tracks, browse episodes or jump to the previous or next episode during solo playback. Automatic subtitles follow the selected audio language.
+- Set when a title enters Continue Watching and when it counts as finished for each profile. Mark movies and episodes as watched or reset progress while keeping lifetime plays.
+- Approve TV sign-in from a phone with a single-use code. Sign out everywhere from Your devices.
+- Native TV players can request temporary access to seek through direct streams and remuxed video.
+- Read release notes in What's New and find GitHub and sponsorship links in the app.
+
+### Changed
+
+- Setup now applies to the whole server. Only one person can create the first administrator account, even if two people register at once.
+- Browsing loads more titles as you scroll. Returning to a list restores loaded pages, and refreshing removes stale results.
+
+### Fixed
+
+- A failed restore requires a new request, protecting later changes from an unintended retry. Incomplete library scans preserve item identities and playback history.
+- Temporary session refresh failures keep the web player open. Failed changes no longer appear successful.
+- Playback saves continue across player updates. Home reflects confirmed progress, and a late pause no longer replaces a completed play.
+- Solo and watch party playback start faster, and stalled streams release transcoding capacity.
+
+### Upgrade notes
+
+Back up the database and configuration before starting 0.6.0. Startup applies migrations automatically. Administrators with no libraries may be asked to finish or skip setup.
+
+**Breaking API change:** The v1 lists for shows, artists, artist albums, downloads (user and admin) and sessions (personal and admin) now return `items`, `offset`, `limit` and `has_more`. Update clients that expect arrays before upgrading. Request subsequent pages until `has_more` is false. Artist details and marker failures are also paginated. Pending enrichment no longer accepts zero to fetch all rows.
+
+To roll back, stop the server, keep the upgraded database separate, restore the pre-upgrade database and configuration together, then start the previous binary. Changes made after the backup will be lost.
+
+## [0.5.0]: 2026-12-30
 
 ### Added
 

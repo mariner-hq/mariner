@@ -552,6 +552,41 @@ describe("PlayerPage", () => {
     expect(api("playback.items.next_up.get")).toHaveBeenCalledOnce();
   });
 
+  it("reserves the same strip for Episodes and Settings and releases it for Next Up", async () => {
+    const api = setupMocks();
+    api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next" })));
+    api("shows.seasons.get").mockResolvedValue(apiOk([]));
+    api("shows.seasons.items.get").mockResolvedValue(apiOk({ offset: 0, items: [], total: 0 }));
+    renderPlayerPage();
+    const episodes = await screen.findByRole("button", { name: strings.player.episodes });
+    await waitFor(() => expect(episodes).toHaveAttribute("aria-busy", "false"));
+    const stage = screen.getByTestId("player-stage");
+    const video = videoEl();
+    const full = stage.className;
+    const settings = screen.getByRole("button", { name: strings.player.settings });
+    fireEvent.click(settings);
+    const inset = stage.className;
+    expect(inset).not.toBe(full);
+    fireEvent.keyDown(document, { key: "Escape" });
+    episodes.focus();
+    fireEvent.click(episodes);
+    expect.soft(stage.className).toBe(inset);
+    expect.soft(stage.querySelector("button[aria-hidden=true]")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(episodes).toHaveFocus();
+    expect(stage.className).toBe(full);
+    expect(videoEl()).toBe(video);
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+    expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalled();
+    fireEvent.click(settings);
+    fireEvent(video, new Event("ended"));
+    const card = await screen.findByRole("dialog", { name: strings.player.upNext });
+    expect(card).toHaveFocus();
+    expect(stage.className).toBe(full);
+    fireEvent.keyDown(card, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("hands an open episode drawer over to Next Up at media end", async () => {
     const api = setupMocks();
     api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next" })));

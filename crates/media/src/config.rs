@@ -342,7 +342,9 @@ impl Default for StreamingConfig {
     }
 }
 
-const fn default_grant_renewal() -> u64 {
+pub const GRANT_RENEWAL_BOUNDS: (u64, u64) = (60, 1800);
+
+pub const fn default_grant_renewal() -> u64 {
     300
 }
 

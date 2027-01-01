@@ -37,6 +37,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_technical_info(
     State(service): State<TechnicalInfoService>,
+    State(profiles): State<mariner_core::services::ProfileService>,
     State(probe): State<Option<ProbeService>>,
     auth: AuthUser,
     Path(id): Path<String>,
@@ -56,15 +57,13 @@ pub async fn get_technical_info(
             probe.as_ref(),
         )
         .await?;
-    let mut response = TechnicalInfoResponse::from_detail(&detail, auth.is_admin())
-        .with_hdr_output(
-            service.hdr_output_available(),
-            service.hdr_output_codec().map(str::to_owned),
-        );
-    response.preferred_audio_index = service
-        .preferred_audio(auth.profile.id, &detail.audio_tracks)
+    let admin = auth.is_admin();
+    let playback = service
+        .viewer_playback(&profiles, auth.profile.id, &detail.audio_tracks)
         .await?;
-    Ok(Json(response))
+    Ok(Json(TechnicalInfoResponse::for_viewer(
+        &detail, admin, playback,
+    )))
 }
 
 #[cfg(test)]
@@ -191,6 +190,7 @@ mod tests {
         assert_eq!(body["audio_tracks"][0]["title"], "Director commentary");
         assert_eq!(body["audio_tracks"][0]["commentary"], true);
         assert_eq!(body["preferred_audio_index"], 2);
+        assert_eq!(body["hls_audio_selection"], true);
         assert_eq!(body["subtitle_tracks"].as_array().unwrap().len(), 1);
     }
 

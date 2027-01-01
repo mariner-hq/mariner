@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useCallback } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
@@ -11,17 +12,14 @@ import type { LiveState } from "@/features/player/lib/player-utils";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 interface TransportParams {
-  recoveryTarget?: RefObject<number | null>;
+  source: SourceTransition;
   seekFailedSource?: (target: number) => boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   liveRef: RefObject<LiveState>;
   modeRef: RefObject<PlaybackMode>;
   endSessionRef: RefObject<() => void>;
-  autoPlayRef: RefObject<boolean>;
   playingRef: RefObject<boolean>;
-  /** Resume/finalize/re-anchor seek to apply once the next stream is ready. */
-  pendingSeekRef: RefObject<number | null>;
   /** True once the growing remux finalized — the whole file is seekable. */
   finalizedRef: RefObject<boolean>;
   setRemuxFinalized: (finalized: boolean) => void;
@@ -35,16 +33,14 @@ interface TransportParams {
  * the HLS session lifecycle; state is read through refs so callbacks stay stable.
  */
 export function usePlayerTransport({
-  recoveryTarget,
+  source,
   seekFailedSource,
   videoRef,
   stageRef,
   liveRef,
   modeRef,
   endSessionRef,
-  autoPlayRef,
   playingRef,
-  pendingSeekRef,
   finalizedRef,
   setRemuxFinalized,
   restart,
@@ -59,14 +55,14 @@ export function usePlayerTransport({
     } else {
       // A user pause supersedes a pending start, even before first readiness.
       // A pause event from unloading a replaced source must not do that.
-      autoPlayRef.current = false;
+      source.requestPlay(false);
       try {
         video.pause();
       } catch {
         // jsdom's media element has no pause() implementation.
       }
     }
-  }, [videoRef, autoPlayRef]);
+  }, [videoRef, source]);
 
   /**
    * Shared seek core. `exact = false` (scrub/arrow keys) tolerates a small band
@@ -87,8 +83,7 @@ export function usePlayerTransport({
 
       const mode = modeRef.current;
       if (!mode || (!video && mode !== "hls")) return;
-      if ((mode === "hls" || mode === "remux") && recoveryTarget?.current != null) {
-        recoveryTarget.current = target;
+      if (source.retarget(mode, target)) {
         dispatch({ type: "position", position: target });
         setStartSeconds(target);
         if (contentSeconds === 0) restart(playingRef.current);
@@ -108,10 +103,9 @@ export function usePlayerTransport({
           return; // A rejected pre-metadata seek is not a replay.
         }
       } else {
-        autoPlayRef.current = playingRef.current;
+        source.arm(playingRef.current, mode === "remux" ? 0 : null);
         dispatch({ type: "position", position: target });
         if (mode === "remux") {
-          pendingSeekRef.current = 0;
           setRemuxFinalized(false);
           setStartSeconds(target);
         } else {
@@ -122,7 +116,7 @@ export function usePlayerTransport({
       }
       if (contentSeconds === 0) restart(playingRef.current);
     },
-    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds, setRemuxFinalized, restart, seekFailedSource, recoveryTarget],
+    [videoRef, liveRef, modeRef, endSessionRef, playingRef, finalizedRef, dispatch, setStartSeconds, setRemuxFinalized, restart, seekFailedSource, source],
   );
 
   const seek = useCallback((contentSeconds: number) => seekTo(contentSeconds, false), [seekTo]);
@@ -143,12 +137,12 @@ export function usePlayerTransport({
     (delta: number) => {
       const video = videoRef.current;
       const { startSeconds: start, totalDuration: total } = liveRef.current;
-      const current = recoveryTarget?.current ?? ((video?.currentTime ?? 0) + start);
+      const current = source.position ?? ((video?.currentTime ?? 0) + start);
       // With no probed total yet the window grows, so don't clamp; otherwise stay inside the movie.
       const target = total > 0 ? Math.max(0, Math.min(total, current + delta)) : Math.max(0, current + delta);
       seek(target);
     },
-    [seek, videoRef, liveRef, recoveryTarget],
+    [seek, videoRef, liveRef, source],
   );
 
   const replay = useCallback(() => seekBy(-10), [seekBy]);

@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,16 +14,14 @@ interface NativeFailure {
 }
 
 interface RecoveryParams {
-  recoveryTarget: RefObject<number | null>;
+  source: SourceTransition;
   itemId: string;
   mode: PlaybackMode;
   enabled: boolean;
   startSeconds: number | null;
   remuxFinalizeTick: number;
   videoRef: RefObject<HTMLVideoElement | null>;
-  autoPlayRef: RefObject<boolean>;
   playingRef: RefObject<boolean>;
-  pendingSeekRef: RefObject<number | null>;
   positionRef: RefObject<number>;
   dispatch: MediaDispatch;
   switchToHls: (position: number) => void;
@@ -31,9 +30,9 @@ interface RecoveryParams {
 /** A native element can't restart a terminated chunked response with a Range
  * request. Preserve its content clock across a single switch to solo HLS. */
 export function useNativeRecovery({
-  recoveryTarget,
-  itemId, mode, enabled, startSeconds, remuxFinalizeTick, videoRef, autoPlayRef, playingRef,
-  pendingSeekRef, positionRef, dispatch, switchToHls,
+  source,
+  itemId, mode, enabled, startSeconds, remuxFinalizeTick, videoRef, playingRef,
+  positionRef, dispatch, switchToHls,
 }: RecoveryParams) {
   const cache = useQueryClient();
   // Identity belongs to one failed attachment. Seeks update its target;
@@ -50,14 +49,14 @@ export function useNativeRecovery({
   useLayoutEffect(() => retire, [retire, mode, enabled, startSeconds, remuxFinalizeTick]);
 
   const contentPosition = useCallback(() => {
-    if (recoveryTarget.current !== null) return recoveryTarget.current;
-    const time = pendingSeekRef.current ?? videoRef.current?.currentTime ?? positionRef.current;
+    if (source.position !== null) return source.position;
+    const time = source.nativeSeek ?? videoRef.current?.currentTime ?? positionRef.current;
     return Math.max(0, time + (mode === "remux" ? startSeconds ?? 0 : 0));
-  }, [mode, startSeconds, videoRef, pendingSeekRef, positionRef, recoveryTarget]);
+  }, [mode, startSeconds, videoRef, positionRef, source]);
 
   const recover = useCallback((position: number) => {
     if (failure.current?.phase === "checking") return;
-    recoveryTarget.current = position;
+    source.hold(position);
     const request: NativeFailure = { phase: "checking" };
     failure.current = request;
     dispatch({ type: "waiting" });
@@ -79,7 +78,7 @@ export function useNativeRecovery({
       failure.current = { phase: "failed" };
       dispatch({ type: "error", message: strings.player.streamError });
     });
-  }, [cache, dispatch, itemId, switchToHls, contentPosition, recoveryTarget]);
+  }, [cache, dispatch, itemId, switchToHls, contentPosition, source]);
 
   const onNativeError = useCallback(() => {
     const video = videoRef.current;
@@ -87,15 +86,15 @@ export function useNativeRecovery({
         (mode !== "direct" && mode !== "remux") || startSeconds === null) return false;
     if (failure.current) return true;
     const position = contentPosition();
-    if (!playingRef.current && !autoPlayRef.current && video.paused) {
-      recoveryTarget.current = position;
+    if (!playingRef.current && !source.wantsPlay && video.paused) {
+      source.hold(position);
       failure.current = { phase: "paused" };
       dispatch({ type: "ready" });
     } else {
       recover(position);
     }
     return true;
-  }, [enabled, mode, startSeconds, videoRef, playingRef, autoPlayRef, contentPosition, recover, dispatch, recoveryTarget]);
+  }, [enabled, mode, startSeconds, videoRef, playingRef, contentPosition, recover, dispatch, source]);
 
   const toggleFailedSource = useCallback(() => {
     const current = failure.current;
@@ -103,7 +102,7 @@ export function useNativeRecovery({
     if (current.phase === "checking") {
       retire();
       failure.current = { phase: "paused" };
-      autoPlayRef.current = false;
+      source.requestPlay(false);
       videoRef.current?.pause();
       dispatch({ type: "pause" });
       dispatch({ type: "ready" });
@@ -111,7 +110,7 @@ export function useNativeRecovery({
       recover(contentPosition());
     }
     return true;
-  }, [retire, autoPlayRef, videoRef, dispatch, recover, contentPosition]);
+  }, [retire, source, videoRef, dispatch, recover, contentPosition]);
 
   const finalizeFailedSource = useCallback(() => {
     const current = failure.current;
@@ -122,10 +121,10 @@ export function useNativeRecovery({
   }, [dispatch, retire, contentPosition]);
   const seekFailedSource = useCallback((target: number) => {
     if (!failure.current) return false;
-    recoveryTarget.current = target;
+    source.hold(target);
     dispatch({ type: "position", position: target });
     return true;
-  }, [dispatch, recoveryTarget]);
+  }, [dispatch, source]);
 
   const retryNativeSource = useCallback(() => {
     if (failure.current) recover(contentPosition());

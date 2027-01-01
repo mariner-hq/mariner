@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
-import { DetailHero, FirstEpisodePlayButton } from "./components/DetailHero";
+import { DetailHero, EpisodePlayButton } from "./components/DetailHero";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { RelatedItems } from "./components/RelatedItems";
 import { SeasonEpisodeList } from "./components/SeasonEpisodeList";
@@ -22,7 +23,7 @@ export function SeasonPage() {
   const { id } = useParams({ from: "/auth-guard/shell/season/$id" });
   const navigate = useNavigate();
   const { data, isLoading } = useSeason(id);
-  const { data: episodePage } = useSeasonItems(id);
+  const episodes = useSeasonItems(id, useListingVisit());
   // The season DTO only carries the show's id/title — fetch the show for a fallback poster.
   const { data: showDetail } = useShow(data?.show.id ?? "");
   const { data: currentUser } = useCurrentUser();
@@ -54,7 +55,7 @@ export function SeasonPage() {
   }
 
   const { season, show } = data;
-  const episodeTotal = episodePage?.total ?? null;
+  const episodeTotal = episodes.page?.total ?? null;
 
   return (
     <div className="pb-8">
@@ -85,7 +86,7 @@ export function SeasonPage() {
         }
         actions={
           <>
-            <FirstEpisodePlayButton seasonId={season.id} />
+            <EpisodePlayButton episodeId={episodes.items[0]?.id} />
             <TrailersSection trailers={data.trailers} />
             {isAdmin && (
               <>
@@ -110,7 +111,7 @@ export function SeasonPage() {
         }
       />
 
-      <SeasonEpisodeList season={season} posterFallback={seasonArt} />
+      <SeasonEpisodeList season={season} posterFallback={seasonArt} query={episodes} />
 
       {/* The season's cast/crew — the episode-aggregated rollup from the API. */}
       <CreditsSection cast={data.cast} crew={data.crew} />

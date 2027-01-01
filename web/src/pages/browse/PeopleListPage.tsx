@@ -1,4 +1,4 @@
-import { useListingVisit } from "@/hooks/use-listing-visit";
+import { listingNavigation, useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PersonCard } from "@/components/media/PersonCard";
 import { Avatar } from "@/components/ui/Avatar";
@@ -42,7 +42,7 @@ export function PeopleListPage() {
 
   function navigatePeople(next: { sort?: string; roles?: string; view?: ViewMode }) {
     void navigate({
-      state: next.view ? { listingVisit: visit } : {},
+      state: listingNavigation(visit, next),
       to: "/people", search: { sort, roles, view, ...next },
     });
   }

@@ -58,6 +58,7 @@ pub fn router() -> Router<crate::AppState> {
     ),
     responses(
         (status = 200, description = "Show summary cards", body = PageResponse<ShowSummaryResponse>),
+        (status = 400, description = "Malformed query, including invalid offset or limit", body = String, content_type = "text/plain"),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -97,12 +98,12 @@ pub async fn list_shows(
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
         .await?;
-    let shows = state
+    let mariner_core::Page { items: shows, info } = state
         .show_service
         .list_shows(library_id, page, allowed.as_deref(), restriction.as_ref())
         .await?;
     let Json(cards) = show_cards(&state.show_service, &shows, &auth.ui_language).await?;
-    Ok(Json(PageResponse::from_rows(cards, page)))
+    Ok(Json(PageResponse::from_rows(cards, info)))
 }
 
 /// Up to twenty related series in relevance order, across visible libraries.
@@ -325,7 +326,7 @@ pub async fn get_season_items(
     Path(id): Path<String>,
     Query(params): Query<SeasonItemsQuery>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
-    let (offset, limit) = clamp_pagination(PaginationParams {
+    let window = mariner_core::PageWindow::from(PaginationParams {
         offset: params.offset,
         limit: params.limit,
     });
@@ -338,8 +339,7 @@ pub async fn get_season_items(
         .list_season_page(
             SeasonId::parse_str(&id)?,
             SeasonPage {
-                offset,
-                limit,
+                window,
                 presentable_only: params.presentable_only,
             },
             restriction.as_ref(),

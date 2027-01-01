@@ -45,8 +45,6 @@ pub fn router() -> Router<crate::AppState> {
 #[derive(Debug, Deserialize, Default)]
 pub struct TranscodeQuery {
     audio_index: Option<i64>,
-    #[serde(skip)]
-    native_only: bool,
     #[serde(default)]
     playback_sync: bool,
     container: Option<String>,
@@ -62,19 +60,6 @@ pub struct TranscodeQuery {
 }
 
 impl TranscodeQuery {
-    pub(super) fn native(profile: &TranscodeProfile, start_seconds: f64) -> Self {
-        Self {
-            native_only: true,
-            audio_index: profile.audio_index,
-            playback_sync: true,
-            container: Some(profile.container.to_owned()),
-            video_codec: profile.video_codec.as_deref().map(str::to_owned),
-            audio_codec: profile.audio_codec.as_deref().map(str::to_owned),
-            start_seconds: Some(start_seconds),
-            hdr: false,
-        }
-    }
-
     fn into_profile(self) -> Option<TranscodeProfile> {
         let container = self.container?;
         if container.is_empty() {
@@ -167,48 +152,107 @@ pub async fn stream_item(
         .await?;
     }
 
-    // HEAD is a probe. Range GETs are transport, not playback intent, for
-    // clients that explicitly manage their own conditional progress updates.
-    if method == Method::GET {
-        let position_seconds = query
-            .start_seconds
-            .filter(|s| s.is_finite() && *s >= 0.0)
-            .unwrap_or(0.0);
-        if !query.playback_sync {
-            playback
-                .start_session(
-                    auth.id(),
-                    item_id.clone(),
-                    PlaybackSessionOptions {
-                        position_seconds,
-                        duration_seconds: meta.duration_seconds,
-                    },
-                    auth.is_admin(),
-                    restriction.as_ref(),
-                )
-                .await?;
-        }
-
-        let _ = events
+    // Maintain legacy session writes independently of successful transport events.
+    if method == Method::GET && !query.playback_sync {
+        playback
+            .start_session(
+                auth.id(),
+                item_id.clone(),
+                PlaybackSessionOptions {
+                    position_seconds: query
+                        .start_seconds
+                        .filter(|s| s.is_finite() && *s >= 0.0)
+                        .unwrap_or_default(),
+                    duration_seconds: meta.duration_seconds,
+                },
+                auth.is_admin(),
+                restriction.as_ref(),
+            )
+            .await?;
+    }
+    let delivery = query.delivery(false)?;
+    let position_seconds = delivery.start_seconds;
+    let get = method == Method::GET;
+    let response = serve_media(
+        &transcode,
+        &remux,
+        MediaRequest {
+            item_id: &item_id,
+            meta,
+            range_value,
+            method,
+            delivery,
+        },
+    )
+    .await?;
+    if get
+        && response.status().is_success()
+        && stream
+            .claim_start(auth.session_id.clone(), item_id.clone())
+            .await
+    {
+        events
             .publish(&StreamStarted {
                 user_id: auth.id(),
-                item_id: item_id.clone(),
+                item_id,
                 position_seconds,
             })
             .await;
     }
+    Ok(response)
+}
 
-    serve_media(
-        &transcode,
-        &remux,
-        item_id,
-        meta,
-        range_value,
-        query,
-        method,
-        true,
-    )
-    .await
+pub(crate) struct MediaRequest<'a> {
+    pub item_id: &'a ItemId,
+    pub meta: StreamMetadata,
+    pub range_value: Option<&'a str>,
+    pub method: Method,
+    pub delivery: DeliveryOptions<'a>,
+}
+
+pub(crate) struct DeliveryOptions<'a> {
+    profile: Option<std::borrow::Cow<'a, TranscodeProfile>>,
+    start_seconds: f64,
+    hdr_requested: bool,
+    native_only: bool,
+    may_build: bool,
+}
+
+impl<'a> DeliveryOptions<'a> {
+    pub(super) fn native(profile: &'a TranscodeProfile, start_seconds: f64) -> Self {
+        Self {
+            profile: Some(std::borrow::Cow::Borrowed(profile)),
+            start_seconds,
+            hdr_requested: false,
+            native_only: true,
+            may_build: true,
+        }
+    }
+}
+
+impl TranscodeQuery {
+    pub(crate) fn delivery(self, guest: bool) -> Result<DeliveryOptions<'static>, ApiError> {
+        if guest && self.audio_index.is_some() {
+            return Err(ApiError::UnprocessableEntity(
+                "guest audio selection unavailable".into(),
+            ));
+        }
+        let hdr_requested = self.hdr;
+        let start = StreamService::normalize_anchor(self.start_seconds);
+        let profile = self.into_profile().map(std::borrow::Cow::Owned);
+        if start.is_none() && profile.is_some() {
+            return Err(ApiError::UnprocessableEntity(
+                "start_seconds must be a non-negative number".into(),
+            ));
+        }
+        Ok(DeliveryOptions {
+            profile,
+            start_seconds: start.unwrap_or_default(),
+            hdr_requested,
+            native_only: false,
+            may_build: !guest,
+        })
+    }
 }
 
 /// Serve already-resolved media bytes — shared by the authenticated stream
@@ -224,23 +268,26 @@ pub async fn stream_item(
 /// `resolve_metadata`'s restriction, the guest route scope-checks the share
 /// token first. No playback session or `StreamStarted` event is created here
 /// — the authenticated route owns those (guests never create playback state).
-// Same extractor rationale as `stream_item`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_media(
     transcode: &TranscodeService,
     remux: &RemuxService,
-    item_id: ItemId,
-    meta: StreamMetadata,
-    range_value: Option<&str>,
-    query: TranscodeQuery,
-    method: Method,
-    may_build: bool,
+    request: MediaRequest<'_>,
 ) -> Result<Response, ApiError> {
-    if !may_build && !query.native_only && query.audio_index.is_some() {
-        return Err(ApiError::UnprocessableEntity(
-            "guest audio selection unavailable".into(),
-        ));
-    }
+    let MediaRequest {
+        item_id,
+        meta,
+        range_value,
+        method,
+        delivery,
+    } = request;
+    let DeliveryOptions {
+        profile,
+        start_seconds,
+        hdr_requested,
+        native_only,
+        may_build,
+    } = delivery;
+    let profile = profile.as_deref();
     let file_meta = match tokio::fs::metadata(&meta.file_path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -260,33 +307,14 @@ pub(crate) async fn serve_media(
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    // `Option<f64>` and `bool` are Copy, so these survive the `into_profile` move below.
-    let start_seconds = query.start_seconds;
-    let hdr_requested = query.hdr;
-    let native_only = query.native_only;
-    let profile = query.into_profile();
-
-    // Only profiled requests reach the remux path, so only they validate the
-    // anchor: negative/non-finite is a client error, huge is clamped for `-ss`.
-    const MAX_REMUX_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
-    let start_seconds = match start_seconds {
-        Some(s) if s.is_finite() && s >= 0.0 => s.min(MAX_REMUX_START_SECONDS),
-        Some(_) if profile.is_some() => {
-            return Err(ApiError::UnprocessableEntity(
-                "start_seconds must be a non-negative number".into(),
-            ));
-        }
-        _ => 0.0,
-    };
-
     // Unprobed or failed fetches fall back to direct play; the row is threaded
     // through `resolve_metadata` so it is fetched once per request.
     let tech_info = meta.tech_info.as_ref();
 
     let plan = StreamService::serving_plan(ServingRequest {
-        item_id: &item_id,
+        item_id,
         meta: &meta,
-        profile: profile.as_ref(),
+        profile,
         tech_info,
         source_size: file_size,
         source_mtime_secs: mtime_secs,
@@ -325,7 +353,7 @@ pub(crate) async fn serve_media(
         }
         MediaServePlan::RemuxComplete { path } => {
             // The decision only picks remux when a profile exists.
-            let Some(profile) = profile.as_ref() else {
+            let Some(profile) = profile else {
                 return Err(ApiError::Internal(
                     "remux plan implies a profile (invariant broken)".into(),
                 ));
@@ -360,7 +388,7 @@ pub(crate) async fn serve_media(
             .await
         }
         MediaServePlan::RemuxGrowing { handle } => {
-            let Some(profile) = profile.as_ref() else {
+            let Some(profile) = profile else {
                 return Err(ApiError::Internal(
                     "remux plan implies a profile (invariant broken)".into(),
                 ));

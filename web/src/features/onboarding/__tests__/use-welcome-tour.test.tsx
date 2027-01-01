@@ -47,6 +47,26 @@ beforeEach(() => {
 });
 
 describe("useWelcomeTour", () => {
+  it("releases settled retries and retains one dismissal", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot()));
+    prefPut.mockRejectedValue(new Error("offline"));
+    const cache = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+    );
+    const { result, unmount } = renderHook(() => useWelcomeTour("p1"), { wrapper });
+    await waitFor(() => expect(result.current.active).toBe(true));
+    for (let count = 1; count <= 3; count++) {
+      act(() => result.current.finish());
+      await waitFor(() => expect(prefPut).toHaveBeenCalledTimes(count));
+      await waitFor(() => expect(result.current.saveError).toBe(true));
+    }
+    unmount();
+    await waitFor(() => expect(cache.getMutationCache().getAll()).toHaveLength(0));
+    expect(cache.getQueryData(profileKeys.tourDismissal("p1"))).toBe("error");
+    cache.clear();
+  });
+
   it("stays closed while preferences are still loading", () => {
     prefsGet.mockReturnValue(new Promise(() => {}));
 

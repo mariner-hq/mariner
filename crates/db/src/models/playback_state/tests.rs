@@ -28,6 +28,27 @@ async fn setup() -> TestContext {
     }
 }
 
+#[tokio::test]
+async fn invalid_progress_floors_never_reach_sql() {
+    assert!(ProgressFloor::from_percent(101).is_err());
+    for boundary in [0, 7, 14, 100] {
+        assert!(ProgressFloor::from_percent(boundary).is_ok());
+    }
+    let ctx = setup().await;
+    for fraction in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
+        assert!(
+            find_continue_watching(&ctx.pool, ctx.user_id.clone(), fraction, None)
+                .await
+                .is_err()
+        );
+        assert!(
+            find_up_next(&ctx.pool, ctx.user_id.clone(), fraction, None)
+                .await
+                .is_err()
+        );
+    }
+}
+
 async fn insert_test_media_item(
     handle: &crate::write_actor::WriteActorHandle,
     t: i64,

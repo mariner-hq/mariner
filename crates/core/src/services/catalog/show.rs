@@ -70,8 +70,7 @@ pub struct ShowService {
 }
 
 pub struct SeasonPage {
-    pub offset: i64,
-    pub limit: i64,
+    pub window: crate::PageWindow,
     pub presentable_only: bool,
 }
 
@@ -87,8 +86,9 @@ impl ShowService {
         page: crate::PageWindow,
         allowed: Option<&[LibraryId]>,
         restriction: Option<&ContentRestriction>,
-    ) -> Result<Vec<TvShow>, ServiceError> {
-        Ok(tv_show::find_page(&self.pool, library_id, allowed, restriction, page).await?)
+    ) -> Result<crate::Page<TvShow>, ServiceError> {
+        Ok(page
+            .finish(tv_show::find_page(&self.pool, library_id, allowed, restriction, page).await?))
     }
 
     /// Batch load localized show translations for listing DTO selection.
@@ -304,8 +304,7 @@ impl ShowService {
         self.list_season_page(
             season_id,
             SeasonPage {
-                offset,
-                limit,
+                window: crate::PageWindow::new(offset, limit),
                 presentable_only: false,
             },
             restriction,
@@ -324,10 +323,10 @@ impl ShowService {
         is_admin: bool,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         let SeasonPage {
-            offset,
-            limit,
+            window,
             presentable_only,
         } = page;
+        let (offset, limit) = (window.offset(), window.limit());
         let season = tv_season::find_by_id(&self.pool, season_id.clone()).await?;
         let show = tv_show::find_by_id(&self.pool, season.show_id.clone()).await?;
         if let Some(viewer) = &viewer

@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useCallback, useRef } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -6,18 +7,17 @@ import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 interface SessionParams {
+  source: SourceTransition;
   isMini: boolean;
   activeItemId: string;
   setIsMini: Dispatch<SetStateAction<boolean>>;
   setActiveItemId: Dispatch<SetStateAction<string>>;
-  setSettingsOpen: Dispatch<SetStateAction<boolean>>;
+  closeDrawer: () => void;
   setResumeOpen: Dispatch<SetStateAction<boolean>>;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
   dispatch: MediaDispatch;
   persistNow: () => void;
   endSessionRef: RefObject<() => void>;
-  autoPlayRef: RefObject<boolean>;
-  pendingSeekRef: RefObject<number | null>;
   mode: PlaybackMode;
   fallbackToHls: () => void;
   refetchHls: () => Promise<unknown>;
@@ -30,14 +30,13 @@ export function usePlayerSession({
   activeItemId,
   setIsMini,
   setActiveItemId,
-  setSettingsOpen,
+  closeDrawer,
   setResumeOpen,
   setStartSeconds,
   dispatch,
   persistNow,
   endSessionRef,
-  autoPlayRef,
-  pendingSeekRef,
+  source,
   mode,
   fallbackToHls,
   refetchHls,
@@ -55,12 +54,11 @@ export function usePlayerSession({
   const resumeFromPosition = useCallback(
     (fromSeconds: number) => {
       setResumeOpen(false);
-      autoPlayRef.current = true;
       endSessionRef.current();
-      pendingSeekRef.current = mode === "remux" ? 0 : mode === "direct" && fromSeconds > 0 ? fromSeconds : null;
+      source.arm(true, mode === "remux" ? 0 : mode === "direct" && fromSeconds > 0 ? fromSeconds : null);
       setStartSeconds(Math.max(0, fromSeconds));
     },
-    [setResumeOpen, autoPlayRef, endSessionRef, pendingSeekRef, setStartSeconds, mode],
+    [setResumeOpen, source, endSessionRef, setStartSeconds, mode],
   );
 
   /* Retry after a failure. HLS mints a fresh session (new id → new master URL → the attach
@@ -69,12 +67,12 @@ export function usePlayerSession({
   const dismissError = useCallback(() => {
     dispatch({ type: "dismissError" });
     if (mode === "direct" || mode === "remux") {
-      autoPlayRef.current = true;
+      source.requestPlay(true);
       fallbackToHls();
       return;
     }
     void refetchHls();
-  }, [dispatch, mode, autoPlayRef, fallbackToHls, refetchHls]);
+  }, [dispatch, mode, source, fallbackToHls, refetchHls]);
 
   const open = useCallback(
     (itemId: string) => {
@@ -95,10 +93,10 @@ export function usePlayerSession({
     persistNow();
     endSessionRef.current();
     setIsMini(false);
-    setSettingsOpen(false);
+    closeDrawer();
     setResumeOpen(false);
     setActiveItemId("");
-  }, [persistNow, endSessionRef, setIsMini, setSettingsOpen, setResumeOpen, setActiveItemId]);
+  }, [persistNow, endSessionRef, setIsMini, closeDrawer, setResumeOpen, setActiveItemId]);
 
   const leave = useCallback(() => {
     if (isMiniRef.current) return; // playback continues in the floating card
@@ -108,12 +106,12 @@ export function usePlayerSession({
   const enterMini = useCallback(() => {
     // Native PiP and fullscreen can't combine — leave fullscreen first.
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    setSettingsOpen(false);
+    closeDrawer();
     setIsMini(true);
     // The mini-player floats over the rest of the app — leave the player page
     // (PlayerPage's leave() sees the mini flag and keeps the session).
     if (location.pathname.startsWith("/player")) void navigate({ to: "/" });
-  }, [location.pathname, navigate, setSettingsOpen, setIsMini]);
+  }, [location.pathname, navigate, closeDrawer, setIsMini]);
 
   const exitMini = useCallback(() => setIsMini(false), [setIsMini]);
 

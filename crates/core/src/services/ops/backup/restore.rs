@@ -1,7 +1,7 @@
 //! Restore authority lives with the database. Losing the snapshot mount must
 //! never hide a request until after the live database accepts newer writes.
-use super::{BackupId, backup_is_valid, snapshot_sidecar};
-use mariner_db::maintenance::has_mariner_schema;
+use super::{BackupId, snapshot_sidecar};
+use mariner_db::maintenance::{RestoreCheckError, check_mariner_schema, check_snapshot};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -29,6 +29,10 @@ pub enum RestoreError {
         "recovery evidence exists but the live database is missing or invalid; keep the server stopped, preserve the database and sidecars, and recover a verified snapshot to the configured database path before restarting"
     )]
     MissingDatabase,
+    #[error(
+        "cannot verify live database: {0}; keep the server stopped and preserve the database and sidecars for recovery"
+    )]
+    InvalidDatabase(#[source] RestoreCheckError),
     #[error("database replaced; failed to sync its directory: {0}")]
     SwapSync(io::Error),
 }
@@ -192,12 +196,9 @@ pub(super) fn authorize(db: &Path, path: &Path, id: &BackupId) -> Result<(), sup
     // Pin the bytes before validation, outside the publication lock. Boot
     // independently checks both identity and validity on the staged copy.
     let request = Authorization::snapshot(path, id)?;
-    if !backup_is_valid(path) {
-        return Err(super::BackupError::RestoreFailed(format!(
-            "backup file is not a readable SQLite database: {}",
-            path.display()
-        )));
-    }
+    check_snapshot(path).map_err(|error| {
+        super::BackupError::RestoreFailed(format!("cannot verify backup: {error}"))
+    })?;
     publish(&state_dir(db), request, sync_parent)?;
     Ok(())
 }
@@ -378,9 +379,7 @@ fn replace(
         ));
     }
     fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
-    if !backup_is_valid(&temp) {
-        return Err(io::Error::other("invalid staged Mariner snapshot"));
-    }
+    check_snapshot(&temp).map_err(io::Error::other)?;
     prepare_live_database(db, token)?;
     swap(&temp, db)
 }
@@ -435,7 +434,8 @@ fn quarantine_legacy(db: &Path, dir: &Path) -> Result<bool, RestoreError> {
         Ok(true) => {}
     }
     // Keep a local recovery signal even if the backup mount disappears.
-    if !has_mariner_schema(db) {
+    if let Err(error) = check_mariner_schema(db) {
+        tracing::warn!(%error, "preserving local recovery evidence");
         let state = state_dir(db);
         prepare_state(&state)?;
     }
@@ -445,6 +445,13 @@ fn quarantine_legacy(db: &Path, dir: &Path) -> Result<bool, RestoreError> {
     }
     tracing::error!("legacy restore request ignored; request restore again as administrator");
     Ok(true)
+}
+
+fn require_live_database(db: &Path) -> Result<(), RestoreError> {
+    check_mariner_schema(db).map_err(|error| match error {
+        RestoreCheckError::Missing => RestoreError::MissingDatabase,
+        other => RestoreError::InvalidDatabase(other),
+    })
 }
 
 pub(super) fn apply_with(
@@ -480,8 +487,8 @@ pub(super) fn apply_with(
     };
     let Some((owner, record)) = pending_owner else {
         let legacy = quarantine_legacy(db, dir)?;
-        if (state.try_exists()? || legacy) && !has_mariner_schema(db) {
-            return Err(RestoreError::MissingDatabase);
+        if state.try_exists()? || legacy {
+            require_live_database(db)?;
         }
         if !db.try_exists()? || fs::metadata(db)?.len() == 0 {
             for suffix in ["-wal", "-shm", "-journal"] {
@@ -508,9 +515,7 @@ pub(super) fn apply_with(
     sync(&marker)?;
     let Some(request) = request else {
         fs::rename(&claim, state.join(format!("quarantined.{token}")))?;
-        if !has_mariner_schema(db) {
-            return Err(RestoreError::MissingDatabase);
-        }
+        require_live_database(db)?;
         tracing::error!(
             "incomplete restore request quarantined; request restore again as administrator"
         );
@@ -526,9 +531,7 @@ pub(super) fn apply_with(
         }
         Err(e) => {
             tracing::error!(%id, "restore failed: {e}; request restore again as administrator");
-            if !has_mariner_schema(db) {
-                return Err(RestoreError::MissingDatabase);
-            }
+            require_live_database(db)?;
             RestoreOutcome::Rejected(id)
         }
     };
@@ -592,10 +595,9 @@ mod tests {
         ));
         assert_eq!(fs::metadata(&db).unwrap().len(), 0);
         fs::write(&db, "corrupt").unwrap();
-        assert!(matches!(
-            try_apply_pending_restore(&db, &dir),
-            Err(RestoreError::MissingDatabase)
-        ));
+        let error = try_apply_pending_restore(&db, &dir).unwrap_err();
+        assert!(error.to_string().contains("not a database"), "{error}");
+        assert_eq!(fs::read(&db).unwrap(), b"corrupt");
         let recovered = crate::test_support::test_db().await;
         fs::remove_file(&db).unwrap();
         super::super::backup_db_to(&recovered.db_path(), &db).unwrap();
@@ -690,7 +692,7 @@ mod tests {
             RestoreOutcome::Quarantined
         );
         assert!(!abandoned.exists());
-        assert!(has_mariner_schema(&db));
+        check_mariner_schema(&db).unwrap();
         assert_eq!(
             try_apply_pending_restore(&db, temp.path()).unwrap(),
             RestoreOutcome::NoRequest

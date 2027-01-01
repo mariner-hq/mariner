@@ -24,6 +24,12 @@ export const libraryKeys = {
   detectedFolders: (path?: string) => ["libraries", "detected-folders", path ?? ""] as const,
 };
 
+function filtersWatched(rule: unknown): boolean {
+  if (!rule || typeof rule !== "object") return false;
+  if ("field" in rule) return rule.field === "watched";
+  return "children" in rule && Array.isArray(rule.children) && rule.children.some(filtersWatched);
+}
+
 /** Compound browse queries — one key per scope + sort + filter combination, so changing either
  *  is a fresh cache entry (never a stale page). `scope`/`favoritesScope` are the prefixes
  *  mutations invalidate: a write that changes what a grid contains must invalidate the scope. */
@@ -33,6 +39,11 @@ export const browseKeys = {
     ["browse", "related", id, profileId, ceiling ?? null] as const,
   scope: (kind: string, id: string) => ["browse", kind, id] as const,
   favoritesScope: () => ["browse", "favorites"] as const,
+  filtersWatched: (key: readonly unknown[]) => {
+    if (key[0] !== "browse") return false;
+    const filters = key[key[1] === "favorites" ? 3 : 4];
+    return typeof filters === "object" && filters !== null && "watched_eq" in filters;
+  },
   entries: (kind: string, id: string, sort: string, filters: FilterParams) =>
     [...browseKeys.scope(kind, id), sort, filters] as const,
   favorites: (sort: string, filters: FilterParams) =>
@@ -40,7 +51,9 @@ export const browseKeys = {
 };
 
 export const itemKeys = {
-  playback: (id: string) => ["playback", id] as const,
+  viewerPlayback: (viewer: string) => ["playback", viewer] as const,
+  playback: (id: string, viewer: string) => [...itemKeys.viewerPlayback(viewer), id] as const,
+  watchedChange: (id: string, viewer: string) => ["watched-change", viewer, id] as const,
   all: ["items"] as const,
   detail: (id: string) => ["items", id] as const,
   search: (query: string) => ["search", query] as const,
@@ -73,6 +86,7 @@ export const personKeys = {
 };
 
 export const genreKeys = {
+  page: (id: string, limit: number, offset: number) => [...genreKeys.items(id, limit), offset] as const,
   all: ["genres"] as const,
   detail: (id: string) => ["genres", id] as const,
   items: (id: string, limit: number) => ["genres", id, "items", limit] as const,
@@ -96,12 +110,17 @@ export const homeKeys = {
 export const artworkRevisionKey = ["artwork-revision"] as const;
 
 export const collectionKeys = {
+  contains: (kind: "item" | "show", id: string) => [...collectionKeys.all, "contains", kind, id] as const,
   all: ["collections"] as const,
   detail: (id: string) => ["collections", id] as const,
   items: (id: string) => ["collections", id, "items"] as const,
 };
 
 export const smartPlaylistKeys = {
+  // Saved lists can be cached without the rule tree that produced them.
+  mayFilterWatched: (key: readonly unknown[]) =>
+    (key[0] === "smart-playlists" && key[3] === "items") ||
+    (key[0] === "smart-playlist-preview" && filtersWatched(key[1])),
   /** Invalidation root — also the prefix every detail/items key shares. */
   all: ["smart-playlists"] as const,
   /** The owner's playlist list — its own key, so the preview is not invalidated with it. */
@@ -114,10 +133,12 @@ export const smartPlaylistKeys = {
 };
 
 export const activityKeys = {
-  feed: (page: number) => ["activity", "feed", page] as const,
+  feeds: ["activity", "feed"] as const,
+  feed: (page: number) => [...activityKeys.feeds, page] as const,
+  recentRoot: ["activity", "recent"] as const,
   /** The admin overview's real recent-activity list — its own root so it can never collide
    *  with the mock `feed` rows. Keyed by limit: different page sizes must not share a payload. */
-  recent: (limit: number) => ["activity", "recent", limit] as const,
+  recent: (limit: number) => [...activityKeys.recentRoot, limit] as const,
 };
 
 export const downloadKeys = {
@@ -162,9 +183,9 @@ export const playerKeys = {
   previous: (itemId: string) => ["player", itemId, "previous-episode"] as const,
   seasons: (showId: string) => ["shows", showId, "player-seasons"] as const,
   episodes: (seasonId: string) => ["seasons", seasonId, "player-episodes"] as const,
-  episodeProgress: (ids: string[]) => ["player", "episode-progress", ids] as const,
-  includesEpisodeProgress: (key: readonly unknown[], id: string) =>
-    key[0] === "player" && key[1] === "episode-progress" && Array.isArray(key[2]) && key[2].includes(id),
+  episodeProgress: (ids: string[], viewer: string) => ["player", "episode-progress", viewer, ids] as const,
+  includesEpisodeProgress: (key: readonly unknown[], id: string, viewer: string) =>
+    key[0] === "player" && key[1] === "episode-progress" && key[2] === viewer && Array.isArray(key[3]) && key[3].includes(id),
   isEpisodeNeighbour: (key: readonly unknown[]) =>
     key[0] === "player" && (key[2] === "next-up" || key[2] === "previous-episode"),
   playbackLaunch: (itemId: string, viewerId: string, launch: number) => ["player", itemId, "launch", viewerId, launch] as const,
@@ -243,6 +264,7 @@ export const profileKeys = {
   tourDismissal: (profileId: string) => ["profile", "tour-dismissal", profileId] as const,
   all: ["profile"] as const,
   preferences: ["profile", "preferences"] as const,
+  preferenceEdit: (key: string) => `profile:preference:${key}`,
   sessions: ["profile", "sessions"] as const,
   stats: ["profile", "stats"] as const,
 };

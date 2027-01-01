@@ -365,9 +365,6 @@ fn push_clause(
     }
 }
 
-/// A scalar comparison: nullable columns never match a comparison against
-/// NULL, `not_in`/`not_eq` included (SQL three-valued logic); callers who want
-/// unrated content to survive a negative filter need an explicit OR group.
 /// Older provider rows can hold a language tag or a bibliographic alias.
 fn push_origin(
     b: &mut QueryBuilder<Sqlite>,
@@ -410,6 +407,9 @@ fn push_origin(
     Ok(())
 }
 
+/// A scalar comparison: nullable columns never match a comparison against
+/// NULL, `not_in`/`not_eq` included (SQL three-valued logic); callers who want
+/// unrated content to survive a negative filter need an explicit OR group.
 fn push_scalar(
     b: &mut QueryBuilder<Sqlite>,
     expr: &str,

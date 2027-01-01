@@ -275,23 +275,10 @@ export function GuestPlayer() {
           open={chrome.settingsOpen}
           onClose={chrome.closeSettings}
           initialTab={chrome.settingsTab}
-          qualities={playback.qualityLevels}
-          activeQuality={playback.activeQuality}
-          onQualityChange={(value) => playback.setQuality(value)}
-          qualityControllable={playback.qualityControllable}
-          explanation={playback.explanation}
-          audioTracks={NO_AUDIO_TRACKS}
-          activeAudio={null}
-          onAudioChange={NOOP}
-          subtitleTracks={subtitleOptions}
-          activeSubtitle={subtitleId}
-          onSubtitleChange={setSubtitleId}
-          subtitleOffset={subtitleOffset}
-          onSubtitleOffsetChange={setSubtitleOffset}
-          subtitleStyle={subtitleStyle}
-          onSubtitleStyleChange={setSubtitleStyle}
-          chapters={NO_CHAPTERS}
-          onChapterSelect={(seconds) => playback.seek(seconds)}
+          quality={{ qualities: playback.qualityLevels, activeQuality: playback.activeQuality, onQualityChange: (value) => playback.setQuality(value), controllable: playback.qualityControllable, explanation: playback.explanation }}
+          audio={{ audioTracks: NO_AUDIO_TRACKS, activeAudio: null, onAudioChange: NOOP }}
+          subtitles={{ subtitleTracks: subtitleOptions, activeSubtitle: subtitleId, onSubtitleChange: setSubtitleId, subtitleOffset, onSubtitleOffsetChange: setSubtitleOffset, subtitleStyle, onSubtitleStyleChange: setSubtitleStyle }}
+          chapters={{ chapters: NO_CHAPTERS, onSelect: (seconds) => playback.seek(seconds) }}
         />
       </div>
     </PlayerPositionContext.Provider>

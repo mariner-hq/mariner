@@ -112,6 +112,9 @@ pub enum StreamError {
     #[error("file is marked missing (scanner removed it): {0}")]
     FileMissing(String),
 
+    #[error("cannot read media file metadata: {0}")]
+    FileMetadata(std::io::ErrorKind),
+
     #[error("database error: {0}")]
     DatabaseError(String),
 
@@ -134,11 +137,13 @@ impl From<ModelError> for StreamError {
 // StreamService
 // ---------------------------------------------------------------------------
 
-/// Direct-play streaming capability. File I/O stays in the API handler so the
-/// service can be tested without real files on disk.
+type RecentStarts = std::collections::HashMap<(crate::SessionId, ItemId), tokio::time::Instant>;
+
+/// Direct-play streaming capability.
 #[derive(Clone)]
 pub struct StreamService {
     pool: sqlx::SqlitePool,
+    starts: std::sync::Arc<tokio::sync::Mutex<RecentStarts>>,
 }
 
 impl StreamService {
@@ -157,11 +162,15 @@ impl StreamService {
         }
         let file = tokio::fs::metadata(path)
             .await
-            .map_err(|_| StreamError::FileMissing(item.to_string()))?;
+            .map_err(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => StreamError::FileMissing(item.to_string()),
+                kind => StreamError::FileMetadata(kind),
+            })?;
         let mtime = file
             .modified()
+            .map_err(|err| StreamError::FileMetadata(err.kind()))?
+            .duration_since(std::time::UNIX_EPOCH)
             .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .ok_or(StreamError::InvalidAudio)?
             .as_secs() as i64;
         let (codec, channels) =
@@ -174,7 +183,41 @@ impl StreamService {
     }
 
     pub fn new(pool: sqlx::SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            starts: Default::default(),
+        }
+    }
+
+    /// Limit ffmpeg fast-seeks to ten years, including anchors advertised in URLs.
+    pub fn normalize_anchor(seconds: Option<f64>) -> Option<f64> {
+        const MAX_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
+        let value = seconds.unwrap_or_default();
+        (value.is_finite() && value >= 0.0).then(|| value.min(MAX_SECONDS))
+    }
+
+    /// Claim one event for successful ordinary reads, independent of history writes.
+    pub async fn claim_start(&self, session: crate::SessionId, item: ItemId) -> bool {
+        use super::playback::{MAX_MINT_ENTRIES, MINT_DEDUP_WINDOW};
+        let mut starts = self.starts.lock().await;
+        let key = (session, item);
+        if starts
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < MINT_DEDUP_WINDOW)
+        {
+            return false;
+        }
+        if starts.len() >= MAX_MINT_ENTRIES {
+            starts.retain(|_, at| at.elapsed() < MINT_DEDUP_WINDOW);
+            if starts.len() >= MAX_MINT_ENTRIES
+                && let Some((oldest, _)) = starts.iter().min_by_key(|(_, at)| **at)
+            {
+                let oldest = oldest.clone();
+                starts.remove(&oldest);
+            }
+        }
+        starts.insert(key, tokio::time::Instant::now());
+        true
     }
 
     /// Exposed for callers that need a direct handle (e.g. the HLS route).
@@ -556,6 +599,26 @@ mod tests {
     use crate::test_support;
     use mariner_db::models::LibraryType;
     use mariner_db::models::media_item::NewMediaItem;
+
+    #[tokio::test]
+    async fn starts_are_scoped_to_session_and_item_for_thirty_seconds() {
+        let db = test_support::test_db().await;
+        let service = StreamService::new(db.pool.clone());
+        let session = crate::SessionId::new();
+        let item = ItemId::new();
+        tokio::time::pause();
+        assert!(service.claim_start(session.clone(), item.clone()).await);
+        assert!(
+            service
+                .claim_start(crate::SessionId::new(), item.clone())
+                .await
+        );
+        assert!(service.claim_start(session.clone(), ItemId::new()).await);
+        tokio::time::advance(std::time::Duration::from_secs(29)).await;
+        assert!(!service.claim_start(session.clone(), item.clone()).await);
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert!(service.claim_start(session, item).await);
+    }
 
     #[tokio::test]
     async fn resolve_metadata_returns_metadata_for_valid_item() {

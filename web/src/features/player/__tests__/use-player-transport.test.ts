@@ -1,3 +1,4 @@
+import { SourceTransition } from "@/features/player/lib/source-transition";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,9 +19,8 @@ function setup(overrides: { mode?: "direct" | "hls" | "remux" | null; mediaWindo
   };
   const modeRef = { current: overrides.mode ?? "hls" };
   const endSessionRef = { current: vi.fn() };
-  const autoPlayRef = { current: false };
+  const source = new SourceTransition();
   const playingRef = { current: true };
-  const pendingSeekRef = { current: null as number | null };
   const finalizedRef = { current: overrides.finalized ?? false };
   const setStartSeconds = vi.fn();
   const restart = vi.fn();
@@ -33,9 +33,8 @@ function setup(overrides: { mode?: "direct" | "hls" | "remux" | null; mediaWindo
       liveRef,
       modeRef,
       endSessionRef,
-      autoPlayRef,
+      source,
       playingRef,
-      pendingSeekRef,
       finalizedRef,
       setRemuxFinalized,
       restart,
@@ -43,7 +42,7 @@ function setup(overrides: { mode?: "direct" | "hls" | "remux" | null; mediaWindo
       dispatch,
     }),
   );
-  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, setStartSeconds, dispatch, restart, setRemuxFinalized };
+  return { view, videoRef, liveRef, modeRef, endSessionRef, source, playingRef, finalizedRef, setStartSeconds, dispatch, restart, setRemuxFinalized };
 }
 
 beforeEach(() => {
@@ -76,14 +75,14 @@ describe("usePlayerTransport", () => {
   });
 
   it("re-mints the session for a far seek past the buffered edge", () => {
-    const { view, setStartSeconds, dispatch, endSessionRef, autoPlayRef, playingRef } = setup();
+    const { view, setStartSeconds, dispatch, endSessionRef, source, playingRef } = setup();
     // No buffered data yet → any forward seek past the 30 s slack re-anchors
     // the session at the target (media 0 == target → exact position).
     act(() => view.result.current.seek(2_000));
     expect(endSessionRef.current).toHaveBeenCalled();
     expect(setStartSeconds).toHaveBeenCalledWith(2_000);
     expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_000 });
-    expect(autoPlayRef.current).toBe(playingRef.current);
+    expect(source.wantsPlay).toBe(playingRef.current);
   });
 
   it("re-anchors an HLS seek into not-yet-loaded segments (skip-click bug)", () => {
@@ -141,16 +140,16 @@ describe("usePlayerTransport", () => {
   });
 
   it("re-anchors a growing remux for a seek beyond the buffered edge (WI-5 v2)", () => {
-    const { view, videoRef, setStartSeconds, dispatch, autoPlayRef, playingRef, pendingSeekRef } = setup({
+    const { view, videoRef, setStartSeconds, dispatch, source, playingRef } = setup({
       mode: "remux",
       finalized: false,
     });
     // No buffered data → any forward seek past the slack re-anchors.
     act(() => view.result.current.seek(2_000));
     expect(setStartSeconds).toHaveBeenCalledWith(2_000);
-    expect(pendingSeekRef.current).toBe(0); // the new anchored file starts at media 0 ≈ target
+    expect(source.nativeSeek).toBe(0); // the new anchored file starts at media 0 ≈ target
     expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_000 });
-    expect(autoPlayRef.current).toBe(playingRef.current);
+    expect(source.wantsPlay).toBe(playingRef.current);
     expect(videoRef.current.currentTime).toBe(0);
   });
 
@@ -229,7 +228,7 @@ describe("usePlayerTransport", () => {
      session re-anchors at the target instead. ---- */
 
   it("seekExact re-anchors a skip target just past the buffered edge (no slack band)", () => {
-    const { view, videoRef, setStartSeconds, endSessionRef, dispatch, autoPlayRef, playingRef } = setup();
+    const { view, videoRef, setStartSeconds, endSessionRef, dispatch, source, playingRef } = setup();
     // The scrub-bar seek tolerates this 20 s gap (inside the +30 s slack);
     // the skip seek must not — hls.js snaps to the available edge.
     Object.defineProperty(videoRef.current, "buffered", {
@@ -244,7 +243,7 @@ describe("usePlayerTransport", () => {
     expect(endSessionRef.current).toHaveBeenCalled();
     expect(setStartSeconds).toHaveBeenCalledWith(140);
     expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 140 });
-    expect(autoPlayRef.current).toBe(playingRef.current);
+    expect(source.wantsPlay).toBe(playingRef.current);
   });
 
   it("seekExact lands natively when the skip target is already buffered", () => {
@@ -289,7 +288,7 @@ describe("usePlayerTransport", () => {
   });
 
   it("seekExact re-anchors a growing remux past its downloaded bytes", () => {
-    const { view, videoRef, setStartSeconds, pendingSeekRef, dispatch } = setup({
+    const { view, videoRef, setStartSeconds, source, dispatch } = setup({
       mode: "remux",
       finalized: false,
     });
@@ -303,7 +302,7 @@ describe("usePlayerTransport", () => {
     });
     act(() => view.result.current.seekExact(2_000));
     expect(setStartSeconds).toHaveBeenCalledWith(2_000);
-    expect(pendingSeekRef.current).toBe(0); // the new anchored file starts at media 0 ≈ target
+    expect(source.nativeSeek).toBe(0); // the new anchored file starts at media 0 ≈ target
     expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_000 });
     expect(videoRef.current.currentTime).toBe(0);
   });

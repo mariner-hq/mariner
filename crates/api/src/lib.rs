@@ -554,6 +554,7 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::dto::CrewSummary,
             routes::dto::PersonResponse,
             routes::dto::ItemResponse,
+            routes::dto::WatchedDetailResponse,
             routes::dto::ItemSummaryResponse,
             routes::dto::PaginatedItemsResponse,
             routes::dto::PaginatedShowsResponse,
@@ -1470,6 +1471,12 @@ impl axum::extract::FromRef<AppState> for mariner_core::services::SessionDiagnos
 impl axum::extract::FromRef<AppState> for BrowseService {
     fn from_ref(state: &AppState) -> Self {
         state.browse_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ProfileService {
+    fn from_ref(state: &AppState) -> Self {
+        state.profile_service.clone()
     }
 }
 

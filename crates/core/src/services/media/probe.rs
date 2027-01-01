@@ -3235,6 +3235,8 @@ mod tests {
         assert_eq!(stored.probe_done, 250);
         assert_eq!(stored.probe_total, 250);
         assert_eq!(stored.probe_failed, 0);
+        // The persisted Done status can be observed before the runner returns to idle.
+        wait_inactive(&svc, &lib_id).await;
         assert!(!svc.active(&lib_id));
         assert_eq!(
             svc.scan_candidate_count(&lib_id).await.expect("count"),

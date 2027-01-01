@@ -75,12 +75,7 @@ export function SearchPage() {
   const items = results.filter((item) => surfaces.music || item.kind !== "music");
 
   // Tabs filter the single response client-side — switching never refetches.
-  const visibleItems = items.filter((item) => {
-    if (filter === "tv") return item.kind === "tv";
-    if (filter === "movie") return item.kind === "movie";
-    if (filter === "music") return item.kind === "music";
-    return true;
-  });
+  const visibleItems = filter === "people" ? [] : results.filter(visible);
 
   // The ambient backdrop echoes the first result with art.
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);

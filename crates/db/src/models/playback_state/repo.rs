@@ -199,16 +199,29 @@ pub async fn compare_and_set(
 pub struct ProgressFloor(f64);
 
 impl ProgressFloor {
-    pub fn from_percent(percent: u8) -> Self {
-        Self(f64::from(percent))
+    pub fn from_percent(percent: u8) -> Result<Self, ModelError> {
+        if percent > 100 {
+            return Err(ModelError::InvalidModel("progress percent outside 0..=100"));
+        }
+        Ok(Self(f64::from(percent)))
     }
 }
 
 /// Existing repository callers supply a fraction of the duration.
-impl From<f64> for ProgressFloor {
-    fn from(fraction: f64) -> Self {
-        Self(fraction * 100.0)
+impl TryFrom<f64> for ProgressFloor {
+    type Error = ModelError;
+    fn try_from(fraction: f64) -> Result<Self, Self::Error> {
+        if !(0.0..=1.0).contains(&fraction) {
+            return Err(ModelError::InvalidModel("progress fraction outside 0..=1"));
+        }
+        Ok(Self(fraction * 100.0))
     }
+}
+
+fn checked_floor(value: impl TryInto<ProgressFloor>) -> Result<ProgressFloor, ModelError> {
+    value
+        .try_into()
+        .map_err(|_| ModelError::InvalidModel("invalid progress floor"))
 }
 
 /// Continue-watching: in-progress rows at or above the ignore floor, most
@@ -218,7 +231,7 @@ impl From<f64> for ProgressFloor {
 pub async fn find_continue_watching(
     pool: &SqlitePool,
     user_id: UserId,
-    ignore_floor: impl Into<ProgressFloor>,
+    ignore_floor: impl TryInto<ProgressFloor>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<PlaybackState>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -232,7 +245,7 @@ pub async fn find_continue_watching(
     builder.push(" WHERE ps.user_id = ");
     builder.push_bind(user_id);
     builder.push(" AND ps.completed = 0 AND ps.position_seconds * 100 >= ");
-    builder.push_bind(ignore_floor.into().0);
+    builder.push_bind(checked_floor(ignore_floor)?.0);
     builder.push(" * ps.duration_seconds AND mi.missing_since IS NULL");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "cw_show.content_rating");
@@ -261,7 +274,7 @@ pub async fn find_continue_watching(
 pub async fn find_up_next(
     pool: &SqlitePool,
     user_id: UserId,
-    ignore_floor: impl Into<ProgressFloor>,
+    ignore_floor: impl TryInto<ProgressFloor>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<UpNextEpisode>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -308,7 +321,7 @@ pub async fn find_up_next(
         " WHERE f.rn = 1 \
            AND (nps.id IS NULL OR nps.completed = 1 OR nps.position_seconds * 100 < ",
     );
-    builder.push_bind(ignore_floor.into().0);
+    builder.push_bind(checked_floor(ignore_floor)?.0);
     builder.push(" * nps.duration_seconds)");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "sh.content_rating");

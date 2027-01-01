@@ -19,7 +19,7 @@ export interface CollectionPickerDialogProps {
 /** Add-to-collection picker: every collection with an Add/Remove toggle
  *  (membership from the `contains_*` probe), plus an inline create that adds it. */
 export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetId }: CollectionPickerDialogProps) {
-  const { data: collections = [], isLoading } = useCollectionsContaining(targetKind, targetId);
+  const { data: collections = [], isLoading, isError, refetch } = useCollectionsContaining(targetKind, targetId);
   const add = useAddToCollection();
   const remove = useRemoveFromCollection();
   const create = useCreateCollection();
@@ -55,13 +55,19 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={strings.collections.addToCollection}>
       <div className="max-h-72 space-y-2 overflow-y-auto pe-1">
+        {isError && (
+          <div role="alert">
+            {strings.error.generic}
+            <Button variant="outline" onClick={() => void refetch()}>{strings.error.retry}</Button>
+          </div>
+        )}
         {isLoading ? (
           <div className="space-y-2">
             {Array.from({ length: 3 }, (_, index) => (
               <div key={index} className="h-12 animate-pulse rounded-lg bg-surface-container-high" />
             ))}
           </div>
-        ) : collections.length === 0 ? (
+        ) : collections.length === 0 && !isError ? (
           <EmptyState
             className="min-h-0 py-8"
             title={strings.collections.emptyTitle}
