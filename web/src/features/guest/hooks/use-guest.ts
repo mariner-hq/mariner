@@ -1,4 +1,4 @@
-import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { rowId, usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { entryId } from "@/lib/library-item";
 import {
   useQuery,
@@ -44,9 +44,11 @@ export function useGuestLibraryItems(
   token: string,
   libraryId: string | null,
   q: string,
+  visit?: string,
 ) {
   return usePaginatedQuery<PaginatedLibraryItemsResponse["items"][number]>({
     identity: entryId,
+    visit,
     queryKey: guestKeys.libraryItems(token, libraryId ?? "", q),
     queryFn: async (offset, _cursor, signal) => {
       const page = assertOk(
@@ -107,7 +109,7 @@ export function useGuestSeasonItems(
   seasonId: string,
 ) {
   return usePaginatedQuery<PaginatedItemsResponse["items"][number]>({
-    identity: (item) => item.id,
+    identity: rowId,
     queryKey: guestKeys.seasonItems(token, seasonId),
     queryFn: async (offset, _cursor, signal) => {
       const page = assertOk(

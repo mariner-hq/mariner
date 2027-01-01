@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
@@ -22,9 +24,11 @@ export function GuestLibraryGrid({
 }) {
   const navigate = useNavigate();
   const query = useSearch({ strict: false }).q ?? "";
-  const debouncedQuery = useDebouncedValue(query, 300);
-  const { items: entries, isPending, isError, refetch, loadMore, hasMore, isFetching, recovery } =
-    useGuestLibraryItems(token, libraryId, debouncedQuery.trim());
+  const visit = useListingVisit();
+  const pending = useMemo(() => ({ query, visit }), [query, visit]);
+  const { query: debouncedQuery, visit: settledVisit } = useDebouncedValue(pending, 300);
+  const { items: entries, isPending, isError, refetch, loadMore, showFooter, isFetching, recovery } =
+    useGuestLibraryItems(token, libraryId, debouncedQuery.trim(), settledVisit);
 
   const searching = debouncedQuery.trim().length > 0;
 
@@ -101,7 +105,7 @@ export function GuestLibraryGrid({
             })}
           </div>
 
-          {hasMore && query.trim() === debouncedQuery.trim() && (
+          {showFooter && query.trim() === debouncedQuery.trim() && (
             <div className="flex justify-center">
               <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
             </div>

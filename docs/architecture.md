@@ -912,6 +912,11 @@ erDiagram
   malformed or sort-mismatched cursor is a 422. The lookahead row proves a
   continuation exists, including when the last page is exactly full.
   [Pagination](pagination.md) inventories the list contracts and web behavior.
+  Session pages use indexes on `(created_at DESC, id DESC)` and
+  `(user_id, created_at DESC, id DESC)` to avoid sorting session history.
+  TV review streams standalone paths and matches normalized folder names
+  against titles within the owning library. Global orphan counts include
+  every library, while only shows on the requested page receive badges.
 - **Movie affinity:** `browse_query/related.rs` checks the source and applies visibility before limiting franchise, top billing and genre lookups, reserving regional genre capacity. After ranking, a fresh read snapshot rechecks the source, role, grants, profile ceiling and winners against the same effective card data it returns (at most 20). `media_metadata.movie_match_evidence` belongs to the guarded full upsert and dies with the row. The historical registry has one owner per remote key and cannot attribute older aliases to a specific match or a second edition. A same-key partial refresh preserves omitted alias namespaces; changing the direct match replaces them. Older rows use direct identity until regular enrichment or scheduled refresh supplies evidence and membership; no migration-time fetch.
 - **Series affinity:** `GET /api/v1/shows/{id}/related` uses the parent series for show, season and episode pages. `browse_query/related_shows.rs` groups live episode memberships by show and library before limiting visible series. Repeated roles and genres count once. The shared ranker uses direct provider identities for shows, without inferring cross-provider aliases from historical registry rows. Source, candidates and cards share a read snapshot.
   Browse and the admin health queue share the unmatched predicate: no provider

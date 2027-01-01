@@ -122,6 +122,6 @@ describe("CollectionDetailPage", () => {
     browseListMock.mockResolvedValue(apiOk({ items: [MOVIE], total: 30, offset: 0, limit: PAGE_SIZE }));
     renderCollectionDetailPage();
 
-    expect(await screen.findByRole("button", { name: strings.library.loadMore })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: strings.pagination.loadMore })).toBeInTheDocument();
   });
 });

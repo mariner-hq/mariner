@@ -5,7 +5,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys } from "@/lib/query-keys";
 import { surfaces } from "@/lib/surfaces";
-import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { rowId, usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { entryId, type LibraryItemResponse } from "@/lib/library-item";
 import type { components } from "@/types/api";
 import { parseSortList, sortToken, toFilterNode, type FilterParams } from "@/lib/browse-model";
@@ -37,9 +37,10 @@ function browseRequest(
 
 /** Structured summary entries (movies/music/TV with episode counts) for a
  *  scope, server-sorted and filtered with cursor or offset continuation. */
-export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filters: FilterParams) {
+export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filters: FilterParams, visit?: string) {
   const scopeId = scope.id ?? "";
   return usePaginatedQuery<LibraryItemResponse>({
+    visit,
     queryKey: browseKeys.entries(scope.kind, scopeId, sort, filters),
     // A scoped query has nothing to ask for until its id resolves.
     enabled: scope.kind === "all" || scopeId.length > 0,
@@ -55,11 +56,12 @@ export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filter
 
 /** The viewer's favorited items — flat summary entries (episodes included),
  *  server-sorted and filtered. */
-export function useBrowseFavorites(sort: string, filters: FilterParams) {
+export function useBrowseFavorites(sort: string, filters: FilterParams, visit?: string) {
   return usePaginatedQuery<components["schemas"]["ItemSummaryResponse"]>({
+    visit,
     queryKey: browseKeys.favorites(sort, filters),
     enabled: true,
-    identity: (item) => item.id,
+    identity: rowId,
     queryFn: async (offset, cursor, signal) => {
       const page = assertOk(
         await client.browse.favorites.post(

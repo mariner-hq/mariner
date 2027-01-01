@@ -1,3 +1,4 @@
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
@@ -16,11 +17,12 @@ import { strings } from "@/lib/strings";
 
 export function FavoritesPage() {
   const navigate = useNavigate();
+  const visit = useListingVisit();
   const search = useSearch({ from: "/auth-guard/shell/favorites" });
   const { sort, view } = search;
   const filters = filterParams(search);
-  const { items, total, hasMore, loadMore, recovery, isLoading, isPending, isFetching, isError, refetch } =
-    useBrowseFavorites(sort, filters);
+  const { items, total, showFooter, loadMore, recovery, isLoading, isPending, isFetching, isError, refetch } =
+    useBrowseFavorites(sort, filters, visit);
 
   // Episodes rarely carry their own poster, so when the list lacks one the wash resolves the
   // FIRST item through the own → season → show chain the cards use (shared queries — no extra fetches).
@@ -32,6 +34,7 @@ export function FavoritesPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
+      state: next.view ? { listingVisit: visit } : {},
       to: "/favorites",
       search: {
         sort: merged.sort,
@@ -118,7 +121,7 @@ export function FavoritesPage() {
           ))}
         </div>
       )}
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>

@@ -1,5 +1,10 @@
 import { useMemo } from "react";
 import { useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
+import { listingKey } from "@/lib/query-keys";
+
+export function rowId(row: { id: string }) {
+  return row.id;
+}
 
 type PaginatedPage<T> = {
   items: T[];
@@ -31,28 +36,65 @@ function nextBoundary<T>(
   return more ? { offset } : undefined;
 }
 
+/** Reuse the deduplication index only when TanStack preserves the whole prefix.
+ * A changed page, a shorter series or a new visibility predicate rebuilds it. */
+function createProjection<T>(identity: (item: T) => string, visible?: (item: T) => boolean) {
+  let previous: PaginatedPage<T>[] = [];
+  let seen = new Set<string>();
+  let items: T[] = [];
+  let unchanged = 0;
+  return (pages: PaginatedPage<T>[]) => {
+    if (!previous.every((batch, index) => batch === pages[index])) {
+      previous = [];
+      seen = new Set();
+      items = [];
+      unchanged = 0;
+    }
+    const added: T[] = [];
+    for (const batch of pages.slice(previous.length)) {
+      let grew = false;
+      for (const item of batch.items) {
+        const key = identity(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added.push(item);
+        if (!visible || visible(item)) grew = true;
+      }
+      unchanged = grew ? 0 : unchanged + 1;
+    }
+    previous = pages;
+    if (added.length) items = items.concat(added);
+    return { items, stalled: unchanged >= 2 };
+  };
+}
+
 /** Cache the whole series under its viewer-scoped query key. A refetch replaces
  * pages atomically and recomputes boundaries from the new responses. */
 export function usePaginatedQuery<T, P extends PaginatedPage<T> = PaginatedPage<T>>({
   queryKey,
+  visit,
   enabled,
   queryFn,
   identity,
   visible,
+  hasSupplementaryResults,
 }: {
   queryKey: QueryKey;
+  visit?: string;
   enabled: boolean;
   queryFn: (offset: number, cursor: string | undefined, signal: AbortSignal) => Promise<P>;
   identity: (item: T) => string;
   visible?: (item: T) => boolean;
+  /** Some feeds also carry visible data outside the paged item array. */
+  hasSupplementaryResults?: (page: P) => boolean;
 }) {
   const query = useInfiniteQuery({
-    queryKey,
+    queryKey: listingKey(queryKey, visit),
     enabled,
     initialPageParam: { offset: 0 } satisfies Boundary,
     queryFn: async ({ pageParam, signal }: { pageParam: Boundary; signal: AbortSignal }) => {
       const { offset, cursor } = pageParam;
-      const request = offset ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : signal;
+      const request = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
       const page = await queryFn(offset, cursor, request);
       request.throwIfAborted();
       if (!cursor && page.offset !== offset) throw new Error("Unexpected pagination offset");
@@ -69,24 +111,10 @@ export function usePaginatedQuery<T, P extends PaginatedPage<T> = PaginatedPage<
   });
   const pages = query.data?.pages;
   const page = pages?.at(-1);
-  const { items, stalled } = useMemo(() => {
-    const seen = new Set<string>();
-    const items: T[] = [];
-    let unchanged = 0;
-    let visibleCount = 0;
-    for (const batch of pages ?? []) {
-      const before = visibleCount;
-      for (const item of batch.items) {
-        const key = identity(item);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        items.push(item);
-        if (!visible || visible(item)) visibleCount++;
-      }
-      unchanged = before === visibleCount ? unchanged + 1 : 0;
-    }
-    return { items, stalled: unchanged >= 2 };
-  }, [pages, identity, visible]);
+  const project = useMemo(() => createProjection(identity, visible), [identity, visible]);
+  const { items, stalled } = useMemo(() => project(pages ?? []), [pages, project]);
+  const hasContent = items.length > 0 || Boolean(page && hasSupplementaryResults?.(page));
+  const refreshFailed = query.isRefetchError && hasContent;
 
   return {
     ...query,
@@ -94,11 +122,15 @@ export function usePaginatedQuery<T, P extends PaginatedPage<T> = PaginatedPage<
     page,
     items,
     total: page && "total" in page ? page.total : items.length,
-    isError: query.isError && !page,
+    isError: query.isError && !hasContent,
     hasMore: query.hasNextPage,
-    recovery: query.isFetchNextPageError || stalled,
+    showFooter: query.hasNextPage || refreshFailed,
+    recovery: refreshFailed ? "refresh" as const : query.isFetchNextPageError || stalled,
     loadMore: () => {
-      if (query.hasNextPage && !query.isFetching) {
+      if (query.isFetching) return;
+      if (refreshFailed) {
+        void query.refetch({ cancelRefetch: false });
+      } else if (query.hasNextPage) {
         void query.fetchNextPage({ cancelRefetch: false });
       }
     },

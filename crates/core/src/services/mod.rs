@@ -158,6 +158,6 @@ pub use trickplay::{
     JOB_KIND as TRICKPLAY_JOB_KIND, TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService,
     TrickplayServiceError,
 };
-pub use user::{CreateUserParams, PinCheck, UpdateUserParams, UserService};
+pub use user::{CreateUserParams, PinCheck, UpdateUserParams, UserListing, UserService};
 pub use viewer::Viewer;
 pub use webhook::{WebhookError, WebhookService};

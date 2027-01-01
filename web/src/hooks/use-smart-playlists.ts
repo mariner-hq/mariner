@@ -27,7 +27,7 @@ export function useSmartPlaylist(id: string) {
   });
 }
 
-/** Items and shows matching a saved filter, server-paginated with offset accumulation
+/** Items and shows matching a saved filter, cached as offset pages
  *  ("Load more" appends); episodes collapse into their show. */
 export function useSmartPlaylistItems(id: string) {
   return usePaginatedQuery<LibraryItemResponse>({

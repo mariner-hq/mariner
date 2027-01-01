@@ -104,18 +104,10 @@ async fn list_users(
 ) -> Result<Json<Vec<dto::UserResponse>>, ApiError> {
     require_admin(&auth)?;
 
-    // One composition call: the service joins accounts and profiles.
-    let users = state.user_service.list_users_with_profiles().await?;
-    let activity = state.auth_service.last_active_by_user().await?;
-    let dtos: Vec<dto::UserResponse> = users
-        .iter()
-        .map(|(user, profile)| {
-            let mut response = dto::UserResponse::from_user_and_profile(user, profile);
-            response.last_seen_at = activity.get(&user.id).copied();
-            response
-        })
-        .collect();
-    Ok(Json(dtos))
+    let users = state.user_service.admin_directory().await?;
+    Ok(Json(
+        users.iter().map(dto::UserResponse::from_listing).collect(),
+    ))
 }
 
 /// Create a new user account (admin-invite flow). Admin only.
@@ -594,7 +586,18 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_list_users() {
-        let (state, token, _db) = test_state_with_admin().await;
+        let (state, token, db) = test_state_with_admin().await;
+        let inactive = mariner_core::test_support::seed_user(&db.handle, "inactive", false).await;
+        let active = mariner_core::test_support::seed_user(&db.handle, "active", false).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &active.id).await;
+        // More active accounts than fit on the default sessions page. The
+        // directory must have activity for all of them regardless of ID ties.
+        for index in 0..mariner_core::PageWindow::DEFAULT_LIMIT {
+            let account =
+                mariner_core::test_support::seed_user(&db.handle, &format!("other-{index}"), false)
+                    .await;
+            mariner_core::test_support::seed_session(&db.handle, &account.id).await;
+        }
         let app = test_app(state);
 
         let res = app
@@ -613,7 +616,19 @@ mod tests {
 
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert!(!json.as_array().unwrap().is_empty());
+        let rows = json.as_array().unwrap();
+        let row = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(
+            row(active.id.as_str())["last_seen_at"],
+            session.session.last_seen_at
+        );
+        assert!(row(inactive.id.as_str()).get("last_seen_at").is_none());
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["last_seen_at"].is_number())
+                .count(),
+            mariner_core::PageWindow::DEFAULT_LIMIT as usize + 2,
+        );
     }
 
     #[tokio::test]

@@ -1,3 +1,4 @@
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -20,6 +21,7 @@ import { LibraryGrid } from "./components/LibraryGrid";
 
 export function PersonPage() {
   const { id } = useParams({ from: "/auth-guard/shell/person/$id" });
+  const visit = useListingVisit();
   const search = useSearch({ from: "/auth-guard/shell/person/$id" });
   const { sort, view } = search;
   const filters = filterParams(search);
@@ -28,13 +30,13 @@ export function PersonPage() {
   const {
     items: credits,
     total,
-    hasMore,
+    showFooter,
     loadMore, recovery,
     isLoading: creditsLoading,
     isFetching,
     isError,
     refetch,
-  } = useBrowseEntries({ kind: "person", id }, sort, filters);
+  } = useBrowseEntries({ kind: "person", id }, sort, filters, visit);
 
   // The ambient backdrop echoes the first credited item with art.
   usePosterDefault(credits.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
@@ -42,6 +44,7 @@ export function PersonPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
+      state: next.view ? { listingVisit: visit } : {},
       to: "/person/$id",
       params: { id }, search: {
         sort: merged.sort,
@@ -129,7 +132,7 @@ export function PersonPage() {
           />
         ))}
 
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>

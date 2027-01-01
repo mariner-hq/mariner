@@ -318,37 +318,7 @@ impl SystemService {
                 let total = tv_show::count_missing_metadata(&self.pool).await?;
                 let mut shows =
                     tv_show::find_needs_review_shows_paginated(&self.pool, limit_i, offset).await?;
-                let standalone = media_item::find_tv_library_standalone_issues(&self.pool).await?;
-                let title_map = tv_show::find_title_map(&self.pool).await?;
-
-                // Extras roll-up: attribute each standalone file to the show whose
-                // folder title matches; no match is an info-only orphan.
-                let show_by_folder: std::collections::HashMap<String, crate::ShowId> = title_map
-                    .into_iter()
-                    .map(|(id, title)| (normalize_folder_name(&title), id))
-                    .collect();
-                let mut extras_by_show: std::collections::HashMap<crate::ShowId, i64> =
-                    std::collections::HashMap::new();
-                let mut orphan_extras: i64 = 0;
-                let library_roots: Vec<String> = library::find_all(&self.pool)
-                    .await?
-                    .into_iter()
-                    .filter(|l| l.r#type == mariner_db::models::LibraryType::Tv)
-                    .map(|l| l.path)
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                for item in standalone {
-                    let folder = parent_folder_name(&item.path, &library_roots);
-                    match folder.and_then(|f| show_by_folder.get(&normalize_folder_name(&f))) {
-                        Some(show_id) => {
-                            *extras_by_show.entry(show_id.clone()).or_default() += 1;
-                        }
-                        None => orphan_extras += 1,
-                    }
-                }
-                for show in &mut shows {
-                    show.unassigned_extras = extras_by_show.get(&show.id).copied().unwrap_or(0);
-                }
+                let orphan_extras = attribute_extras(&self.pool, &mut shows).await?;
 
                 Ok(NeedsReviewPage {
                     total,
@@ -463,23 +433,68 @@ impl SystemService {
 
 // ── Needs-review helpers ────────────────────────────────────────────────────
 
-/// The first path segment of an item path below its library root — the parent show
-/// folder (e.g. `Example Title (1999)` under `/media/TV Shows`); `None` on no match.
-fn parent_folder_name(path: &str, library_roots: &[String]) -> Option<String> {
-    let path = Path::new(path);
-    let mut best: Option<(usize, String)> = None;
-    for root in library_roots {
-        let root_path = Path::new(root);
-        // Strip the root prefix, keeping the first segment; the longest root wins.
-        if let Ok(rel) = path.strip_prefix(root_path)
-            && let Some(first) = rel.components().next()
-            && let Some(name) = first.as_os_str().to_str()
-            && best.as_ref().is_none_or(|(len, _)| root.len() > *len)
-        {
-            best = Some((root.len(), name.to_owned()));
+/// Count global orphans even when the matching show is on another page. Retain
+/// one counter per affected folder, never every file and every show.
+async fn attribute_extras(
+    pool: &SqlitePool,
+    shows: &mut [tv_show::ShowHealthItem],
+) -> Result<i64, ServiceError> {
+    use std::collections::HashMap;
+    let mut folders: HashMap<(LibraryId, String), (i64, Option<ShowId>)> = HashMap::new();
+    let mut orphans = 0;
+    media_item::visit_tv_standalone_paths(pool, |library, root, path| {
+        if let Some(name) = parent_folder_name(path, root) {
+            folders
+                .entry((library, normalize_folder_name(name)))
+                .or_default()
+                .0 += 1;
+        } else {
+            orphans += 1;
+        }
+    })
+    .await?;
+    if folders.is_empty() {
+        return Ok(orphans);
+    }
+    tv_show::visit_titles(pool, |library, id, title| {
+        if let Some((_, owner)) = folders.get_mut(&(library, normalize_folder_name(title))) {
+            // Same normalized name in one library: make attribution independent of scan order.
+            if owner.as_ref().is_none_or(|old| id.as_str() < old.as_str()) {
+                *owner = Some(id);
+            }
+        }
+    })
+    .await?;
+    let mut page: HashMap<_, _> = shows
+        .iter_mut()
+        .map(|show| (&show.id, &mut show.unassigned_extras))
+        .collect();
+    for (count, owner) in folders.into_values() {
+        match owner {
+            Some(id) => {
+                if let Some(value) = page.get_mut(&id) {
+                    **value += count;
+                }
+            }
+            None => orphans += count,
         }
     }
-    best.map(|(_, name)| name)
+    Ok(orphans)
+}
+
+/// The first path segment of an item path below its library root — the parent show
+/// folder (e.g. `Example Title (1999)` under `/media/TV Shows`); `None` on no match.
+fn parent_folder_name<'a>(path: &'a str, library_root: &str) -> Option<&'a str> {
+    if library_root.is_empty() {
+        return None;
+    }
+    Path::new(path)
+        .strip_prefix(library_root)
+        .ok()?
+        .components()
+        .next()?
+        .as_os_str()
+        .to_str()
 }
 
 /// Normalize a folder or show title for matching: strip a trailing ` (YYYY)`
@@ -523,22 +538,33 @@ mod tests {
     }
 
     #[test]
-    fn parent_folder_picks_first_segment_under_longest_root() {
-        let roots = vec!["/media/TV Shows".to_owned()];
+    fn parent_folder_picks_first_segment_under_owning_library() {
+        let root = "/media/TV Shows";
         assert_eq!(
             parent_folder_name(
                 "/media/TV Shows/Example Title (1999)/DVD Extras/Vol 1/title36.mkv",
-                &roots
+                root
             ),
-            Some("Example Title (1999)".to_owned())
+            Some("Example Title (1999)")
         );
-        assert_eq!(parent_folder_name("/other/path/x.mkv", &roots), None);
-        // Longest root wins when multiple roots share a prefix.
-        let multi = vec!["/media/TV".to_owned(), "/media/TV Shows".to_owned()];
+        assert_eq!(parent_folder_name("/other/path/x.mkv", root), None);
+        assert_eq!(parent_folder_name("/other/path/x.mkv", ""), None);
         assert_eq!(
-            parent_folder_name("/media/TV Shows/Example Title (1999)/x.mkv", &multi),
-            Some("Example Title (1999)".to_owned())
+            parent_folder_name("/media/TV Shows/Example Title (1999)/x.mkv", "/media"),
+            Some("TV Shows")
         );
+    }
+
+    #[tokio::test]
+    async fn off_page_titles_resolve_extras_only_in_their_own_library() {
+        use crate::test_support::{seed_library, seed_media_item, seed_tv_show, test_db};
+        let db = test_db().await;
+        let tv = seed_library(&db.handle, "First", crate::LibraryType::Tv, "/tv").await;
+        let other = seed_library(&db.handle, "Second", crate::LibraryType::Tv, "/other").await;
+        seed_tv_show(&db.handle, &tv.id, "Example", None).await;
+        seed_media_item(&db.handle, &tv.id, "/tv/Example (1999)/extra.mkv").await;
+        seed_media_item(&db.handle, &other.id, "/other/Example/extra.mkv").await;
+        assert_eq!(attribute_extras(&db.pool, &mut []).await.unwrap(), 1);
     }
 
     /// Production pool config: four connections, five-second acquire timeout. Thirty-

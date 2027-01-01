@@ -12,6 +12,35 @@ baseline format and the scheduled workflow are described in
 [testing.md](testing.md#criterion-micro-benchmarks). Numbers from a run belong
 in this document, as above.
 
+## Session pagination (2027-01-01)
+
+In-memory SQLite, 100,000 synthetic sessions across 100 accounts, five
+sessions per creation timestamp, no devices. Median of 15 first-page reads
+of each SQLx listing query with `LIMIT 21 OFFSET 0`, including row retrieval:
+
+| Query | Existing indexes | With session pagination indexes |
+| --- | ---: | ---: |
+| Admin | 34.861 ms | 0.030 ms |
+| One account | 0.360 ms | 0.027 ms |
+
+`EXPLAIN QUERY PLAN` removed `USE TEMP B-TREE FOR ORDER BY` in both cases.
+These are local query measurements. They exclude HTTP, disk I/O, index
+construction on upgrade and ongoing write costs.
+
+## Web listing projection (2027-01-01)
+
+Node 26.3.0, median of five runs appending 500 pages of 24 distinct IDs.
+Each step projected the entire prefix and checked the visible count. The
+original full deduplication pass took 85.0 ms cumulatively. Reusing the
+identity set for unchanged prefixes took 2.8 ms. This isolates projection;
+it excludes rendering, fetching and TanStack Query's cache maintenance.
+
+The scanner regression check used `cargo run --bin mariner-bench` with
+`--movies` pointing at 10,000 synthetic empty MKV files and `--db` pointing
+at a fresh temporary database. The debug build inserted all 10,000 in
+307 ms with zero issues, below the 3 s target. No enrichment or media
+decoding was involved. This test does not measure idle server memory.
+
 ### Related movie candidate retrieval
 
 On 2026-12-26, a single local unoptimized test run on Apple M5 took **2.26 ms**

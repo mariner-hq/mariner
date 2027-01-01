@@ -301,30 +301,24 @@ pub async fn find_needs_review_movies(
 /// Standalone items (no season) in TV-type libraries that still need a metadata
 /// match — the extras roll-up source. The service attributes these to their parent
 /// show folder rather than rendering them as individual needs-review rows.
-pub async fn find_tv_library_standalone_issues(
+pub async fn visit_tv_standalone_paths(
     pool: &SqlitePool,
-) -> Result<Vec<HealthItem>, ModelError> {
-    let rows = sqlx::query_as!(
-        HealthItemWithReasonRow,
-        "SELECT mi.id AS \"id!: ItemId\", mm.title AS \"title?: String\", mi.path AS \"path!: String\", \
-             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS \"is_track!: bool\", \
-             CASE WHEN mm.needs_review = 1 THEN 'needs_review' \
-                  WHEN mm.provider = 'fallback' THEN 'fallback' \
-                  ELSE 'missing' END AS \"reason?: String\" \
+    mut visit: impl FnMut(LibraryId, &str, &str),
+) -> Result<(), ModelError> {
+    use futures_util::TryStreamExt;
+    let mut rows = sqlx::query!(
+        "SELECT l.id AS \"library!: LibraryId\", l.path AS \"root!: String\", mi.path AS \"path!: String\" \
          FROM media_items mi \
          JOIN libraries l ON l.id = mi.library_id \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          WHERE l.type = 'tv' AND mi.season_id IS NULL AND mi.missing_since IS NULL \
-           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
-         ORDER BY mi.updated_at DESC"
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)"
     )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(rows
-        .into_iter()
-        .map(HealthItemWithReasonRow::into_health_item)
-        .collect())
+    .fetch(pool);
+    while let Some(row) = rows.try_next().await? {
+        visit(row.library, &row.root, &row.path);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]

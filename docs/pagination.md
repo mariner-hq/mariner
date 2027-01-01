@@ -1,8 +1,8 @@
 # Pagination in v0.6.0
 
-Paths below are relative to `/api/v1`. The in-place changes are a proposed
-M8 exception to the founding compatibility rule, subject to maintainer
-approval. The OpenAPI breaking-change check remains enabled.
+Paths below are relative to `/api/v1`. The in-place changes are an explicit
+M8 exception to the founding compatibility rule. The OpenAPI breaking-change
+check remains enabled for human review.
 
 ## Contract
 
@@ -43,15 +43,19 @@ Marker status retains its counters and names its array `failed_seasons`.
 
 Roll out the query bounds, contract, consumers and generated types together.
 Page replacement and cache restoration underpin automatic loading and
-recovery. No schema migration is required.
+recovery. The only migration adds two session ordering indexes.
 
 ## Web behavior and checks
 
-TanStack Query caches pages together by listing identity. A refresh rebuilds
+TanStack Query caches pages together by listing identity and history visit.
+An explicit sort or filter change starts a fresh visit. A view change or
+client-side search tab carries the visit over. A refresh rebuilds
 the chain from the first page, so a shorter response replaces the old tail.
 TanStack Router restores scroll on history navigation; a warm cache provides
 the rows synchronously. Changing the listing selects a different cache key.
-Explicit page links use one-based URL numbers.
+Explicit page links use one-based URL numbers. A refresh failure keeps
+the current cards and offers a retry of the complete series, including
+on a terminal page. An append retry uses the failed continuation instead.
 
 Observe the footer while it is eligible to append. Allow one request at a
 time and recheck visibility after success. Deduplicate by ID, fall back to

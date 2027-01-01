@@ -1,3 +1,4 @@
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PersonCard } from "@/components/media/PersonCard";
 import { Avatar } from "@/components/ui/Avatar";
@@ -24,22 +25,26 @@ const ROLE_OPTIONS = [
 /** All people (cast + crew) in the library, filtered and viewed per the URL. */
 export function PeopleListPage() {
   const navigate = useNavigate();
+  const visit = useListingVisit();
   const search = useSearch({ from: "/auth-guard/shell/people" });
   const { sort, roles, view } = search;
   const roleList = roles.length > 0 ? roles.split(",") : [];
   const {
     items: people = [],
     total,
-    hasMore,
+    showFooter,
     loadMore, recovery,
     isLoading,
     isFetching,
     isError,
     refetch,
-  } = usePeopleList(sort, roleList);
+  } = usePeopleList(sort, roleList, visit);
 
   function navigatePeople(next: { sort?: string; roles?: string; view?: ViewMode }) {
-    void navigate({ to: "/people", search: { sort, roles, view, ...next } });
+    void navigate({
+      state: next.view ? { listingVisit: visit } : {},
+      to: "/people", search: { sort, roles, view, ...next },
+    });
   }
 
   function toggleRole(role: string) {
@@ -141,7 +146,7 @@ export function PeopleListPage() {
           ))}
         </div>
       )}
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>

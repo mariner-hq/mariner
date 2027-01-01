@@ -6,7 +6,7 @@ import { strings } from "@/lib/strings";
 export interface LoadMoreButtonProps {
   /** Includes background refreshes, which must not race an append. */
   loading?: boolean;
-  recovery?: boolean;
+  recovery?: boolean | "refresh";
   onLoadMore: () => void;
 }
 
@@ -36,7 +36,7 @@ export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }
     <div ref={footer} className="flex min-h-6 flex-col items-center gap-2">
       <span role="status" className="flex items-center gap-2 text-sm text-on-surface-variant">
         {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-        {loading ? strings.common.loading : recovery ? strings.library.pageInterrupted : null}
+        {loading ? strings.common.loading : recovery ? strings.pagination.pageInterrupted : null}
       </span>
       <Button
         className={manual && !loading ? undefined : "sr-only focus:not-sr-only"}
@@ -44,7 +44,7 @@ export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }
         onClick={onLoadMore}
         disabled={loading}
       >
-        {strings.library.loadMore}
+        {recovery === "refresh" ? strings.error.retry : strings.pagination.loadMore}
       </Button>
     </div>
   );

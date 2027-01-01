@@ -188,8 +188,8 @@ describe("LibraryPage", () => {
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
 
-  it("shows empty state when library has no items", async () => {
-    browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total: 0 }));
+  it.each([0, 1])("settles an empty page even if the concurrent count is %i", async (total) => {
+    browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total }));
 
     renderLibraryPage();
 

@@ -2,7 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { personKeys } from "@/lib/query-keys";
-import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { rowId, usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { peopleSortParams } from "@/lib/people-sort";
 import type { components } from "@/types/api";
 
@@ -53,11 +53,12 @@ const PEOPLE_PER_PAGE = 24;
 /** People in the requested sort order, server-paginated with local offset
  *  accumulation. `roles` narrows to people holding a matching credit
  *  (`actor`, `director`, `writer`, …). */
-export function usePeopleList(sort: string, roles: string[]) {
+export function usePeopleList(sort: string, roles: string[], visit?: string) {
   return usePaginatedQuery<PersonResponse>({
+    visit,
     queryKey: personKeys.list(sort, roles),
     enabled: true,
-    identity: (person) => person.id,
+    identity: rowId,
     queryFn: async (offset, _cursor, signal) => {
       const page = assertOk(
         await client.people.list.get({

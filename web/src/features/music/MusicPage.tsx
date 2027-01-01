@@ -96,7 +96,7 @@ export function MusicPage() {
           </ul>
         </section>
       )}
-      {artists.hasMore && <LoadMoreButton loading={artists.isFetching} recovery={artists.recovery} onLoadMore={artists.loadMore} />}
+      {artists.showFooter && <LoadMoreButton loading={artists.isFetching} recovery={artists.recovery} onLoadMore={artists.loadMore} />}
       {feed.isSuccess && artists.isSuccess && libraries.length === 0 && artists.items.length === 0 && (
         <EmptyState title={strings.music.empty} body={strings.music.emptyBody} />
       )}

@@ -161,12 +161,6 @@ impl AuthService {
         Ok(session::list_all(&self.pool, page).await?)
     }
 
-    pub async fn last_active_by_user(
-        &self,
-    ) -> Result<std::collections::HashMap<UserId, i64>, ServiceError> {
-        Ok(session::last_active_by_user(&self.pool).await?)
-    }
-
     /// List one account's own sessions (expired included).
     pub async fn list_sessions_for_user(
         &self,

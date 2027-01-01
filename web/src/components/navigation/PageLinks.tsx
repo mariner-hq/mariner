@@ -9,7 +9,7 @@ interface PageLinksProps {
 
 export function PageLinks({ to, page, hasMore }: PageLinksProps) {
   if (page === 1 && !hasMore) return null;
-  const labels = strings.admin.healthReal;
+  const labels = strings.pagination;
   return (
     <nav className="mt-4 flex justify-center gap-6">
       {page > 1 && (

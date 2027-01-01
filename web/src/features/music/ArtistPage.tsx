@@ -15,7 +15,7 @@ export function ArtistPage() {
   const covers = useCachedAlbumCovers();
 
   if (artist.isLoading) return <RouteFallback />;
-  if (!artist.data) {
+  if (artist.isError || !artist.data) {
     return <ErrorState title={strings.music.artistUnavailable} action={<Button asChild variant="outline"><Link to="/music">{strings.music.title}</Link></Button>} />;
   }
 
@@ -46,7 +46,7 @@ export function ArtistPage() {
             ))}
           </ul>
         )}
-        {artist.hasMore && <LoadMoreButton loading={artist.isFetching} recovery={artist.recovery} onLoadMore={artist.loadMore} />}
+        {artist.showFooter && <LoadMoreButton loading={artist.isFetching} recovery={artist.recovery} onLoadMore={artist.loadMore} />}
       </section>
     </div>
   );

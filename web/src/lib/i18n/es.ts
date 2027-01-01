@@ -127,6 +127,12 @@ export const esStrings: LocaleBundle = {
     footerPrivacy: "Política de privacidad",
     footerSupport: "Soporte",
   },
+  pagination: {
+    pageInterrupted: "Se interrumpió la carga. Inténtalo de nuevo.",
+    loadMore: "Cargar más",
+    prevPage: "Anterior",
+    nextPage: "Siguiente",
+  },
   common: {
     closeDialog: "Cerrar diálogo",
     back: "Atrás",
@@ -454,8 +460,6 @@ export const esStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "Aún no hay bibliotecas",
     emptyNoLibrariesBody:
       "Cuando el dueño del servidor te conceda acceso a una biblioteca, tus medios aparecerán aquí.",
-    pageInterrupted: "Se interrumpió la carga. Inténtalo de nuevo.",
-    loadMore: "Cargar más",
     shows: (n: number) => (n === 1 ? "1 serie" : `${n} series`),
   },
   browse: {

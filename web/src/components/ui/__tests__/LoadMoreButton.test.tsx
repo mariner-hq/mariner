@@ -6,6 +6,16 @@ import { strings } from "@/lib/strings";
 describe("LoadMoreButton", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("offers a refresh retry even on a terminal page without observing it", () => {
+    const observe = vi.fn();
+    vi.stubGlobal("IntersectionObserver", class { observe = observe; });
+    const retry = vi.fn();
+    render(<LoadMoreButton recovery="refresh" onLoadMore={retry} />);
+    expect(observe).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("loads once on visibility, disconnects, and requires manual recovery after failure", () => {
     let intersect = () => {};
     const disconnect = vi.fn();
@@ -24,7 +34,7 @@ describe("LoadMoreButton", () => {
     expect(load).toHaveBeenCalledTimes(1);
     rerender(<LoadMoreButton recovery onLoadMore={load} />);
     expect(disconnect).toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent(strings.library.pageInterrupted);
+    expect(screen.getByRole("status")).toHaveTextContent(strings.pagination.pageInterrupted);
     expect(screen.getByRole("button")).not.toHaveClass("sr-only");
     intersect();
     expect(load).toHaveBeenCalledTimes(1);
@@ -34,7 +44,7 @@ describe("LoadMoreButton", () => {
 
   it("renders the load-more label", () => {
     render(<LoadMoreButton onLoadMore={() => {}} />);
-    expect(screen.getByRole("button", { name: strings.library.loadMore })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.pagination.loadMore })).toBeInTheDocument();
   });
 
   it("calls onLoadMore on click", () => {

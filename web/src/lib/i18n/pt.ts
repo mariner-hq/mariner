@@ -116,6 +116,12 @@ export const ptStrings: LocaleBundle = {
     footerPrivacy: "Política de privacidade",
     footerSupport: "Suporte",
   },
+  pagination: {
+    pageInterrupted: "Carregamento interrompido. Tente novamente.",
+    loadMore: "Carregar mais",
+    prevPage: "Anterior",
+    nextPage: "Próxima",
+  },
   common: {
     closeDialog: "Fechar diálogo",
     back: "Voltar",
@@ -437,8 +443,6 @@ export const ptStrings: LocaleBundle = {
     emptyAction: "Escanear agora",
     emptyNoLibrariesTitle: "Nenhuma biblioteca ainda",
     emptyNoLibrariesBody: "Quando o dono do servidor conceder acesso a uma biblioteca, sua mídia aparecerá aqui.",
-    pageInterrupted: "Carregamento interrompido. Tente novamente.",
-    loadMore: "Carregar mais",
     shows: (n: number) => `${n} ${n === 1 ? "série" : "séries"}`,
   },
   browse: {

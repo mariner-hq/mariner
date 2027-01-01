@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => () => {},
+    useRouteContext: () => "favorites-visit",
     useSearch: () => ({ sort: "added_desc", view: "grid" }),
   };
 });
@@ -78,7 +79,7 @@ describe("FavoritesPage", () => {
 
     renderWithProvider(<FavoritesPage />);
 
-    fireEvent.click(await screen.findByRole("button", { name: strings.library.loadMore }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.pagination.loadMore }));
 
     expect((await screen.findAllByText("Last One")).length).toBeGreaterThan(0);
     expect(favoritesMock).toHaveBeenLastCalledWith(

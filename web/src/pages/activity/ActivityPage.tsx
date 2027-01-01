@@ -1,5 +1,5 @@
 import { ActivityList } from "@/components/activity/ActivityList";
-import { PageLinks } from "@/components/ui/PageLinks";
+import { PageLinks } from "@/components/navigation/PageLinks";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";

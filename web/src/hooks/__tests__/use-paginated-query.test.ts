@@ -8,6 +8,48 @@ import { renderHookWithProvider } from "@/test/render-page";
 const KEY = ["paginated-regression"] as const;
 
 describe("usePaginatedQuery", () => {
+  it.each([2, 3])("retries the whole failed refresh with a total of %i", async (total) => {
+    let fail = false;
+    const fetch = vi.fn(async (offset: number) => {
+      if (fail && offset === 1) throw new Error("offline");
+      return { offset, total, items: [String(offset)] };
+    });
+    const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+      queryKey: KEY, enabled: true, identity: String, queryFn: fetch,
+    }));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    fail = true;
+    await act(async () => { await result.current.refetch(); });
+    await waitFor(() => expect(result.current.recovery).toBe("refresh"));
+    expect(result.current.items).toEqual(["0", "1"]);
+    expect(result.current.showFooter).toBe(true);
+    expect(result.current.hasMore).toBe(total > 2);
+    fail = false;
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.recovery).toBe(false));
+    expect(fetch.mock.calls.map(([offset]) => offset)).toEqual([0, 1, 0, 1, 0, 1]);
+    expect(result.current.showFooter).toBe(total > 2);
+  });
+
+  it("only indexes new rows on append and rebuilds after a changed prefix", async () => {
+    const identity = vi.fn((row: string) => row);
+    let first = "a";
+    const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
+      queryKey: KEY, enabled: true, identity,
+      queryFn: async (offset) => ({ offset, total: 2, items: [offset ? "b" : first] }),
+    }));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    identity.mockClear();
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toEqual(["a", "b"]));
+    expect(identity.mock.calls).toEqual([["b"]]);
+    first = "c";
+    await act(async () => { await result.current.refetch(); });
+    await waitFor(() => expect(result.current.items).toEqual(["c", "b"]));
+  });
+
   it("uses has_more for uncounted pages and stops on a full final page", async () => {
     const { result } = renderHookWithProvider(() => usePaginatedQuery<string>({
       queryKey: KEY, enabled: true, identity: String,

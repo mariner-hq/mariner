@@ -1,3 +1,4 @@
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Film } from "lucide-react";
@@ -38,6 +39,7 @@ type ItemSummaryResponse = components["schemas"]["ItemSummaryResponse"];
 
 export function LibraryPage() {
   const navigate = useNavigate();
+  const visit = useListingVisit();
   const search = useSearch({ from: "/auth-guard/shell/library" });
   const { library, sort, view } = search;
   const section = "section" in search && (search.section === "movie" || search.section === "tv") ? search.section : undefined;
@@ -56,9 +58,9 @@ export function LibraryPage() {
   const libraries = available.filter(({ type }) => section ? type === section : surfaces.music || type !== "music");
   const current = libraries.find((l) => l.id === library) ?? libraries.at(0);
   const libraryId = current?.id ?? "";
-  const { items: entries, total, hasMore, loadMore, recovery, isLoading, isFetching, isError, refetch } =
+  const { items: entries, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } =
     useBrowseEntries(section && current ? { kind: "all" } : { kind: "library", id: libraryId },
-      sort, section ? { ...filters, kind_in: section } : filters);
+      sort, section ? { ...filters, kind_in: section } : filters, visit);
   const progressMap = useProgressMap();
   const startScan = useStartScan();
   const [scanError, setScanError] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export function LibraryPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
+      state: next.view ? { listingVisit: visit } : {},
       to: "/library",
       search: {
         library,
@@ -141,10 +144,7 @@ export function LibraryPage() {
     );
   }
 
-  // Only a settled, genuinely-empty series may show the empty state — a
-  // just-arrived page merges into the accumulator in an effect, so there is a
-  // render where the query is settled but the list is empty. The grid's loading
-  // state never replaces the page: that would close an open filter popover.
+  // Keep the toolbar mounted while the current query loads.
   const contentLoading = gridIsLoading(entries.length, { isLoading, isFetching, total });
 
   const countLabel =
@@ -242,7 +242,7 @@ export function LibraryPage() {
         targetId={pickerTarget?.id ?? ""}
       />
 
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
           <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>

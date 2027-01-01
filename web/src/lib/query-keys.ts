@@ -3,6 +3,11 @@
 
 import type { FilterParams } from "@/lib/browse-model";
 
+/** Preserve the domain prefix for mutation invalidation across history entries. */
+export function listingKey(key: readonly unknown[], visit?: string) {
+  return visit ? [...key, { visit }] : key;
+}
+
 export const authKeys = {
   me: ["auth", "me"] as const,
   /** First-run probe: true while no account exists yet. */

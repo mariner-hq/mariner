@@ -1,7 +1,7 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { PageLinks } from "@/components/ui/PageLinks";
+import { PageLinks } from "@/components/navigation/PageLinks";
 import { listPageSearch } from "@/lib/list-page";
 import { strings } from "@/lib/strings";
 
@@ -19,7 +19,7 @@ it("keeps explicit page navigation in the URL and hides the terminal action", as
   const history = createMemoryHistory({ initialEntries: ["/downloads"] });
   const router = createRouter({ routeTree: root.addChildren([route]), history });
   render(<RouterProvider router={router} />);
-  const labels = strings.admin.healthReal;
+  const labels = strings.pagination;
   fireEvent.click(await screen.findByRole("link", { name: labels.nextPage }));
   const back = await screen.findByRole("link", { name: labels.prevPage });
   expect(history.location.href).toBe("/downloads?page=2");

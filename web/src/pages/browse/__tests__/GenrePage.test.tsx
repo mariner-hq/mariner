@@ -93,7 +93,7 @@ describe("GenrePage", () => {
 
     renderGenrePage();
 
-    const loadMore = await screen.findByRole("button", { name: strings.library.loadMore });
+    const loadMore = await screen.findByRole("button", { name: strings.pagination.loadMore });
     fireEvent.click(loadMore);
 
     await vi.waitFor(() => {

@@ -57,6 +57,13 @@ pub struct UserResponse {
 }
 
 impl UserResponse {
+    pub fn from_listing(entry: &mariner_core::services::UserListing) -> Self {
+        Self {
+            last_seen_at: entry.last_seen_at,
+            ..Self::from_user_and_profile(&entry.user, &entry.profile)
+        }
+    }
+
     /// Build a UserResponse from a user and its profile. The content ceiling
     /// is a profile property; the account carries only credential-context
     /// fields.

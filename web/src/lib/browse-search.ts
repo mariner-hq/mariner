@@ -72,12 +72,10 @@ export function mergeBrowseState(
   };
 }
 
-/** The grid-loading predicate shared by every listing surface: the accumulator is empty while
- *  a page for the current query is still on its way. Sibling pages must render the toolbar and
- *  swap only the grid, never the whole page. */
+/** A concurrent count can outlive the last row. Only a request can be loading. */
 export function gridIsLoading(
   itemCount: number,
   state: { isLoading: boolean; isFetching: boolean; total: number },
 ): boolean {
-  return itemCount === 0 && (state.isLoading || state.isFetching || state.total > 0);
+  return itemCount === 0 && (state.isLoading || state.isFetching);
 }

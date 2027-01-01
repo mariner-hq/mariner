@@ -182,11 +182,13 @@ type SearchPage = components["schemas"]["SearchResponse"];
 
 /** One request per query; the page's tabs filter the response client-side, so
  *  switching tabs never refetches. TV results are show entries. */
-export function useSearchResults(query: string, visible?: (item: LibraryItemResponse) => boolean) {
+export function useSearchResults(query: string, visible?: (item: LibraryItemResponse) => boolean, visit?: string) {
   const trimmed = query.trim();
 
   const result = usePaginatedQuery<LibraryItemResponse, SearchPage>({
+    visit,
     queryKey: itemKeys.search(trimmed),
+    hasSupplementaryResults: (page) => page.people.length > 0,
     visible,
     enabled: trimmed.length > 0,
     identity: entryId,

@@ -1,5 +1,6 @@
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
-import { useCallback, useRef, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, type FormEvent } from "react";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useRouter, useSearch, useCanGoBack } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/PosterCard";
@@ -14,7 +15,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { type MediaFilter } from "@/lib/constants";
 import { useSearchResults } from "@/hooks/use-items";
-import { entryId, entryPosterCard } from "@/lib/library-item";
+import { entryId, entryPosterCard, type LibraryItemResponse } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 import { surfaces } from "@/lib/surfaces";
 
@@ -62,12 +63,15 @@ export function SearchPage() {
   // The URL query is the input value (updates per keystroke, deep-linkable); the
   // API query is debounced 300ms so rapid typing fires one request.
   const trimmed = query.trim();
-  const debouncedQuery = useDebouncedValue(trimmed);
+  const visit = useListingVisit();
+  const pending = useMemo(() => ({ trimmed, visit }), [trimmed, visit]);
+  const { trimmed: debouncedQuery, visit: settledVisit } = useDebouncedValue(pending);
+  const visible = useCallback((entry: LibraryItemResponse) =>
+    (surfaces.music || entry.kind !== "music") && (filter === "all" || entry.kind === filter),
+  [filter]);
 
-  const { items: results, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, recovery, data: page } =
-    useSearchResults(debouncedQuery, (entry) =>
-      (surfaces.music || entry.kind !== "music") && (filter === "all" || entry.kind === filter),
-    );
+  const { items: results, people, suggestion, isLoading, isFetching, isError, refetch, showFooter, loadMore, recovery, data: page } =
+    useSearchResults(debouncedQuery, visible, settledVisit);
   const items = results.filter((item) => surfaces.music || item.kind !== "music");
 
   // Tabs filter the single response client-side — switching never refetches.
@@ -94,7 +98,7 @@ export function SearchPage() {
   function onFilterChange(value: Filter) {
     // replace too: a tab is a filter on the palette, not a page visit — pushing
     // one entry per tab made an outside click only pop the last tab.
-    void navigate({ to: "/search", search: { q: query, filter: value }, replace: true });
+    void navigate({ to: "/search", search: { q: query, filter: value }, state: { listingVisit: visit }, replace: true });
   }
 
   function tabEmptyState(label: string) {
@@ -114,7 +118,7 @@ export function SearchPage() {
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     // replace: submitting pins the query, it is not a new page in the stack.
-    void navigate({ to: "/search", search: { q: query.trim(), filter }, replace: true });
+    void navigate({ to: "/search", search: { q: query.trim(), filter }, state: { listingVisit: visit }, replace: true });
   }
 
   return (
@@ -183,7 +187,11 @@ export function SearchPage() {
           {trimmed === "" ? (
             <EmptyState title={strings.search.promptTitle} body={strings.search.promptBody} />
           ) : isError ? (
-            <EmptyState title={strings.error.generic} body={strings.search.errorBody} />
+            <EmptyState
+              title={strings.error.generic}
+              body={strings.search.errorBody}
+              action={<Button variant="outline" onClick={() => void refetch()}>{strings.error.retry}</Button>}
+            />
           ) : isLoading || !page ? (
             <PosterGridSkeleton heading count={8} />
           ) : filter === "people" ? (
@@ -210,7 +218,7 @@ export function SearchPage() {
               </div>
             )
           ) : visibleItems.length === 0 ? (
-            items.length === 0 && !hasMore ? (
+            items.length === 0 && !showFooter ? (
               people.length === 0 ? (
                 <EmptyState title={strings.search.noResults} body={strings.search.noResultsBody} />
               ) : (
@@ -224,16 +232,13 @@ export function SearchPage() {
                   }
                 />
               )
-            ) : hasMore && trimmed === debouncedQuery ? (
+            ) : showFooter && trimmed === debouncedQuery ? (
               // The combined list is still paginating: a tab with no matches on
               // the loaded page may have them later, so don't claim "no results"
               // (and keep load-more).
               <EmptyState
                 title={strings.search.noResultsTabYet(TAB_LABELS[filter])}
                 body={strings.search.noResultsTabYetBody}
-                action={
-                  <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
-                }
               />
             ) : (
               tabEmptyState(TAB_LABELS[filter])
@@ -258,11 +263,11 @@ export function SearchPage() {
                   />
                 ))}
               </div>
-              {hasMore && trimmed === debouncedQuery && (
-                <div className="flex justify-center">
-                  <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
-                </div>
-              )}
+            </div>
+          )}
+          {showFooter && trimmed === debouncedQuery && (filter !== "people" || recovery === "refresh") && (
+            <div className="mt-6 flex justify-center">
+              <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
             </div>
           )}
         </div>

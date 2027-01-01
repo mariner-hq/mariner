@@ -1,5 +1,5 @@
 import { PAGE_SIZE } from "@/lib/list-page";
-import { PageLinks } from "@/components/ui/PageLinks";
+import { PageLinks } from "@/components/navigation/PageLinks";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Badge } from "@/components/ui/Badge";

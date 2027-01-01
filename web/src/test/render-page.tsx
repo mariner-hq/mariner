@@ -8,11 +8,12 @@ import { ThemeProvider } from "@/features/theming/ThemeProvider";
  *  params/search still need the router harness. */
 export function renderWithProvider(ui: ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>{ui}</ThemeProvider>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }
 
 /** renderHook inside a fresh QueryClient (every hook gets a test; mock-backed

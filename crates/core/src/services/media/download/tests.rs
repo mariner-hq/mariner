@@ -708,14 +708,46 @@ fn status_from_parts_covers_every_lifecycle_edge() {
 }
 
 #[tokio::test]
-async fn listing_filters_ratings_in_one_bulk_check() {
+async fn listing_filters_grants_and_both_ratings_before_offset_and_lookahead() {
     let db = test_db().await;
     let (allowed, _allowed_dir) = seed_item(&db, "allowed", Some("G")).await;
     let (blocked, _blocked_dir) = seed_item(&db, "blocked", Some("R")).await;
-    let user = seed_user(&db.handle, "rating-list", true).await;
+    let (denied, _dir) = seed_item(&db, "ungranted", Some("G")).await;
+    let tv = seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
+    let show =
+        crate::test_support::seed_tv_show(&db.handle, &tv.id, "Restricted", Some("TV-MA")).await;
+    let season = crate::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let episode = crate::test_support::seed_media_item_with(
+        &db.handle,
+        &tv.id,
+        "/tv/Restricted/S01E01.mkv",
+        crate::test_support::SeedMediaItemOptions {
+            season_id: Some(season.id),
+            episode_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    let user = seed_user(&db.handle, "rating-list", false).await;
+    for id in [&allowed, &blocked, &episode.id] {
+        let item = media_item::find_by_id(&db.pool, id.clone()).await.unwrap();
+        mariner_db::models::user_library::grant(&db.handle, user.id.clone(), item.library_id)
+            .await
+            .unwrap();
+    }
     let now = now_secs();
 
-    for (item_id, hash) in [(allowed.clone(), "allowed"), (blocked, "blocked")] {
+    for (index, (item_id, hash)) in [
+        (denied, "ungranted"),
+        (allowed.clone(), "first"),
+        (episode.id, "episode"),
+        (allowed.clone(), "second"),
+        (allowed, "third"),
+        (blocked, "blocked"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         download::insert(
             &db.handle,
             &NewDownload {
@@ -738,7 +770,7 @@ async fn listing_filters_ratings_in_one_bulk_check() {
                 delivered_mode: "sdr".to_owned(),
                 rendition_hash: hash.to_owned(),
                 estimated_bytes: 1_024,
-                created_at: now,
+                created_at: now - index as i64,
                 expires_at: now + 86_400,
             },
         )
@@ -748,17 +780,35 @@ async fn listing_filters_ratings_in_one_bulk_check() {
 
     let restriction = ContentRestriction::from_max_rating("PG-13");
     let service = service(&db);
-    let rows = service
-        .list_for_user(
-            user.id.clone(),
-            Some(&restriction),
-            true,
-            crate::PageWindow::default(),
-        )
-        .await
-        .expect("list");
-    assert_eq!(rows.len(), 1, "only the PG-13-safe item remains");
-    assert_eq!(rows[0].download.media_item_id, allowed);
+    for (offset, expected) in [
+        (0, vec!["first", "second", "third"]),
+        (2, vec!["third"]),
+        (3, vec![]),
+    ] {
+        let rows = service
+            .list_for_user(
+                user.id.clone(),
+                Some(&restriction),
+                false,
+                crate::PageWindow::new(offset, 2),
+            )
+            .await
+            .unwrap();
+        // The third row is the API's lookahead. A denied tail cannot mint another page.
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.download.rendition_hash.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for (admin, expected) in [(false, 5), (true, 6)] {
+        let rows = service
+            .list_for_user(user.id.clone(), None, admin, crate::PageWindow::default())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), expected);
+    }
 }
 
 #[tokio::test]

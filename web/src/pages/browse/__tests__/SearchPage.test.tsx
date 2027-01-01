@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { listingContext } from "@/hooks/use-listing-visit";
 import { makeMovieEntry, makeMusicEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ const searchMock = mocks("search.list.get");
 
 // Mirrors the app's route nesting so `useSearch({ from: "/auth-guard/shell/search" })` resolves.
 function renderSearchPage(initialPath: string, opener: string | null = null) {
-  const rootRoute = createRootRoute({ component: Outlet });
+  const rootRoute = createRootRoute({ component: Outlet, beforeLoad: listingContext });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
   const searchRoute = createRoute({
@@ -186,6 +187,28 @@ describe("SearchPage", () => {
     renderSearchPage("/search?q=matrix");
 
     expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
+    searchMock.mockResolvedValue(apiOk({
+      items: [makeMovieEntry({ id: "retry", title: "Recovered" })], offset: 0, limit: 20, total: 1, people: [],
+    }));
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    await screen.findAllByText("Recovered");
+    expect(searchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains people and offers an explicit retry after a failed series refresh", async () => {
+    const data = apiOk({
+      items: [], offset: 0, limit: 20, total: 0,
+      people: [makePerson({ id: "p1", name: "Ahmed Hassan", credit_count: 4 })],
+    });
+    searchMock.mockResolvedValueOnce(data).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(data);
+    const { queryClient } = renderSearchPage("/search?q=ahmed&filter=people");
+    await screen.findAllByText("Ahmed Hassan");
+    await act(async () => { await queryClient.refetchQueries(); });
+    const retry = await screen.findByRole("button", { name: strings.error.retry });
+    expect(screen.getAllByText("Ahmed Hassan").length).toBeGreaterThan(0);
+    fireEvent.click(retry);
+    await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole("button", { name: strings.error.retry })).toBeNull());
   });
 
   it("media tabs filter the loaded results client-side — no new request", async () => {
@@ -274,16 +297,16 @@ describe("SearchPage", () => {
       await screen.findByText(strings.search.noResultsTabYet(strings.search.filterTv)),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: strings.library.loadMore }),
+      screen.getByRole("button", { name: strings.pagination.loadMore }),
     ).toBeInTheDocument();
 
     // Exhausted: the definitive empty state, with the Show-all-results CTA.
-    fireEvent.click(screen.getByRole("button", { name: strings.library.loadMore }));
+    fireEvent.click(screen.getByRole("button", { name: strings.pagination.loadMore }));
     expect(
       await screen.findByText(strings.search.noResultsTab(strings.search.filterTv)),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: strings.library.loadMore }),
+      screen.queryByRole("button", { name: strings.pagination.loadMore }),
     ).not.toBeInTheDocument();
 
     // The CTA returns to All — served by the same cached query, no refetch.

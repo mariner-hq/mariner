@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
-import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { rowId, usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { homeKeys, musicKeys } from "@/lib/query-keys";
@@ -27,7 +27,7 @@ export function useMusicArtists() {
   return usePaginatedQuery<components["schemas"]["ArtistResponse"]>({
     queryKey: musicKeys.artists,
     enabled: true,
-    identity: (artist) => artist.id,
+    identity: rowId,
     queryFn: async (offset, _cursor, signal) =>
       assertOk(await client.music.artists.get({ offset }, { signal })),
   });
@@ -39,7 +39,7 @@ export function useMusicArtist(id: string) {
   return usePaginatedQuery<Detail["albums"][number], Albums>({
     queryKey: musicKeys.artist(id),
     enabled: Boolean(id),
-    identity: (album) => album.id,
+    identity: rowId,
     queryFn: async (offset, _cursor, signal) => {
       const detail = assertOk(await client.music.artists.getById.get(id, { offset }, { signal }));
       return { ...detail, items: detail.albums, total: detail.artist.album_count };
@@ -59,7 +59,7 @@ export function useAlbumTracks(id: string) {
   return usePaginatedQuery<components["schemas"]["ItemSummaryResponse"]>({
     queryKey: musicKeys.tracks(id),
     enabled: Boolean(id),
-    identity: (item) => item.id,
+    identity: rowId,
     queryFn: async (offset, _cursor, signal) => assertOk(await client.music.albums.items.get(id, { limit: TRACKS_PER_PAGE, offset }, { signal })),
   });
 }

@@ -448,22 +448,19 @@ pub async fn unmatched_shows(pool: &SqlitePool) -> Result<(i64, Vec<ShowHealthIt
     crate::models::media_item::health_sample(pool, qb).await
 }
 
-/// Every show's id + title — the extras roll-up's folder→show matcher, so a large
-/// show table costs one cheap scan.
-pub async fn find_title_map(pool: &SqlitePool) -> Result<Vec<(ShowId, String)>, ModelError> {
-    struct TitleMapRow {
-        id: ShowId,
-        title: String,
+/// Stream titles without allocating a catalog-sized result or sorting it.
+pub async fn visit_titles(
+    pool: &SqlitePool,
+    mut visit: impl FnMut(LibraryId, ShowId, &str),
+) -> Result<(), ModelError> {
+    use futures_util::TryStreamExt;
+    let mut rows = sqlx::query!(
+        "SELECT library_id AS \"library!: LibraryId\", id AS \"id!: ShowId\", title AS \"title!: String\" FROM tv_shows"
+    ).fetch(pool);
+    while let Some(row) = rows.try_next().await? {
+        visit(row.library, row.id, &row.title);
     }
-    let rows = sqlx::query_as!(
-        TitleMapRow,
-        "SELECT id AS \"id!: ShowId\", title AS \"title!: String\" \
-         FROM tv_shows ORDER BY title"
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(rows.into_iter().map(|row| (row.id, row.title)).collect())
+    Ok(())
 }
 
 /// Remaining metadata gaps for ONE show — what the metadata-apply endpoint reports

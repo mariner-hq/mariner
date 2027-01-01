@@ -13,7 +13,7 @@ import { strings } from "@/lib/strings";
 export function GuestSeasonPage() {
   const { token, seasonId } = useParams({ from: "/share/$token/season/$seasonId" });
   const navigate = useNavigate();
-  const { items: episodes, isPending, isError, refetch, loadMore, hasMore, isFetching, recovery, total } =
+  const { items: episodes, isPending, isError, refetch, loadMore, showFooter, isFetching, recovery, total } =
     useGuestSeasonItems(token, seasonId);
 
   if (isPending) {
@@ -61,7 +61,7 @@ export function GuestSeasonPage() {
               />
             ))}
           </div>
-          {hasMore && (
+          {showFooter && (
             <div className="flex justify-center">
               <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
             </div>

@@ -143,9 +143,9 @@ pub async fn get_artist_albums(
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
         .await?;
-    let (_, albums, _) = state
+    let (_, albums) = state
         .music_service
-        .get_artist(
+        .artist_albums(
             ArtistId::parse_str(&id)?,
             restriction.as_ref(),
             allowed.as_deref(),
