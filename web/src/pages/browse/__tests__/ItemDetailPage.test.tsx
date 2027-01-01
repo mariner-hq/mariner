@@ -27,6 +27,7 @@ import { makeItem, makeLibrary, makeMovieEntry, makeMusicEntry, makeTvEntry, mak
 import { makeImageVariant } from "@/test/factories/image-variant";
 import { homeKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
+import { snapshot } from "@/features/player/__tests__/playback-snapshot";
 
 const resolve = createClientMocks(clientRef.current!);
 const itemGetMock = resolve("items.getById.get");
@@ -82,6 +83,23 @@ function renderItemDetailPage(id = "item-1") {
 }
 
 describe("ItemDetailPage", () => {
+  it("renders watched status directly from a cold detail without library or playback reads", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ id: "viewer" })));
+    libraryGetMock.mockReturnValue(new Promise(() => {}));
+    const read = resolve("playback.items.playback_sync.get");
+    read.mockReset().mockReturnValue(new Promise(() => {}));
+    const launch = resolve("playback.items.playback_sync.post");
+    launch.mockReset();
+    itemGetMock.mockResolvedValue(apiOk({ ...makeItem({ id: "item-1" }), watched: {
+      eligible: true, snapshot: snapshot({ media_item_id: "item-1", completed: true, position_seconds: 0, duration_seconds: 0, updated_at: 1 }),
+    } }));
+    renderItemDetailPage();
+    expect(await screen.findByRole("button", { name: strings.itemActions.markUnwatched })).toBeEnabled();
+    expect(itemGetMock).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
   it("shows a loading skeleton while the item fetch is in flight", async () => {
     itemGetMock.mockReturnValue(new Promise(() => {}));
 

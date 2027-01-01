@@ -25,7 +25,7 @@ export interface DropdownMenuProps {
 /** Lets items close the menu on select without prop-drilling. */
 const DropdownMenuContext = createContext<{ close: () => void } | null>(null);
 
-const MENU_ITEM_SELECTOR = "[role='menuitem'], [role='menuitemcheckbox']";
+const MENU_ITEM_SELECTOR = "[role='menuitem']:not(:disabled), [role='menuitemcheckbox']:not(:disabled)";
 
 /** WAI-ARIA menu-button pattern: focus moves into the menu on open,
  *  Arrow/Home/End navigate, Escape returns focus to the trigger, Tab moves on. */
@@ -119,12 +119,14 @@ export function DropdownMenu({ trigger, children, label, align = "right", side =
 export function DropdownMenuItem({
   children,
   onSelect,
+  closeOnSelect = true,
   destructive = false,
   checked,
   disabled = false,
 }: {
   children: ReactNode;
   onSelect?: () => void;
+  closeOnSelect?: boolean;
   destructive?: boolean;
   /** Renders a `menuitemcheckbox` with `aria-checked` (stateful toggles). */
   checked?: boolean;
@@ -144,7 +146,7 @@ export function DropdownMenuItem({
         if (disabled) return;
         onSelect?.();
         // Selection closes the menu and returns focus to the trigger.
-        menu?.close();
+        if (closeOnSelect) menu?.close();
       }}
       className={cn(
         "flex min-h-11 w-full items-center gap-3 rounded-xl px-3.5 py-2 text-start text-sm font-medium transition-colors [&>svg]:size-4.5 [&>svg]:shrink-0",

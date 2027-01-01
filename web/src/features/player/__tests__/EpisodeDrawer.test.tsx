@@ -5,6 +5,8 @@ import { EpisodeDrawer } from "@/features/player/components/EpisodeDrawer";
 import { strings } from "@/lib/strings";
 import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
+import { authKeys } from "@/lib/query-keys";
+import { snapshot } from "./playback-snapshot";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -28,8 +30,23 @@ function open() {
   const utils = renderWithProvider(
     <EpisodeDrawer currentId="playing" currentSeason={season} showId="show" onSelect={onSelect} onClose={onClose} />,
   );
+  act(() => { utils.queryClient.setQueryData(authKeys.me, { id: "viewer" }); });
   return { onSelect, onClose, ...utils };
 }
+
+const completed = (id: string) => snapshot({ media_item_id: id, completed: true, position_seconds: 0, duration_seconds: 0, updated_at: 1 });
+
+it.each([
+  { ...completed("one"), viewer_id: "other" }, completed("wrong"),
+  { ...completed("one"), version: 2 }, { ...completed("one"), revision: -1 },
+  { ...completed("one"), state: { ...completed("one").state, position_seconds: -1 } },
+])("rejects invalid episode progress %#", async invalid => {
+  items.mockResolvedValue(apiOk({ offset: 0, total: 1, items: [{ id: "one", episode_number: 1 }] }));
+  progress.mockResolvedValue(apiOk({ version: 1, items: [{ media_item_id: "one", snapshot: invalid }] }));
+  open();
+  await screen.findByText(strings.player.progressUnavailable, { exact: false });
+  expect(screen.queryByText(strings.player.episodeWatched)).toBeNull();
+});
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -69,10 +86,11 @@ it("locates a playing episode past the first page, reads progress in batches and
   items.mockResolvedValueOnce(apiOk({ offset: 0, total: 1, items: [
       { id: "new", episode_number: 1, title: "New season" },
     ] }));
-  progress.mockResolvedValueOnce(apiOk({ items: [
-    { media_item_id: "episode-0", snapshot: { state: { completed: true } } },
-    { media_item_id: "episode-1", snapshot: { state: { completed: false, position_seconds: 45, duration_seconds: 90 } } },
-  ] })).mockResolvedValue(apiOk({ items: [] }));
+  progress.mockImplementation(({ item_ids }: { item_ids: string[] }) => apiOk({ version: 1,
+    items: item_ids.map(id => ({ media_item_id: id, snapshot: id === "episode-0" ? completed(id)
+      : id === "episode-1" ? snapshot({ media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 90, updated_at: 1 })
+      : null })),
+  }));
   const { onSelect } = open();
   expect(await screen.findByText(strings.player.episodePlaying)).toBeInTheDocument();
   expect(scroll).toHaveBeenCalledOnce();
@@ -114,8 +132,8 @@ it("retries watch history independently and includes episode zero but skips miss
     { id: "missing", episode_number: 1, title: "Missing", missing_since: 10 },
     { id: "extra", episode_number: null, title: "Extra" },
   ] }));
-  progress.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(apiOk({ items: [
-    { media_item_id: "zero", snapshot: { state: { completed: true } } },
+  progress.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(apiOk({ version: 1, items: [
+    { media_item_id: "zero", snapshot: completed("zero") },
   ] }));
   open();
   const retry = await screen.findByText(strings.player.progressUnavailable, { exact: false });

@@ -251,18 +251,21 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
   const initial = query.data;
   const writer = useMemo(() => {
     if (!initial) return;
+    const registration = cache.getQueryCache().find({ queryKey: key });
     return playbackWriter(initial, async (body) => {
       const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: outbox.viewerId }, { keepalive: true });
       if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
       return result.response.ok && result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
     }, (snapshot) => {
-      acceptPlayback(cache, itemId, snapshot);
+      if (registration && registration === cache.getQueryCache().find({ queryKey: key })) {
+        acceptPlayback(cache, itemId, snapshot, initial);
+      }
     }, {
       overflow: () => toast.show(strings.player.syncOverflow),
       failed: () => toast.show(strings.player.syncFailed),
       settled: () => outbox.release(itemId),
     });
-  }, [cache, initial, itemId, outbox, toast, viewerId]);
+  }, [cache, initial, itemId, key, outbox, toast, viewerId]);
   useEffect(() => {
     if (writer) return outbox.attach(itemId, writer);
   }, [itemId, outbox, writer]);

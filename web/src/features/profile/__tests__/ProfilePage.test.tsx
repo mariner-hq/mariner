@@ -120,7 +120,7 @@ describe("ProfilePage", () => {
     await waitFor(() => expect(screen.getByRole("slider", { name: end })).toBeEnabled());
     expect.soft(screen.getByRole("slider", { name: end })).toHaveValue("88");
     expect.soft(screen.queryByText(strings.profile.preferences.saveError)).toBeInTheDocument();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: homeKeys.feed, refetchType: "all" });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: homeKeys.feed, refetchType: "active" });
   });
 
   it("links to TV approval and confirms sign-out on all devices", async () => {

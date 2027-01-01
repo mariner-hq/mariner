@@ -188,7 +188,8 @@ export function ItemDetailPage() {
             <TrailersSection trailers={item.trailers} />
             <div className="detail-tools flex flex-wrap items-center gap-2">
             <FavoriteButton item={item} />
-            {canHaveSubtitles && item.missing_since == null && <WatchedAction itemId={item.id} />}
+            {(item.watched?.eligible ?? canHaveSubtitles) && item.missing_since == null &&
+              <WatchedAction itemId={item.id} detail={item.watched?.snapshot} />}
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Movie/TV libraries only (a loose song has no album). Download is a user
                 action; playback selection stays in the player. */}
