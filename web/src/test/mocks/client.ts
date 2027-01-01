@@ -14,6 +14,7 @@ const apiFn = () => vi.fn<(...args: never[]) => Promise<unknown>>();
 export function createClientMockShape() {
   return {
     auth: {
+      device: { approve: { post: apiFn() } },
       me: { get: apiFn() },
       login: { post: apiFn() },
       logout: { post: apiFn() },
@@ -286,6 +287,7 @@ export function createClientMockShape() {
       },
       sessions: {
         get: apiFn(),
+        delete: apiFn(),
         deleteById: { delete: apiFn() },
       },
       devices: {

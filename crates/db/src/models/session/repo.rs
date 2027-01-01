@@ -8,6 +8,31 @@ use crate::{DeviceId, ProfileId, SessionId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
+/// Only hashes cross the writer queue. A queued grant can expire before execution.
+#[derive(Debug)]
+pub struct DeviceGrant {
+    pub approver: SessionId,
+    pub user_id: UserId,
+    pub deadline: std::time::Instant,
+    pub session_hash: TokenHash,
+    pub device_hash: TokenHash,
+    pub lifetime_seconds: i64,
+}
+
+pub async fn redeem_device(
+    writer: &WriteActorHandle,
+    grant: DeviceGrant,
+) -> Result<bool, ModelError> {
+    let (reply, result) = oneshot::channel();
+    writer
+        .send_high(WriteCommand::RedeemDevice { grant, reply })
+        .await?;
+    let rows = result
+        .await
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".into()))??;
+    Ok(rows == 1)
+}
+
 /// Insert a session; the token must be unique. New sessions never carry a PIN
 /// override — only [`activate_pin_override`] sets it.
 pub async fn insert(

@@ -70,6 +70,15 @@ untrusted input).
   grants + parental ceiling on every content
   route; missing/foreign/over-ceiling collapse to 404 (ADR-061/071/074/085). Guest scopes and
   revocation. Admin gate on admin mutations.
+- **TV sign-in:** the QR carries only the server's `/connect` address. The
+  viewer must enter the displayed code and explicitly confirm the account.
+  The server checks the account, limits starts and decisions, and accepts
+  only the private polling credential for redemption. A five-minute deadline
+  and single-use decision bound replay. Revoking the approving session
+  blocks an unredeemed grant. An issued TV session has the account's normal
+  privileges, including admin access where applicable, with no inherited PIN
+  override. A malicious party can still try to persuade a viewer to enter
+  a remote code; the confirmation warns against approving an unseen TV.
 - **SSRF:** one validated boundary for outbound fetches; no proxy, no redirects, private/CGNAT/
   metadata/loopback blocked; resolve-then-connect TOCTOU closed.
 - **Input bounds:** browse filter depth/children, image/subtitle/theme body caps, upload caps,

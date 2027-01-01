@@ -62,9 +62,13 @@ export const SignOutContext = createContext<(() => void) | null>(null);
 
 export function useLogout(onSignedOut: (outcome: "expired" | "signed-out") => void) {
   const queryClient = useQueryClient();
-  return useMutation<"expired" | "signed-out", unknown, void>({
+  return useMutation<"expired" | "signed-out", unknown, void | { everywhereFor: string }>({
     networkMode: "always",
-    mutationFn: async () => {
+    mutationFn: async (target) => {
+      if (target) {
+        assertSuccess(await client.me.sessions.delete({ "X-Mariner-Expected-User": target.everywhereFor }));
+        return "signed-out";
+      }
       const result = await client.auth.logout.post();
       if (result.response?.status === 401) return "expired";
       assertSuccess(result);
@@ -75,6 +79,19 @@ export function useLogout(onSignedOut: (outcome: "expired" | "signed-out") => vo
       queryClient.clear();
       // Mutation-level callbacks survive navigation away from the initiating shell.
       onSignedOut(outcome);
+    },
+  });
+}
+
+export function useDeviceDecision() {
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (body: components["schemas"]["DeviceDecision"]) => {
+      const result = await client.auth.device.approve.post(body);
+      assertSuccess(result);
+      return body.approve;
     },
   });
 }

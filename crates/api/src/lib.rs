@@ -188,6 +188,13 @@ Login and registration return the opaque session token in the JSON body \
 (`AuthResponse.token`) and set the same token in the `HttpOnly`, `Secure`, \
 `SameSite=Lax` `mariner_session` cookie; the OIDC callback establishes the cookie only.
 
+For TV sign-in, POST to `/api/v1/auth/device/start` without credentials. Show the \
+user code beside a QR containing only the server origin plus `/connect`. After \
+an authenticated viewer confirms the code via `/api/v1/auth/device/approve`, \
+POST the private device code to `/api/v1/auth/device/poll` at the advertised \
+interval. Only the successful poll returns `AuthResponse.token`, without cookies. \
+Restart pairing after expiry, rejection or a lost successful response.
+
 Clients authenticate with either credential:
 
 - `Authorization: Bearer <token>` — preferred for native clients and API consumers.
@@ -197,7 +204,8 @@ Clients authenticate with either credential:
 Both credentials resolve the same server-side session and are subject to the same \
 expiry and revocation rules. Sessions expire after 72 hours by default, configurable \
 with `[auth] session_expiry_hours`. `POST /api/v1/auth/logout` destroys the current \
-session; revoking a session (`DELETE /api/v1/me/sessions/{id}`, \
+session. `DELETE /api/v1/me/sessions` ends all of the caller's sessions, including \
+the current one. Revoking a session (`DELETE /api/v1/me/sessions/{id}`, \
 `DELETE /api/v1/sessions/{id}`, `DELETE /api/v1/sessions`, or device revocation) and \
 changing the password invalidate the affected tokens on the next request. There is no \
 refresh token: after expiry or revocation, sign in again. On routes that require \
@@ -398,6 +406,9 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::share::get_guest_subtitles,
         routes::share::get_guest_subtitle_track,
         routes::auth::login,
+        routes::identity::pairing::start,
+        routes::identity::pairing::approve,
+        routes::identity::pairing::poll,
         routes::auth::logout,
         routes::auth::register,
         routes::auth::registration_status,
@@ -415,6 +426,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::me::reset_preference,
         routes::me::get_stats,
         routes::me::list_own_sessions,
+        routes::me::logout_everywhere,
         routes::me::revoke_own_session,
         routes::devices::list_own_devices,
         routes::devices::rename_own_device,
@@ -606,7 +618,10 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::auth::LoginRequest,
             routes::auth::RegisterRequest,
             routes::auth::PinOverrideRequest,
-            routes::auth::AuthResponse,
+            routes::dto::AuthResponse,
+            routes::dto::DeviceStartResponse,
+            routes::identity::pairing::DeviceDecision,
+            routes::identity::pairing::DevicePoll,
             routes::dto::RegistrationStatus,
             routes::dto::SetupStatus,
             routes::users::CreateUserRequest,
@@ -820,6 +835,8 @@ pub struct AppState {
     pub playback_service: PlaybackService,
     /// Authentication session management: login, logout, session validation.
     pub auth_service: AuthService,
+    pairing: std::sync::Arc<mariner_core::services::identity::pairing::PairingService>,
+    pairing_limits: std::sync::Arc<crate::middleware::RateLimiter>,
     /// User account management: CRUD, password hashing, library grants.
     pub installation_service: InstallationService,
     pub user_service: UserService,
@@ -1027,6 +1044,11 @@ impl AppState {
             music_service: MusicService::new(pool.clone()),
             playback_service,
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
+            pairing: Default::default(),
+            pairing_limits: std::sync::Arc::new(crate::middleware::RateLimiter::new(
+                std::time::Duration::from_secs(60),
+                10,
+            )),
             installation_service: InstallationService::new(pool.clone(), None),
             user_service: UserService::new(pool.clone()),
             profile_service: ProfileService::new(pool.clone()),
@@ -2194,6 +2216,8 @@ mod tests {
         for (path, method) in [
             ("/api/v1/health", "get"),
             ("/api/v1/auth/login", "post"),
+            ("/api/v1/auth/device/start", "post"),
+            ("/api/v1/auth/device/poll", "post"),
             ("/api/v1/auth/register", "post"),
             ("/api/v1/auth/registration-status", "get"),
             ("/api/v1/auth/oidc/login", "get"),
@@ -2207,6 +2231,10 @@ mod tests {
                 "{method} {path} must explicitly allow anonymous access in OpenAPI"
             );
         }
+        assert!(
+            !allows_anonymous(&paths["/api/v1/auth/device/approve"]["post"]),
+            "device decisions must require an authenticated account"
+        );
         assert!(
             !allows_anonymous(&paths["/api/v1/auth/me"]["get"]),
             "GET /api/v1/auth/me must keep the global auth requirement"

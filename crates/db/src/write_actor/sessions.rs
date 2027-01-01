@@ -1,6 +1,34 @@
 use super::*;
 
 impl WriteActor {
+    /// The actor's command savepoint makes the live-session check, device and
+    /// session inseparable with respect to logout and revocation.
+    pub(super) async fn execute_redeem_device(
+        &mut self,
+        grant: &crate::models::session::DeviceGrant,
+    ) -> Result<u64, WriteError> {
+        if std::time::Instant::now() >= grant.deadline {
+            return Ok(0);
+        }
+        let device = DeviceId::new();
+        let inserted = sqlx::query!(
+            "INSERT INTO devices (id, user_id, token, kind, label, first_seen_at, last_seen_at, created_at, updated_at)
+             SELECT ?1, user_id, ?2, 'tv', 'Mariner TV', unixepoch(), unixepoch(), unixepoch(), unixepoch()
+             FROM sessions WHERE id = ?3 AND user_id = ?4 AND expires_at > unixepoch()",
+            device, grant.device_hash.as_str(), grant.approver, grant.user_id
+        ).execute(&mut self.conn).await?;
+        if inserted.rows_affected() == 0 {
+            return Ok(0);
+        }
+        let session = crate::SessionId::new();
+        sqlx::query!(
+            "INSERT INTO sessions (id, token, user_id, device_id, last_seen_at, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch(), unixepoch() + ?5)",
+            session, grant.session_hash.as_str(), grant.user_id, device, grant.lifetime_seconds
+        ).execute(&mut self.conn).await?;
+        Ok(1)
+    }
+
     /// Set `pin_override_expires_at` to the session's own `expires_at`, scoping
     /// the override to the remaining session lifetime; 0 rows means the session
     /// is missing or already expired.

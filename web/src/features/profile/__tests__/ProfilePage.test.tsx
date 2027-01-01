@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { assignDocument } from "@/lib/navigation";
+import type * as Navigation from "@/lib/navigation";
+import type * as AuthHooks from "@/hooks/use-auth";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -11,12 +14,19 @@ import { strings } from "@/lib/strings";
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
 }));
+vi.mock("@/lib/navigation", async (importOriginal) => ({
+  ...await importOriginal<typeof Navigation>(),
+  assignDocument: vi.fn(),
+}));
 vi.mock("@/lib/client", () => {
   const shape = createClientMockShape();
   clientRef.current = shape;
   return { client: shape };
 });
-vi.mock("@/hooks/use-auth", () => ({ useCurrentUser: vi.fn() }));
+vi.mock("@/hooks/use-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof AuthHooks>(),
+  useCurrentUser: vi.fn(),
+}));
 
 const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
@@ -45,6 +55,8 @@ const PREFS = {
 };
 
 beforeEach(() => {
+  vi.mocked(assignDocument).mockClear();
+  mocks("me.sessions.delete").mockReset();
   prefsGet.mockReset();
   statsGet.mockReset();
   devicesGet.mockReset();
@@ -74,6 +86,34 @@ beforeEach(() => {
 });
 
 describe("ProfilePage", () => {
+  it("links to TV approval and confirms sign-out on all devices", async () => {
+    const revoke = mocks("me.sessions.delete").mockResolvedValue(apiOk(undefined));
+    renderWithProvider(<ProfilePage />);
+    expect(await screen.findByRole("link", { name: strings.connect.title })).toHaveAttribute("href", "/connect");
+    fireEvent.click(screen.getByText(strings.connect.everywhere));
+    expect(revoke).not.toHaveBeenCalled();
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: strings.connect.everywhere }));
+    await waitFor(() => expect(assignDocument).toHaveBeenCalledWith("/login"));
+    expect(revoke).toHaveBeenCalledExactlyOnceWith({ "X-Mariner-Expected-User": "u1" });
+  });
+
+  it("requires a fresh confirmation if another tab changes accounts", async () => {
+    const revoke = mocks("me.sessions.delete").mockResolvedValue({
+      error: { code: "conflict", message: "Account changed" },
+    });
+    renderWithProvider(<ProfilePage />);
+    fireEvent.click(await screen.findByText(strings.connect.everywhere));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/@alice/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: strings.connect.everywhere }));
+    await screen.findByText(strings.connect.changed);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(strings.connect.everywhere)).toBeDisabled();
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(assignDocument).not.toHaveBeenCalled();
+  });
+
   it("renders every registered preference, including an unlabelled one", async () => {
     renderWithProvider(<ProfilePage />);
 

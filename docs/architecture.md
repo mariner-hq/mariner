@@ -1308,6 +1308,12 @@ grace. Docker's `init: true` covers the container path.
 
 **API session authentication:** login and first-run registration return the opaque session token in `AuthResponse.token` and set the same token in the `HttpOnly`, `Secure`, `SameSite=Lax` `mariner_session` cookie (the OIDC callback sets the cookie only). Only the deterministic SHA-256 hash of the token is stored at rest; the same hashing boundary covers device and guest-share tokens (raw share tokens are returned once at creation, lists expose only the opaque management id). The auth extractors (`AuthUser` / `OptionalAuthUser`, shared by every authenticated route including streaming, HLS, SSE, admin, and session management) accept either `Authorization: Bearer <token>` or the cookie, resolving the same server-side session row and therefore the same expiry (`[auth] session_expiry_hours`, default 72 h) and revocation rules. A `Bearer` Authorization header is authoritative when present and never falls back to the cookie (even when malformed/invalid); an absent header or a non-Bearer scheme falls back to the cookie. On routes that require authentication, missing, malformed, expired, and revoked credentials all return the uniform 401 `unauthorized` JSON. No query-string token transport is supported. The OpenAPI spec declares `bearerAuth` and `cookieAuth` security schemes, applies them globally, and marks public routes (health, login/register/OIDC, guest share, optional-auth theme boot) as anonymous.
 
+**TV sign-in:** The pairing service keeps bounded, single-use challenges in
+process memory. The writer validates the approving session and creates the
+independent TV device and session in one savepoint. Both pairing decisions
+and account-wide sign-out check the displayed account against the active
+session. See the OpenAPI authentication section for the wire contract.
+
 **OIDC SSO routes:**
 - `GET /api/v1/auth/oidc/login` -- Redirects to the OIDC provider's authorization endpoint; returns 503 if OIDC is not configured.
 - `GET /api/v1/auth/oidc/callback` -- Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.

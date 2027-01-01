@@ -2,7 +2,7 @@ import { createRouter } from "@tanstack/react-router";
 import { parseSearch, stringifySearch } from "@/lib/search-serialization";
 import { activityRoute } from "@/routes/activity.routes";
 import { adminQueueRoute, adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminTasksRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, adminAppearanceRoute, settingsRoute, settingsSimpleRoute } from "@/routes/admin.routes";
-import { loginRoute, registerRoute } from "@/routes/auth.routes";
+import { connectRoute, loginRoute, registerRoute } from "@/routes/auth.routes";
 import { collectionDetailRoute, collectionsRoute, playlistBuilderRoute, smartPlaylistDetailRoute, smartPlaylistEditRoute } from "@/routes/collections.routes";
 import { downloadsRoute } from "@/routes/downloads.routes";
 import { errorPatternsRoute, forbiddenRoute, languageRoute, notFoundRoute, offlineRoute, rootNotFoundRoute, serverErrorRoute } from "@/routes/errors.routes";
@@ -19,6 +19,7 @@ import { favoritesRoute, genreRoute, genresListRoute, homeRoute, itemRoute, libr
 // composes them (code-based routing, no routeTree.gen.ts codegen).
 const routeTree = rootRoute.addChildren([
   authGuardRoute.addChildren([
+    connectRoute,
     shellRoute.addChildren([
       homeRoute,
       musicRoute,

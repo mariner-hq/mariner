@@ -11,6 +11,7 @@ use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::AuthUser;
 use crate::routes::dto;
+use crate::routes::dto::AuthResponse;
 use axum::extract::State;
 use axum::http::header;
 use axum::response::IntoResponse;
@@ -33,6 +34,7 @@ const DEVICE_COOKIE_MAX_AGE_SECONDS: i64 = 400 * 24 * 3600;
 /// Routes for `/api/v1/auth/*`.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
+        .merge(super::pairing::router())
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/register", post(register))
@@ -65,23 +67,6 @@ pub(crate) struct RegisterRequest {
 pub(crate) struct PinOverrideRequest {
     /// The short numeric PIN set by the admin on this account.
     pin: String,
-}
-
-#[derive(Debug, serde::Serialize, ToSchema)]
-pub(crate) struct AuthResponse {
-    user: dto::UserResponse,
-    /// Opaque session token. Send it as `Authorization: Bearer <token>` on API
-    /// requests or rely on the `mariner_session` cookie set by the same response.
-    token: String,
-}
-
-impl AuthResponse {
-    fn new(user: &mariner_core::User, profile: &mariner_core::Profile, token: &str) -> Self {
-        Self {
-            user: dto::UserResponse::from_user_and_profile(user, profile),
-            token: token.to_owned(),
-        }
-    }
 }
 
 /// Authenticate with username + password. On success, creates a session and

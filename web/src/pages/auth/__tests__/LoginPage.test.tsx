@@ -146,6 +146,7 @@ describe("LoginPage", () => {
 
   it.each([
     { path: "/login", admin: false, destination: "/" },
+    { path: "/login?redirect=%2Fconnect", admin: true, destination: "/connect" },
     { path: "/login", admin: true, destination: "/setup" },
     { path: "/login?redirect=%2F", admin: true, destination: "/setup" },
     { path: "/login?reason=expired&redirect=%2F", admin: true, destination: "/" },

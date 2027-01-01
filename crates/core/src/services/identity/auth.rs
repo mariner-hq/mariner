@@ -148,6 +148,26 @@ impl AuthService {
         Ok(token)
     }
 
+    pub(super) async fn redeem_device(
+        &self,
+        user_id: UserId,
+        approver: SessionId,
+        deadline: std::time::Instant,
+    ) -> Result<Option<String>, ServiceError> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let grant = session::DeviceGrant {
+            approver,
+            user_id,
+            deadline,
+            session_hash: mariner_db::TokenHash::from_raw(&token),
+            device_hash: mariner_db::TokenHash::from_raw(&uuid::Uuid::new_v4().to_string()),
+            lifetime_seconds: self.current_expiry_seconds(),
+        };
+        Ok(session::redeem_device(self.wa()?, grant)
+            .await?
+            .then_some(token))
+    }
+
     /// Revoke every session except `keep_token`; returns the count revoked.
     pub async fn revoke_all_sessions_except(&self, keep_token: &str) -> Result<u64, ServiceError> {
         Ok(session::delete_all_except(self.wa()?, keep_token).await?)
