@@ -8,6 +8,7 @@ import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/cl
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { useActivityEntries, useActivityFeed, useRecentActivity } from "@/hooks/use-activity";
 import { eventLabel } from "@/lib/events";
+import { activityKeys } from "@/lib/query-keys";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -41,6 +42,21 @@ afterEach(() => {
 });
 
 describe("use-activity hooks", () => {
+  it("marks every cached activity page read without touching recent events", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const unread = { entries: [{ id: "one", unread: true }], hasMore: true };
+    for (const page of [1, 2]) client.setQueryData(activityKeys.feed(page), unread);
+    client.setQueryData(activityKeys.recent(5), FEED_ITEMS);
+    const { result } = renderHook(() => useActivityEntries(2), {
+      wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+    });
+    result.current.markAllRead();
+    for (const page of [1, 2]) {
+      expect(client.getQueryData(activityKeys.feed(page))).toEqual({ entries: [{ id: "one", unread: false }], hasMore: true });
+    }
+    expect(client.getQueryData(activityKeys.recent(5))).toEqual(FEED_ITEMS);
+  });
+
   it("useActivityFeed requests the real feed and maps entries to the display shape", async () => {
     activityFeedMock.mockResolvedValue(apiOk({ items: FEED_ITEMS, total: FEED_ITEMS.length }));
 

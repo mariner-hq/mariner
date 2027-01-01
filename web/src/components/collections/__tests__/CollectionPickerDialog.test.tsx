@@ -35,6 +35,15 @@ beforeEach(() => {
 });
 
 describe("CollectionPickerDialog", () => {
+  it("retries a failed membership read without implying an empty library", async () => {
+    listGetMock.mockRejectedValueOnce(new Error("offline"));
+    renderWithProvider(<CollectionPickerDialog open onOpenChange={() => {}} targetKind="item" targetId="item-1" />);
+    const retry = await screen.findByText(strings.error.retry);
+    expect(screen.queryByText(strings.collections.emptyTitle)).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText("Sci-Fi")).toBeVisible();
+  });
+
   it("preserves the draft after failed creation and reports a separate membership failure", async () => {
     listPostMock.mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
       .mockResolvedValueOnce(apiOk({ id: "col-new" }));

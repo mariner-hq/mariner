@@ -85,6 +85,7 @@ export const personKeys = {
 };
 
 export const genreKeys = {
+  page: (id: string, limit: number, offset: number) => [...genreKeys.items(id, limit), offset] as const,
   all: ["genres"] as const,
   detail: (id: string) => ["genres", id] as const,
   items: (id: string, limit: number) => ["genres", id, "items", limit] as const,
@@ -108,6 +109,7 @@ export const homeKeys = {
 export const artworkRevisionKey = ["artwork-revision"] as const;
 
 export const collectionKeys = {
+  contains: (kind: "item" | "show", id: string) => [...collectionKeys.all, "contains", kind, id] as const,
   all: ["collections"] as const,
   detail: (id: string) => ["collections", id] as const,
   items: (id: string) => ["collections", id, "items"] as const,
@@ -130,10 +132,12 @@ export const smartPlaylistKeys = {
 };
 
 export const activityKeys = {
-  feed: (page: number) => ["activity", "feed", page] as const,
+  feeds: ["activity", "feed"] as const,
+  feed: (page: number) => [...activityKeys.feeds, page] as const,
+  recentRoot: ["activity", "recent"] as const,
   /** The admin overview's real recent-activity list — its own root so it can never collide
    *  with the mock `feed` rows. Keyed by limit: different page sizes must not share a payload. */
-  recent: (limit: number) => ["activity", "recent", limit] as const,
+  recent: (limit: number) => [...activityKeys.recentRoot, limit] as const,
 };
 
 export const downloadKeys = {

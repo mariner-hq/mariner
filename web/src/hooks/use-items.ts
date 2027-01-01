@@ -120,7 +120,7 @@ export function useRelatedItems(
   const genreId = item?.genres[0]?.id ?? "";
   const query = useQuery({
     queryKey: isMusic
-      ? [...genreKeys.items(genreId, RELATED_GENRE_FETCH), 0]
+      ? genreKeys.page(genreId, RELATED_GENRE_FETCH, 0)
       : browseKeys.related(id, profile?.id ?? "", profile?.max_content_rating),
     queryFn: async () => isMusic
       ? assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH }))
