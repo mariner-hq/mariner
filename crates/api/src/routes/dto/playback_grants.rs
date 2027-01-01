@@ -15,7 +15,7 @@ pub struct PlaybackGrantResponse {
 impl PlaybackGrantResponse {
     pub fn new(item: &ItemId, grant: IssuedGrant, interval: u64, anchor: f64) -> Self {
         Self {
-            grant_id: grant.id,
+            grant_id: grant.id.to_string(),
             playback_url: format!(
                 "/api/v1/items/{item}/playback-stream?grant={}&start_seconds={anchor}",
                 grant.secret

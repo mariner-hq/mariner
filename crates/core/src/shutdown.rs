@@ -105,6 +105,14 @@ impl ShutdownCoordinator {
     where
         F: Future<Output = ()> + Send + 'static,
     {
+        self.try_spawn(label, future);
+    }
+
+    /// Callers publishing a shared job need to know whether it has an owner.
+    pub(crate) fn try_spawn<F>(&self, label: impl Into<String>, future: F) -> bool
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let label = label.into();
         // Hold the drain lock across reserve → spawn → attach: an immediate
@@ -120,7 +128,7 @@ impl ShutdownCoordinator {
                 task = %label,
                 "shutdown in progress; refusing to start long-lived media work"
             );
-            return;
+            return false;
         }
 
         let slot = TaskSlot {
@@ -138,6 +146,7 @@ impl ShutdownCoordinator {
                 handle: Some(handle),
             },
         );
+        true
     }
 
     /// Cancels the root token and awaits every registered task with a hard

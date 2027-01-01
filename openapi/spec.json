@@ -6832,22 +6832,54 @@
             }
           },
           "400": {
-            "description": "Invalid anchor or request"
+            "description": "Invalid anchor or request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Session bearer required"
-          },
-          "403": {
-            "description": "Viewer restricted"
+            "description": "Session bearer required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Item unavailable"
+            "description": "Item missing or inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Incompatible profile; use authenticated HLS"
+            "description": "Invalid item ID or incompatible profile; use authenticated HLS for unsupported delivery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Grant capacity reached"
+            "description": "Grant capacity reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7025,31 +7057,102 @@
         ],
         "responses": {
           "200": {
-            "description": "Full media or growing remux"
+            "description": "Full media or growing remux",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "Schema-only marker: the response is a binary stream, never a JSON array."
+                }
+              }
+            }
           },
           "206": {
-            "description": "Partial media"
+            "description": "Partial media",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "Schema-only marker: the response is a binary stream, never a JSON array."
+                }
+              }
+            }
           },
           "400": {
-            "description": "Invalid media query"
+            "description": "Invalid media query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Invalid grant or parent session"
-          },
-          "403": {
-            "description": "Viewer restricted"
+            "description": "Invalid grant or parent session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Item unavailable"
+            "description": "Item missing or inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "416": {
-            "description": "Unsatisfiable range"
+            "description": "Unsatisfiable range",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Native delivery unavailable"
+            "description": "Invalid item ID or native delivery unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Streaming busy"
+            "description": "Streaming busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7099,10 +7202,24 @@
         ],
         "responses": {
           "200": {
-            "description": "Media metadata"
+            "description": "Media metadata",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "206": {
-            "description": "Partial media metadata"
+            "description": "Partial media metadata",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid media query"
@@ -7110,17 +7227,14 @@
           "401": {
             "description": "Invalid grant or parent session"
           },
-          "403": {
-            "description": "Viewer restricted"
-          },
           "404": {
-            "description": "Item unavailable"
+            "description": "Item missing or inaccessible"
           },
           "416": {
             "description": "Unsatisfiable range"
           },
           "422": {
-            "description": "Native delivery unavailable"
+            "description": "Invalid item ID or native delivery unavailable"
           }
         },
         "security": [
@@ -10932,7 +11046,24 @@
             "description": "No matching active grant remains for this session"
           },
           "401": {
-            "description": "Session bearer required"
+            "description": "Session bearer required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid grant ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -10972,16 +11103,34 @@
             }
           },
           "401": {
-            "description": "Invalid session or inactive grant"
-          },
-          "403": {
-            "description": "Viewer restricted"
+            "description": "Invalid session or inactive grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Item unavailable"
+            "description": "Item missing or inaccessible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Native delivery unavailable"
+            "description": "Invalid grant ID or native delivery unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [

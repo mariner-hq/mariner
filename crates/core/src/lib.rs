@@ -124,9 +124,9 @@ pub use mariner_types::{
     ItemId, JobId, JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource,
     MediaAudioTrackId, MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId,
     MediaMarkerId, MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PROBE_VERSION,
-    PartyEventName, PartyId, PersonId, PlaybackLaunchId, PlaybackMutationId, PlaybackStateId,
-    PresenceEventName, ProfileId, ProgressUnit, ProviderIdRowId, ScheduledTaskId, SeasonId,
-    SessionId, ShareTokenId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId,
+    PartyEventName, PartyId, PersonId, PlaybackGrantId, PlaybackLaunchId, PlaybackMutationId,
+    PlaybackStateId, PresenceEventName, ProfileId, ProgressUnit, ProviderIdRowId, ScheduledTaskId,
+    SeasonId, SessionId, ShareTokenId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId,
     TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };
 pub use mariner_types::{PageWindow, TypeError};

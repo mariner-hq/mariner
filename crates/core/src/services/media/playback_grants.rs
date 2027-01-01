@@ -3,9 +3,13 @@
 use crate::services::{
     StreamError, StreamMetadata, StreamService, TranscodeProfile, TranscodeService,
 };
-use crate::{ContentRestriction, ItemId, SessionId, UserId};
+use crate::{ContentRestriction, ItemId, PlaybackGrantId, SessionId, UserId};
 use mariner_db::{TokenHash, models::session};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     sync::{Mutex, watch},
     time::Instant,
@@ -44,19 +48,93 @@ struct Scope {
 }
 
 struct Entry {
-    id: String,
+    secret: TokenHash,
     scope: Arc<Scope>,
     deadline: watch::Sender<Instant>,
 }
 
+#[derive(Default)]
+struct Registry {
+    grants: HashMap<PlaybackGrantId, Entry>,
+    credentials: HashMap<TokenHash, PlaybackGrantId>,
+    expiry: BTreeSet<(Instant, PlaybackGrantId)>,
+}
+
+impl Registry {
+    fn remove(&mut self, id: &PlaybackGrantId) {
+        if let Some(entry) = self.grants.remove(id) {
+            self.credentials.remove(&entry.secret);
+            self.expiry.remove(&(*entry.deadline.borrow(), id.clone()));
+        }
+    }
+
+    fn issue(&mut self, scope: Arc<Scope>, interval: u64) -> Result<IssuedGrant, GrantError> {
+        let now = Instant::now();
+        while let Some((_, id)) = self.expiry.first().filter(|(end, _)| *end <= now) {
+            self.remove(&id.clone());
+        }
+        if self.grants.len() >= CAPACITY {
+            return Err(GrantError::Busy);
+        }
+        let secret = Uuid::new_v4().to_string();
+        let digest = TokenHash::from_raw(&secret);
+        let id = PlaybackGrantId::new();
+        let expires_in = interval + RETRY_SECONDS;
+        let end = now + Duration::from_secs(expires_in);
+        let (deadline, _) = watch::channel(end);
+        // The credential index and the management record each own the digest.
+        self.credentials.insert(digest.clone(), id.clone());
+        self.expiry.insert((end, id.clone()));
+        self.grants.insert(
+            id.clone(),
+            Entry {
+                secret: digest,
+                scope,
+                deadline,
+            },
+        );
+        Ok(IssuedGrant {
+            id,
+            secret,
+            expires_in,
+        })
+    }
+
+    fn active(&self, id: &PlaybackGrantId) -> Result<&Entry, GrantError> {
+        self.grants
+            .get(id)
+            .filter(|e| *e.deadline.borrow() > Instant::now())
+            .ok_or(GrantError::Unauthorized)
+    }
+
+    fn renew(
+        &mut self,
+        id: &PlaybackGrantId,
+        scope: &Arc<Scope>,
+        interval: u64,
+    ) -> Result<u64, GrantError> {
+        // A concurrent DELETE or expiry during the database read wins.
+        let entry = self.active(id)?;
+        if !Arc::ptr_eq(scope, &entry.scope) {
+            return Err(GrantError::Unauthorized);
+        }
+        let expires_in = interval + RETRY_SECONDS;
+        let end = Instant::now() + Duration::from_secs(expires_in);
+        let old = entry.deadline.send_replace(end);
+        self.expiry.remove(&(old, id.clone()));
+        self.expiry.insert((end, id.clone()));
+        Ok(expires_in)
+    }
+}
+
 #[derive(Clone)]
 pub struct PlaybackGrants {
-    entries: Arc<Mutex<HashMap<TokenHash, Entry>>>,
+    entries: Arc<Mutex<Registry>>,
     stream: StreamService,
 }
 
 pub struct IssuedGrant {
-    pub id: String,
+    pub id: PlaybackGrantId,
     pub secret: String,
     pub expires_in: u64,
 }
@@ -135,81 +213,49 @@ impl PlaybackGrants {
             profile,
         });
         scope.authorize(&self.stream).await?;
-        let mut entries = self.entries.lock().await;
-        let now = Instant::now();
-        entries.retain(|_, entry| *entry.deadline.borrow() > now);
-        if entries.len() >= CAPACITY {
-            return Err(GrantError::Busy);
-        }
-        let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let id = Uuid::now_v7().to_string();
-        let expires_in = interval + RETRY_SECONDS;
-        let (deadline, _) = watch::channel(now + Duration::from_secs(expires_in));
-        entries.insert(
-            TokenHash::from_raw(&secret),
-            Entry {
-                id: id.to_owned(),
-                scope,
-                deadline,
-            },
-        );
-        Ok(IssuedGrant {
-            id,
-            secret,
-            expires_in,
-        })
+        self.entries.lock().await.issue(scope, interval)
     }
 
     pub async fn renew(
         &self,
-        id: &str,
+        id: &PlaybackGrantId,
         session: &SessionId,
         interval: u64,
     ) -> Result<u64, GrantError> {
         let scope = {
             let entries = self.entries.lock().await;
-            let entry = entries
-                .values()
-                .find(|e| {
-                    e.id == id
-                        && &e.scope.session == session
-                        && *e.deadline.borrow() > Instant::now()
-                })
-                .ok_or(GrantError::Unauthorized)?;
+            let entry = entries.active(id)?;
+            if &entry.scope.session != session {
+                return Err(GrantError::Unauthorized);
+            }
             Arc::clone(&entry.scope)
         };
         scope.authorize(&self.stream).await?;
-        // A concurrent DELETE or expiry during the database read wins.
-        let entries = self.entries.lock().await;
-        let entry = entries
-            .values()
-            .find(|e| Arc::ptr_eq(&scope, &e.scope))
-            .ok_or(GrantError::Unauthorized)?;
-        let now = Instant::now();
-        if *entry.deadline.borrow() <= now {
-            return Err(GrantError::Unauthorized);
-        }
-        let expires_in = interval + RETRY_SECONDS;
-        entry
-            .deadline
-            .send_replace(now + Duration::from_secs(expires_in));
-        Ok(expires_in)
+        self.entries.lock().await.renew(id, &scope, interval)
     }
 
-    pub async fn revoke(&self, id: &str, session: &SessionId) {
-        self.entries
-            .lock()
-            .await
-            .retain(|_, e| e.id != id || &e.scope.session != session);
+    pub async fn revoke(&self, id: &PlaybackGrantId, session: &SessionId) {
+        let mut entries = self.entries.lock().await;
+        if entries
+            .grants
+            .get(id)
+            .is_some_and(|e| &e.scope.session == session)
+        {
+            entries.remove(id);
+        }
     }
 
     pub async fn open(&self, secret: &str, item: &ItemId) -> Result<Reader, GrantError> {
         let hash = TokenHash::from_raw(secret);
         let entries = self.entries.lock().await;
-        let entry = entries
+        let id = entries
+            .credentials
             .get(&hash)
-            .filter(|e| &e.scope.item == item && *e.deadline.borrow() > Instant::now())
             .ok_or(GrantError::Unauthorized)?;
+        let entry = entries.active(id)?;
+        if &entry.scope.item != item {
+            return Err(GrantError::Unauthorized);
+        }
         Ok(Reader {
             scope: Arc::clone(&entry.scope),
             deadline: entry.deadline.subscribe(),
@@ -235,17 +281,80 @@ impl Reader {
     }
 
     /// Also wakes an idle response waiting for more bytes from a growing remux.
-    pub async fn closed(&self) {
+    pub fn closed(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let mut rx = self.deadline.clone();
-        loop {
-            let end = *rx.borrow_and_update();
-            if end <= Instant::now()
-                || tokio::time::timeout_at(end, rx.changed())
-                    .await
-                    .is_ok_and(|r| r.is_err())
-            {
-                return;
+        async move {
+            loop {
+                let end = *rx.borrow_and_update();
+                if end <= Instant::now()
+                    || tokio::time::timeout_at(end, rx.changed())
+                        .await
+                        .is_ok_and(|r| r.is_err())
+                {
+                    return;
+                }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope() -> Arc<Scope> {
+        Arc::new(Scope {
+            parent: TokenHash::from_raw("session"),
+            session: SessionId::new(),
+            item: ItemId::new(),
+            mode: Delivery::Direct,
+            profile: TranscodeProfile {
+                container: "mp4".into(),
+                video_codec: Some("h264".into()),
+                audio_codec: None,
+            },
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn capacity_reclaims_expired_entries_without_losing_a_renewed_reader() {
+        let mut registry = Registry::default();
+        let scope = scope();
+        let first = registry.issue(Arc::clone(&scope), 60).unwrap();
+        for _ in 1..CAPACITY {
+            registry.issue(Arc::clone(&scope), 60).unwrap();
+        }
+        assert!(matches!(
+            registry.issue(Arc::clone(&scope), 60),
+            Err(GrantError::Busy)
+        ));
+        tokio::time::advance(Duration::from_secs(90)).await;
+        registry.renew(&first.id, &scope, 300).unwrap();
+        tokio::time::advance(Duration::from_secs(30)).await;
+        registry.issue(scope, 60).unwrap();
+        assert_eq!(registry.grants.len(), 2);
+        assert_eq!(registry.expiry.len(), 2);
+        assert_eq!(registry.credentials.len(), 2);
+        assert!(registry.active(&first.id).is_ok());
+        assert_eq!(Uuid::parse_str(&first.secret).unwrap().get_version_num(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_renewal_cannot_resurrect_a_revoked_or_expired_scope() {
+        let mut registry = Registry::default();
+        for revoke in [true, false] {
+            let grant = registry.issue(scope(), 60).unwrap();
+            // Hold the same scope as a renewal awaiting the authorization query.
+            let pending = Arc::clone(&registry.active(&grant.id).unwrap().scope);
+            if revoke {
+                registry.remove(&grant.id);
+            } else {
+                tokio::time::advance(Duration::from_secs(120)).await;
+            }
+            assert!(matches!(
+                registry.renew(&grant.id, &pending, 300),
+                Err(GrantError::Unauthorized)
+            ));
         }
     }
 }

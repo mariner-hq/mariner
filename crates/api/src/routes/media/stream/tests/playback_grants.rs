@@ -138,6 +138,15 @@ async fn grant_management_requires_originating_bearer_and_media_requires_exact_s
     let other = state.auth_service.create_session(user.id).await.unwrap();
     let app = crate::create_router(state, vec![]);
     let path = format!("/api/v1/items/{item}/playback-grants");
+    for (method, suffix) in [(Method::POST, "/renew"), (Method::DELETE, "")] {
+        let invalid = format!("/api/v1/playback-grants/invalid{suffix}");
+        assert_eq!(
+            send(&app, control(&invalid, &token).method(method), "")
+                .await
+                .status(),
+            422
+        );
+    }
     assert_eq!(
         send(
             &app,
@@ -212,10 +221,28 @@ async fn anonymous_preflight_is_limited_to_native_media() {
     }
 }
 
+struct AnchorRunner(tokio::sync::mpsc::UnboundedSender<f64>);
+
+#[async_trait::async_trait]
+impl mariner_core::services::RemuxRunner for AnchorRunner {
+    async fn remux(
+        &self,
+        input: &std::path::Path,
+        output: &std::path::Path,
+        seconds: f64,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<(), mariner_core::services::RemuxRunError> {
+        self.0.send(seconds).unwrap();
+        CopyRemuxRunner.remux(input, output, seconds, cancel).await
+    }
+}
+
 #[tokio::test]
 async fn remux_allows_head_and_distant_anchors_and_stops_on_revoke() {
     let db = test_support::test_db().await;
-    let (state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let (tx, mut anchors) = tokio::sync::mpsc::unbounded_channel();
+    let (state, item, token, _cache, _dir) =
+        remux_test_state_with_runner(&db, &[9; 1024], std::sync::Arc::new(AnchorRunner(tx))).await;
     let app = crate::create_router(state, vec![]);
     let (url, management) = mint(&app, &item, &token, REMUX).await;
     assert!(url.ends_with("start_seconds=42"));
@@ -224,9 +251,22 @@ async fn remux_allows_head_and_distant_anchors_and_stops_on_revoke() {
     let first = send(&app, Request::get(&url), "").await;
     assert_eq!(first.status(), 200);
     assert_eq!(to_bytes(first.into_body(), 1024).await.unwrap().len(), 1024);
+    assert_eq!(anchors.try_recv().unwrap(), 42.0);
+    let finalized = send(&app, Request::get(&url).header(RANGE, "bytes=900-"), "").await;
+    assert_eq!(finalized.status(), 206);
+    assert_eq!(
+        finalized.headers()[header::CONTENT_RANGE],
+        "bytes 900-1023/1024"
+    );
     let distant = url.replace("start_seconds=42", "start_seconds=103");
     let response = send(&app, Request::get(distant), "").await;
     assert_eq!(response.status(), 200);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), anchors.recv())
+            .await
+            .unwrap(),
+        Some(103.0)
+    );
     assert_eq!(
         send(
             &app,
@@ -238,6 +278,55 @@ async fn remux_allows_head_and_distant_anchors_and_stops_on_revoke() {
         204
     );
     assert!(to_bytes(response.into_body(), 1024).await.is_err());
+    assert!(to_bytes(finalized.into_body(), 1024).await.is_err());
+}
+
+#[tokio::test]
+async fn revocation_wakes_a_waiting_reader_without_invalidating_the_shared_producer() {
+    use futures::StreamExt;
+    use std::sync::Arc;
+    use tokio::time::timeout;
+
+    let db = test_support::test_db().await;
+    let (started, mut runs) = tokio::sync::mpsc::channel(2);
+    let release = Arc::new(tokio::sync::Notify::new());
+    let runner = Arc::new(GatedRemuxRunner {
+        started,
+        release: Arc::clone(&release),
+    });
+    let (state, item, token, _cache, _dir) =
+        remux_test_state_with_runner(&db, b"source", runner).await;
+    let app = crate::create_router(state, vec![]);
+    let (url, management) = mint(&app, &item, &token, REMUX).await;
+    let mut data = send(&app, Request::get(url), "")
+        .await
+        .into_body()
+        .into_data_stream();
+    let bound = Duration::from_secs(3);
+    timeout(bound, runs.recv()).await.unwrap().unwrap();
+    let first = timeout(bound, data.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(&first[..], b"growing-fmp4-bytes");
+    let mut waiting = Box::pin(data.next());
+    assert!(futures::poll!(&mut waiting).is_pending());
+    let deleted = send(
+        &app,
+        control(&management, &token).method(Method::DELETE),
+        "",
+    )
+    .await;
+    assert_eq!(deleted.status(), 204);
+    assert!(timeout(bound, waiting).await.unwrap().unwrap().is_err());
+    let (fresh, _) = mint(&app, &item, &token, REMUX).await;
+    let resumed = send(&app, Request::get(fresh), "").await;
+    release.notify_one();
+    assert_eq!(
+        timeout(bound, to_bytes(resumed.into_body(), 1024))
+            .await
+            .unwrap()
+            .unwrap(),
+        first
+    );
+    assert!(runs.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -276,6 +365,14 @@ fn openapi_separates_management_credentials_from_native_reads() {
     assert_eq!(scheme["in"], "query");
     assert_eq!(scheme["name"], "grant");
     for method in ["get", "head"] {
+        let responses = &paths["/api/v1/items/{id}/playback-stream"][method]["responses"];
+        assert!(responses.get("403").is_none());
+        assert!(
+            responses["404"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("inaccessible")
+        );
         assert_eq!(
             paths["/api/v1/items/{id}/playback-stream"][method]["security"],
             json!([{"playbackGrant":[]}])
