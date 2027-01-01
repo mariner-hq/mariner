@@ -17,6 +17,7 @@ interface VideoEventsParams {
   /** Party mode makes the server the single writer; the ended save is suppressed. */
   persistPositionEnabled: boolean;
   onPlaybackStart?: () => void;
+  onNativeError?: () => boolean;
   dispatch: MediaDispatch;
   volumeRef: RefObject<number>;
   mutedRef: RefObject<boolean>;
@@ -47,6 +48,7 @@ export function useVideoEvents({
   persistPosition,
   persistPositionEnabled,
   onPlaybackStart,
+  onNativeError,
   dispatch,
   volumeRef,
   mutedRef,
@@ -156,7 +158,9 @@ export function useVideoEvents({
       // is not "no next episode".
       if (liveRef.current.nextUpFetched && !liveRef.current.nextUp) onFinishedRef.current();
     };
-    const onError = () => dispatch({ type: "error", message: strings.player.streamError });
+    const onError = () => {
+      if (!onNativeError?.()) dispatch({ type: "error", message: strings.player.streamError });
+    };
 
     video.addEventListener("play", onPlay);
     video.addEventListener("pause", onPause);
@@ -190,6 +194,7 @@ export function useVideoEvents({
     persistPosition,
     persistPositionEnabled,
     onPlaybackStart,
+    onNativeError,
     dispatch,
     videoRef,
     volumeRef,

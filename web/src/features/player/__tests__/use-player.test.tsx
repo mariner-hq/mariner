@@ -1214,6 +1214,87 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.state.buffering).toBe(true);
   });
 
+  it.each(["direct", "remux"])("recovers a failed %s once at the absolute position", async (mode) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      mode === "direct" || probe.startsWith("video/mp4") ? "probably" : "",
+    );
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState) });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => resultRef.current?.actions.resumeFromPosition(754));
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    setMediaState(2590, mode === "direct" ? 800 : 46);
+    Object.defineProperty(video, "error", { value: { code: 2 } });
+    fireEvent.error(video);
+    fireEvent.error(video);
+    await waitForHls(resultRef);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+      "item-1", expect.objectContaining({ start_seconds: 800 }),
+    );
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(1);
+    expect(playSpy).toHaveBeenCalledTimes(2);
+    fireEvent.error(video);
+    await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps paused HLS alive past the idle deadline without playing or minting again", async () => {
+    const api = setupApi();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { resultRef, unmount } = renderPlayer("item-1");
+    try {
+      await vi.waitFor(() => expect(resultRef.current?.state.isHlsReady).toBe(true));
+      await vi.waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+      fireEvent.play(videoEl());
+      fireEvent.pause(videoEl());
+      playSpy.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(360_000));
+      expect(api("streaming.hls.path.get")).toHaveBeenCalledTimes(12);
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(1);
+      expect(playSpy).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an expired paused source idle until Play and resumes at its position", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    setMediaState(2590, 123);
+    fireEvent.pause(video);
+    Object.defineProperty(video, "error", { value: { code: 2 } });
+    fireEvent.error(video);
+    expect(resultRef.current?.state.videoError).toBeNull();
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    act(() => resultRef.current?.actions.togglePlay());
+    await waitForHls(resultRef);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+      "item-1", expect.objectContaining({ start_seconds: 123 }),
+    );
+  });
+
+  it("does not mint a recovery session after access is revoked", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    api("items.getById.get").mockResolvedValue({ error: { code: "forbidden", message: "denied" } });
+    Object.defineProperty(videoEl(), "error", { value: { code: 4 } });
+    fireEvent.error(videoEl());
+    await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+  });
+
   it("falls back to HLS when direct play errors and the user retries", async () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     const api = setupApi();

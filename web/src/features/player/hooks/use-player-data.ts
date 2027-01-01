@@ -55,9 +55,14 @@ export function useHlsSession(
     ...SESSION_SCOPED,
     // A 503 means another session holds the transcode slot (e.g. a tab at the cap)
     // and frees it when done, so wait it out rather than surfacing the failure
-    // overlay; other errors keep the single retry.
-    retry: (failureCount, error) =>
-      isApiError(error) && error.code === "service_unavailable" ? failureCount < 5 : failureCount < 1,
+    // overlay. Never retry a denied request on the viewer's behalf.
+    retry: (failureCount, error) => {
+      if (isApiError(error)) {
+        if (error.code === "unauthorized" || error.code === "forbidden") return false;
+        if (error.code === "service_unavailable") return failureCount < 5;
+      }
+      return failureCount < 1;
+    },
     retryDelay: (attempt) => 1_000 + attempt * 1_500,
   });
 }

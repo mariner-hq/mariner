@@ -52,6 +52,7 @@ import { MiniPlayer } from "@/features/player/components/MiniPlayer";
 import { MusicTransport } from "@/features/player/components/MusicTransport";
 import { MusicPlaybackContext } from "@/features/player/hooks/use-music-playback";
 import { useMusicQueue } from "@/features/player/hooks/use-music-queue";
+import { useNativeRecovery } from "@/features/player/hooks/use-native-recovery";
 import { PlayerShell } from "@/features/player/components/PlayerShell";
 import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -855,7 +856,23 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     }
   }, [navigate, musicQueue, stepMusic]);
 
+  const switchToHls = useCallback((target: number) => {
+    // The failed source's media clock becomes the new content anchor.
+    // Clear the relative position before the next pause/persistence tick.
+    positionRef.current = 0;
+    pendingSeekRef.current = null;
+    autoPlayRef.current = true;
+    dispatch({ type: "position", position: target });
+    setStartSeconds(target);
+    setPlayback({ mode: "hls", reason: "playback_error" });
+  }, []);
+  const { onNativeError, resumeFailedSource, retryNativeSource } = useNativeRecovery({
+    itemId: activeItemId, mode, enabled: !partyActive && !musicQueue,
+    startSeconds, videoRef, autoPlayRef, playingRef, pendingSeekRef, positionRef, dispatch, switchToHls,
+  });
+
   useVideoEvents({
+    onNativeError,
     onPlaybackStart: savePosition.begin,
     videoRef,
     activeItemId,
@@ -940,12 +957,6 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     videoRef,
     setActiveQuality,
   });
-  /** Retry fallback: a failed direct/remux attempt re-mints through the always-working transcode pipeline. */
-  const fallbackToHls = useCallback(
-    () => setPlayback({ mode: "hls", reason: "playback_error" }),
-    [],
-  );
-
   const { resumeFromPosition, dismissError, open, close, leave, enterMini, exitMini } = usePlayerSession({
     isMini,
     activeItemId,
@@ -960,7 +971,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     autoPlayRef,
     pendingSeekRef,
     mode,
-    fallbackToHls,
+    fallbackToHls: retryNativeSource,
     refetchHls,
   });
 
@@ -1018,6 +1029,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       // Capture the previous viewing before marking a restart, so even a
       // fenced writer can carry replay intent through late discovery.
       savePosition.resume();
+      if (resumeFailedSource()) return;
       // Replaying the element alone would repeat only the old window's tail.
       // Let the new source start playback once it is ready.
       if (video.ended && liveRef.current.startSeconds > 0) {
@@ -1031,7 +1043,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       }
     }
     toggleMedia();
-  }, [savePosition, seekExact, toggleMedia]);
+  }, [savePosition, seekExact, toggleMedia, resumeFailedSource]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
   const seekAction = partyActive ? partySeek : seek;
   const seekExactAction = partyActive ? partySeek : seekExact;
