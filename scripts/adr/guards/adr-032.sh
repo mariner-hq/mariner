@@ -4,6 +4,8 @@ set -euo pipefail
 
 require_file scripts/verify.sh
 require_file scripts/verify/lib.sh
+[ "$(source scripts/verify/lib.sh && to_scope CHANGELOG.md)" = web ] ||
+  fail "CHANGELOG.md is bundled into the web UI and must trigger web verification"
 for gate in rust-check rust-fmt rust-clippy rust-test rust-nextest guards crate-graph \
             web-typecheck web-lint web-test web-build openapi-drift openapi-breaking \
             rust-coverage web-coverage; do

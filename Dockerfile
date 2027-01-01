@@ -127,6 +127,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 
 COPY web/ ./
 COPY themes/ /themes/
+COPY CHANGELOG.md /CHANGELOG.md
 RUN pnpm run build
 
 # ── Stage 3: runtime dependencies ────────────────────────────────────────────

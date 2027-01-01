@@ -1,8 +1,6 @@
 /** Typed dummy data; shapes come from the generated OpenAPI types so a later API swap stays mechanical. */
 import type { components } from "@/types/api";
 import { ART_BASE_URL } from "@/lib/constants";
-import { strings } from "@/lib/strings";
-import type { RoadmapRelease } from "@/lib/roadmap";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 type LibraryResponse = components["schemas"]["LibraryResponse"];
@@ -308,30 +306,4 @@ export interface DetectedFolder {
 export const mockDetectedFolders: DetectedFolder[] = [
   { path: "/mnt/media/movies", type: "movie", size_bytes: 2_400_000_000_000, item_count: 142 },
   { path: "/mnt/media/tv", type: "tv", size_bytes: 1_800_000_000_000, item_count: 86 },
-];
-
-/** Roadmap entries are mock-backed until a real release source lands; the model lives in `lib/roadmap.ts`. */
-export const mockRoadmapReleases: RoadmapRelease[] = [
-  {
-    version: "0.9",
-    title: strings.releaseNotes.latest,
-    releasedAt: 1788220800,
-    changes: [
-      { id: "0.9-party-mode", text: strings.releaseNotes.party, kind: "added" },
-      { id: "0.9-guest-sharing", text: strings.releaseNotes.sharing, kind: "added" },
-      { id: "0.9-scan-scheduling", text: strings.releaseNotes.scheduling, kind: "added" },
-      { id: "0.9-browse-search", text: strings.releaseNotes.search, kind: "improved" },
-    ],
-  },
-  {
-    version: "0.8",
-    title: strings.releaseNotes.foundations,
-    releasedAt: 1784073600,
-    changes: [
-      { id: "0.8-offline-downloads", text: strings.releaseNotes.downloads, kind: "added" },
-      { id: "0.8-parental-controls", text: strings.releaseNotes.parental, kind: "added" },
-      { id: "0.8-tmdb-enrichment", text: strings.releaseNotes.enrichment, kind: "added" },
-      { id: "0.8-hls-audio-fix", text: strings.releaseNotes.audio, kind: "fixed" },
-    ],
-  },
 ];

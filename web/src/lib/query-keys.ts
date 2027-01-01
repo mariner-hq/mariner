@@ -254,7 +254,7 @@ export const shareTokenKeys = {
 };
 
 export const metaKeys = {
-  roadmap: ["roadmap"] as const,
+  changelog: ["changelog"] as const,
 };
 
 export const guestKeys = {

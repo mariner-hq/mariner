@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { mockRoadmapReleases } from "@/lib/mock";
 import { metaKeys } from "@/lib/query-keys";
 
-/** Roadmap/changelog releases. Mock-backed until the real release source
- *  lands; the swap only touches this query function. */
-export function useRoadmapReleases() {
+export function useChangelog() {
   return useQuery({
-    queryKey: metaKeys.roadmap,
-    queryFn: async () => mockRoadmapReleases,
+    queryKey: metaKeys.changelog,
+    // The local server can be reachable even when the browser reports offline.
+    networkMode: "always",
+    staleTime: Infinity,
+    queryFn: async () => (await import("virtual:release-history")).default,
   });
 }
