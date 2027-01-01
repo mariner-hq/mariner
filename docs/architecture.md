@@ -874,11 +874,15 @@ erDiagram
   12 cards with show title and season number.
 - **Web playback:** One ten-second interval samples solo playback in content
   time. Ticks without a usable duration are skipped. The writer refreshes the
-  Home feed after acknowledgement, cancelling older reads. Progress bars and
-  resume hints subscribe to that feed. Opening an item menu reads playback
-  status without registering a launch. The `watched` and `reset` sync intents
+  active Home feed after acknowledgement, cancelling older reads and marking
+  inactive feeds stale for the next visit. Progress bars and resume hints
+  subscribe to that feed. Authenticated item details include `watched`
+  eligibility and a read-only viewer snapshot for present movie and TV files,
+  including standalone TV extras. Menus without a snapshot read status on
+  demand. Neither read registers a launch. The `watched` and `reset` sync intents
   require the observed revision and fence older launches. Manual completion
-  credits the probed duration, then the saved duration, or zero if unknown.
+  credits the current source's probed duration, then the saved duration, or
+  zero if unknown. Ordinary saves also disregard stale probe results.
 - **Solo audio selection:** Probe version 3 records audio title, default,
   commentary and visual impairment dispositions. Technical info resolves the
   viewer's `playback.preferred_audio_language` against ordinary tracks, then

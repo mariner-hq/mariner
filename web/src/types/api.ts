@@ -2079,7 +2079,7 @@ export interface paths {
          *     reset on ordinary restart or download removal. Use a fresh mutation UUID per
          *     immutable request and retry with exactly the same payload. Probed duration wins;
          *     profile save and completion thresholds apply when received (defaults 5% and 95%).
-         *     Use watched for explicit movie/episode completion and reset for unwatched.
+         *     Use watched for present movie and TV library files, including standalone extras, and reset for unwatched.
          *     Both require the current revision and supersede earlier playback starts.
          *     Watched credits one transition, with zero seconds if duration is unknown.
          *     An identical last accepted mutation
@@ -5433,6 +5433,7 @@ export interface components {
             vote_average?: number | null;
             /** Format: int64 */
             vote_count?: number | null;
+            watched?: null | components["schemas"]["WatchedDetailResponse"];
             /** Format: int64 */
             year?: number | null;
         };
@@ -7951,6 +7952,11 @@ export interface components {
          */
         ValidateProviderCredentialRequest: {
             key: string;
+        };
+        /** @description Authenticated detail only. Eligible files include standalone TV library items. */
+        WatchedDetailResponse: {
+            eligible: boolean;
+            snapshot: null | components["schemas"]["PlaybackSyncResponse"];
         };
         /** @description One webhook config as exposed over the API. */
         WebhookConfigResponse: {

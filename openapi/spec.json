@@ -7521,7 +7521,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset clears current progress and completion,\nreturning null state while retaining lifetime plays, watch statistics and revision. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nprofile save and completion thresholds apply when received (defaults 5% and 95%).\nUse watched for explicit movie/episode completion and reset for unwatched.\nBoth require the current revision and supersede earlier playback starts.\nWatched credits one transition, with zero seconds if duration is unknown.\nAn identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.\nFor every intent, send expected_viewer from discovery to fence account changes.\nOmission or null is supported for compatibility: the write is scoped solely\nto the currently authenticated account, with no account-change protection.",
+        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset clears current progress and completion,\nreturning null state while retaining lifetime plays, watch statistics and revision. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nprofile save and completion thresholds apply when received (defaults 5% and 95%).\nUse watched for present movie and TV library files, including standalone extras, and reset for unwatched.\nBoth require the current revision and supersede earlier playback starts.\nWatched credits one transition, with zero seconds if duration is unknown.\nAn identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.\nFor every intent, send expected_viewer from discovery to fence account changes.\nOmission or null is supported for compatibility: the write is scoped solely\nto the currently authenticated account, with no account-change protection.",
         "operationId": "put_playback_sync",
         "parameters": [
           {
@@ -18159,6 +18159,17 @@
             ],
             "format": "int64"
           },
+          "watched": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WatchedDetailResponse",
+                "description": "Present on authenticated GET /items/{id} only."
+              }
+            ]
+          },
           "year": {
             "type": [
               "integer",
@@ -24497,6 +24508,30 @@
         "properties": {
           "key": {
             "type": "string"
+          }
+        }
+      },
+      "WatchedDetailResponse": {
+        "type": "object",
+        "description": "Authenticated detail only. Eligible files include standalone TV library items.",
+        "required": [
+          "eligible",
+          "snapshot"
+        ],
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "snapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaybackSyncResponse",
+                "description": "Current viewer state without a launch, null for missing or non-video items."
+              }
+            ]
           }
         }
       },

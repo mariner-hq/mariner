@@ -554,6 +554,7 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::dto::CrewSummary,
             routes::dto::PersonResponse,
             routes::dto::ItemResponse,
+            routes::dto::WatchedDetailResponse,
             routes::dto::ItemSummaryResponse,
             routes::dto::PaginatedItemsResponse,
             routes::dto::PaginatedShowsResponse,

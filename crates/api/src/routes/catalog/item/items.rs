@@ -76,6 +76,7 @@ pub async fn related_movies(
 )]
 pub async fn get_item(
     State(service): State<ItemService>,
+    State(playback): State<mariner_core::services::PlaybackService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ItemResponse>, ApiError> {
@@ -93,6 +94,12 @@ pub async fn get_item(
         )
         .await?;
     let mut response = ItemResponse::from_enriched_localized(&enriched, &auth.ui_language);
+    let viewer = auth.id();
+    let current = playback.watched_detail(&viewer, &enriched.item).await?;
+    response.watched = Some(crate::routes::dto::WatchedDetailResponse::from_snapshot(
+        current.as_ref(),
+        &viewer,
+    ));
     // Trailers and companies are detail-only: lists leave them empty to avoid per-item queries.
     let item_id = enriched.item.id.clone();
     response.trailers = service
@@ -507,6 +514,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn watched_detail_matches_standalone_tv_and_music_policy() {
+        let (state, token, db) = authenticated_test_state().await;
+        let app = crate::routes::router().with_state(state);
+        for (name, kind, eligible) in [
+            ("Standalone", LibraryType::Tv, true),
+            ("Music", LibraryType::Music, false),
+        ] {
+            let lib = seed_library(&db.handle, name, kind, "").await;
+            let item = seed_media_item(&db.handle, &lib.id, &format!("/{name}.mp4")).await;
+            assert!(item.season_id.is_none());
+            let path = format!("/api/v1/items/{}", item.id);
+            let request = |uri: &str| {
+                Request::builder()
+                    .uri(uri)
+                    .header("cookie", format!("mariner_session={token}"))
+            };
+            let detail = async || {
+                body_json(
+                    app.clone()
+                        .oneshot(request(&path).body(Body::empty()).unwrap())
+                        .await
+                        .unwrap(),
+                )
+                .await
+            };
+            let initial = detail().await;
+            let sync = format!("{path}/playback-sync");
+            let current = body_json(
+                app.clone()
+                    .oneshot(request(&sync).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            let change = async |intent: &str, revision: i64| {
+                let body = serde_json::json!({
+                    "intent": intent,
+                    "mutation_id": mariner_core::PlaybackMutationId::new(),
+                    "base_revision": revision,
+                    "expected_viewer": current["viewer_id"]
+                });
+                app.clone()
+                    .oneshot(
+                        request(&sync)
+                            .method("PUT")
+                            .header("content-type", "application/json")
+                            .body(Body::from(body.to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+            };
+            let put = change("watched", 0).await;
+            assert_eq!(
+                put.status(),
+                if eligible {
+                    StatusCode::OK
+                } else {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                }
+            );
+            assert_eq!(initial["watched"]["eligible"], eligible);
+            if eligible {
+                assert_eq!(initial["watched"]["snapshot"], current);
+                let after = detail().await;
+                let snapshot = &after["watched"]["snapshot"];
+                assert_eq!(snapshot["revision"], 1);
+                assert_eq!(snapshot["state"]["completed"], true);
+                assert_eq!(snapshot["state"]["duration_seconds"], 0.0);
+                assert!(snapshot.get("launch_id").is_none());
+                assert_eq!(change("reset", 1).await.status(), StatusCode::OK);
+                let reset = detail().await;
+                assert_eq!(reset["watched"]["snapshot"]["revision"], 2);
+                assert!(reset["watched"]["snapshot"]["state"].is_null());
+            } else {
+                assert!(initial["watched"]["snapshot"].is_null());
+            }
+        }
     }
 
     #[tokio::test]

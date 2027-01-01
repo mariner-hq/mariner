@@ -79,6 +79,15 @@ pub enum PlaybackSyncRequest {
 impl TryFrom<PlaybackSyncRequest> for SyncRequest {
     type Error = ApiError;
     fn try_from(body: PlaybackSyncRequest) -> Result<Self, Self::Error> {
+        let manual = |mutation: &str,
+                      revision,
+                      build: fn(PlaybackMutationId, PlaybackRevision) -> SyncRequest|
+         -> Result<_, ApiError> {
+            Ok(build(
+                PlaybackMutationId::parse_str(mutation)?,
+                PlaybackRevision::new(revision)?,
+            ))
+        };
         Ok(match body {
             PlaybackSyncRequest::Progress {
                 launch_id,
@@ -118,18 +127,12 @@ impl TryFrom<PlaybackSyncRequest> for SyncRequest {
                 mutation_id,
                 base_revision,
                 ..
-            } => SyncRequest::Watched(
-                PlaybackMutationId::parse_str(&mutation_id)?,
-                PlaybackRevision::new(base_revision)?,
-            ),
+            } => manual(&mutation_id, base_revision, SyncRequest::Watched)?,
             PlaybackSyncRequest::Reset {
                 mutation_id,
                 base_revision,
                 ..
-            } => SyncRequest::Reset(
-                PlaybackMutationId::parse_str(&mutation_id)?,
-                PlaybackRevision::new(base_revision)?,
-            ),
+            } => manual(&mutation_id, base_revision, SyncRequest::Reset)?,
         })
     }
 }
@@ -243,7 +246,7 @@ pub async fn launch_playback_sync(
 /// reset on ordinary restart or download removal. Use a fresh mutation UUID per
 /// immutable request and retry with exactly the same payload. Probed duration wins;
 /// profile save and completion thresholds apply when received (defaults 5% and 95%).
-/// Use watched for explicit movie/episode completion and reset for unwatched.
+/// Use watched for present movie and TV library files, including standalone extras, and reset for unwatched.
 /// Both require the current revision and supersede earlier playback starts.
 /// Watched credits one transition, with zero seconds if duration is unknown.
 /// An identical last accepted mutation

@@ -153,7 +153,8 @@ impl PlaybackService {
             anchor,
             sample,
         } = checkpoint;
-        self.item_for_user(user, is_admin, item, restriction)
+        let media = self
+            .item_for_user(user, is_admin, item, restriction)
             .await?;
         // Check *after* observing the base: an already retired seat must not
         // adopt a replacement's revision. Any replacement after this point
@@ -173,7 +174,12 @@ impl PlaybackService {
             }
         } else {
             let Some(params) = self
-                .position_update(user, item, sample.position_seconds, sample.duration_seconds)
+                .position_update(
+                    user,
+                    &media,
+                    sample.position_seconds,
+                    sample.duration_seconds,
+                )
                 .await?
             else {
                 return Ok(Some(base));
@@ -261,11 +267,12 @@ impl PlaybackService {
         is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PositionUpdate, ServiceError> {
-        self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
+        let media = self
+            .item_for_user(&user_id, is_admin, &media_item_id, restriction)
             .await?;
 
         let Some(params) = self
-            .position_update(&user_id, &media_item_id, position_seconds, duration_seconds)
+            .position_update(&user_id, &media, position_seconds, duration_seconds)
             .await?
         else {
             return Ok(PositionUpdate::BelowFloor);
@@ -282,20 +289,40 @@ impl PlaybackService {
         Ok(PositionUpdate::Saved(state))
     }
 
+    /// Apply the technical-info freshness rules, including legacy summaries
+    /// which predate persisted probe verdicts.
+    async fn current_duration(&self, media: &MediaItem) -> Result<Option<f64>, ServiceError> {
+        use crate::services::probe_state::{ProbeStatus, effective_probe_status};
+        let Some(summary) =
+            technical_info::find_optional_by_media_item_id(&self.pool, media.id.clone()).await?
+        else {
+            return Ok(None);
+        };
+        let evidence =
+            mariner_db::models::probe_state::find_by_media_item_id(&self.pool, media.id.clone())
+                .await?;
+        let probe = effective_probe_status(
+            evidence.as_ref(),
+            media.mtime,
+            media.size,
+            true,
+            summary.updated_at >= media.mtime,
+        );
+        Ok(summary
+            .duration_seconds
+            .filter(|d| probe.status == ProbeStatus::Ok && d.is_finite() && *d > 0.0))
+    }
+
     async fn position_update(
         &self,
         user_id: &UserId,
-        media_item_id: &ItemId,
+        media: &MediaItem,
         position_seconds: f64,
         duration_seconds: f64,
     ) -> Result<Option<UpsertPlaybackState>, ServiceError> {
         // Prefer the probed duration and clamp the position to it, so a stale
         // client can never write position > duration.
-        let probed_duration =
-            technical_info::find_optional_by_media_item_id(&self.pool, media_item_id.clone())
-                .await?
-                .and_then(|t| t.duration_seconds)
-                .filter(|d| *d > 0.0);
+        let probed_duration = self.current_duration(media).await?;
         let effective_duration = probed_duration.unwrap_or(duration_seconds);
 
         if !effective_duration.is_finite() {
@@ -323,7 +350,7 @@ impl PlaybackService {
 
         Ok(Some(UpsertPlaybackState {
             user_id: user_id.clone(),
-            media_item_id: media_item_id.clone(),
+            media_item_id: media.id.clone(),
             position_seconds: position,
             duration_seconds: effective_duration,
             completion: CompletionUpdate::Set(completed),
@@ -445,7 +472,7 @@ impl PlaybackService {
             user_id.clone(),
             playback_state::ProgressFloor::from_percent(
                 Thresholds::for_viewer(&self.pool, &user_id).await?.minimum,
-            ),
+            )?,
             restriction,
         )
         .await?;
@@ -479,7 +506,7 @@ impl PlaybackService {
     ) -> Result<Vec<UpNextRecommendation>, ServiceError> {
         let floor = playback_state::ProgressFloor::from_percent(
             Thresholds::for_viewer(&self.pool, &user_id).await?.minimum,
-        );
+        )?;
         let rows =
             playback_state::find_up_next(&self.pool, user_id.clone(), floor, restriction).await?;
         if rows.is_empty() {
@@ -1366,6 +1393,99 @@ mod tests {
         assert_eq!(watching.len(), 1);
         assert_eq!(watching[0].media_item_id, item_id);
         assert_eq!(watching[0].position_seconds, 600.0);
+    }
+
+    #[tokio::test]
+    async fn watched_detail_is_viewer_scoped_and_excludes_missing_files() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let id = insert_movie_item(&ctx.handle, ctx.t, "partial").await;
+        service
+            .update_position(ctx.user_id.clone(), id.clone(), 50.0, 100.0, true, None)
+            .await
+            .unwrap();
+        let item = media_item::find_by_id(&ctx.pool, id.clone()).await.unwrap();
+        let current = service
+            .watched_detail(&ctx.user_id, &item)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.state.unwrap().position_seconds, 50.0);
+        let other = test_support::seed_user(&ctx.handle, "other", true).await;
+        let unseen = service
+            .watched_detail(&other.id, &item)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(unseen.state.is_none());
+        assert_eq!(unseen.revision, 0);
+        mark_missing(&ctx, &id).await;
+        let missing = media_item::find_by_id(&ctx.pool, id).await.unwrap();
+        assert!(
+            service
+                .watched_detail(&ctx.user_id, &missing)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_probe_never_credits_or_clamps_a_replaced_file() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item = insert_movie_item(&ctx.handle, ctx.t, "changed").await;
+        technical_info::store_probe_result(
+            &ctx.pool,
+            &ctx.handle,
+            item.clone(),
+            &mariner_media::probe::ProbedTechnicalInfo {
+                duration_seconds: Some(50.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        media_item::update_size_mtime(
+            &ctx.pool,
+            &ctx.handle,
+            &media_item::UpdateSizeMtime {
+                id: item.clone(),
+                size: 2_000,
+                mtime: ctx.t,
+            },
+        )
+        .await
+        .unwrap();
+        let watched = service
+            .reconcile(
+                ctx.user_id.clone(),
+                item.clone(),
+                true,
+                None,
+                Some(SyncRequest::Watched(
+                    crate::PlaybackMutationId::new(),
+                    PlaybackRevision::new(0).unwrap(),
+                )),
+            )
+            .await
+            .unwrap();
+        let PositionUpdate::Saved(progress) = service
+            .update_position(ctx.user_id, item, 60.0, 200.0, true, None)
+            .await
+            .unwrap()
+        else {
+            panic!("expected saved position")
+        };
+        assert_eq!(
+            (
+                watched.state.unwrap().duration_seconds,
+                progress.position_seconds,
+                progress.duration_seconds,
+                progress.completed
+            ),
+            (0.0, 60.0, 200.0, false)
+        );
     }
 
     #[tokio::test]
