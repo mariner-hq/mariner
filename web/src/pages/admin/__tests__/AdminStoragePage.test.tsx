@@ -84,7 +84,7 @@ beforeEach(() => {
 describe("AdminStoragePage", () => {
   it("renders the per-library usage, cache, data-dir, and downloads sections", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk(DOWNLOADS));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
     renderAdminStorage();
 
     expect(await screen.findByRole("heading", { name: strings.admin.storage.title })).toBeInTheDocument();
@@ -101,7 +101,7 @@ describe("AdminStoragePage", () => {
 
   it("shows the migration note instead of the old simulator", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk([]));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: [], offset: 0, limit: 20, has_more: false }));
     renderAdminStorage();
 
     expect(await screen.findByText(strings.admin.storageReal.migrationNote)).toBeInTheDocument();
@@ -111,7 +111,7 @@ describe("AdminStoragePage", () => {
 
   it("shows the data-dir free space and the missing count caption", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk([]));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: [], offset: 0, limit: 20, has_more: false }));
     renderAdminStorage();
 
     expect(await screen.findByText(`${strings.admin.storageReal.free}: ${formatBytes(40_000)}`)).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe("AdminStoragePage", () => {
 
   it("deletes an admin download through the endpoint", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk(DOWNLOADS));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
     downloadsDeleteMock.mockResolvedValue(apiOk(undefined));
     renderAdminStorage();
 
@@ -136,7 +136,7 @@ describe("AdminStoragePage", () => {
 
   it("badges downloads whose cache file is missing", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk([{ ...DOWNLOADS[0], file_exists: false }]));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: [{ ...DOWNLOADS[0], file_exists: false }], offset: 0, limit: 20, has_more: false }));
     renderAdminStorage();
 
     expect(await screen.findByText(strings.admin.storageReal.fileMissing)).toBeInTheDocument();
@@ -145,7 +145,7 @@ describe("AdminStoragePage", () => {
   it("shows Preparing, not File missing, while a copy is still being prepared", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
     downloadsGetMock.mockResolvedValue(
-      apiOk([
+      apiOk({ items: [
         {
           ...DOWNLOADS[0],
           ready: false,
@@ -153,7 +153,7 @@ describe("AdminStoragePage", () => {
           size: null,
           file_exists: false,
         },
-      ]),
+      ], offset: 0, limit: 20, has_more: false }),
     );
     renderAdminStorage();
 
@@ -165,7 +165,7 @@ describe("AdminStoragePage", () => {
 
   it("renders a never-expiring download as Never", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk([{ ...DOWNLOADS[0], expires_at: null }]));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: [{ ...DOWNLOADS[0], expires_at: null }], offset: 0, limit: 20, has_more: false }));
     renderAdminStorage();
 
     expect(await screen.findByText(strings.admin.storageReal.never)).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("AdminStoragePage", () => {
 
   it("surfaces a delete-download failure as an alert", async () => {
     storageGetMock.mockResolvedValue(apiOk(STORAGE));
-    downloadsGetMock.mockResolvedValue(apiOk(DOWNLOADS));
+    downloadsGetMock.mockResolvedValue(apiOk({ items: DOWNLOADS, offset: 0, limit: 20, has_more: false }));
     downloadsDeleteMock.mockResolvedValue({
       data: undefined,
       error: { code: "not_found", message: "download not found" },

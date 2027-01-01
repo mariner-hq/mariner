@@ -232,7 +232,7 @@ pub async fn search_by_title(
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     push_metadata_present_item(&mut builder);
-    builder.push(" ORDER BY mm.title LIMIT ");
+    builder.push(" ORDER BY mm.title, mi.id LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);

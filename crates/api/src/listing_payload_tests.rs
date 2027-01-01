@@ -579,7 +579,9 @@ async fn listing_endpoints_return_summaries_and_details_keep_collections() {
         Some(token),
     )
     .await;
-    let shows = shows.as_array().expect("shows array");
+    assert_eq!(shows["offset"], 0);
+    assert_eq!(shows["limit"], 20);
+    let shows = shows["items"].as_array().expect("show summaries");
     let show_summary = shows
         .iter()
         .find(|show| show["id"] == fixture.show_id.to_string())

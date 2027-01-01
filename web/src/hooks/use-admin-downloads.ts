@@ -1,16 +1,16 @@
+import { PAGE_SIZE } from "@/lib/list-page";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminDownloadKeys, downloadKeys, jobKeys, systemKeys } from "@/lib/query-keys";
 
-/** Every download across all users, expired included (admin Storage page). */
-export function useAdminDownloads() {
+/** One page across all users, expired downloads included (admin Storage). */
+export function useAdminDownloads(offset = 0) {
   return useQuery({
-    queryKey: adminDownloadKeys.all,
-    queryFn: async () => assertOk(await client.downloads.admin.list.get()),
+    queryKey: adminDownloadKeys.page(offset),
+    queryFn: async () => assertOk(await client.downloads.admin.list.get({ offset, limit: PAGE_SIZE })),
     // Admins watch this table while users start/finish downloads elsewhere; 30 s
-    // fits that, and the list is unbounded and stats each artifact, so a faster
-    // poll is not free.
+    // limits filesystem checks to the visible page.
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });

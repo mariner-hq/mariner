@@ -1,8 +1,7 @@
+import { rowId, usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { entryId } from "@/lib/library-item";
 import {
-  keepPreviousData,
-  useInfiniteQuery,
   useQuery,
-  type UseInfiniteQueryResult,
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
@@ -45,23 +44,23 @@ export function useGuestLibraryItems(
   token: string,
   libraryId: string | null,
   q: string,
-): UseInfiniteQueryResult<
-  { pages: PaginatedLibraryItemsResponse[]; pageParams: number[] },
-  unknown
-> {
-  return useInfiniteQuery({
+  visit?: string,
+) {
+  return usePaginatedQuery<PaginatedLibraryItemsResponse["items"][number]>({
+    identity: entryId,
+    visit,
     queryKey: guestKeys.libraryItems(token, libraryId ?? "", q),
-    queryFn: async ({ pageParam }) => {
+    queryFn: async (offset, _cursor, signal) => {
       const page = assertOk(
         await client.share.items.get(token, {
-          offset: pageParam,
+          offset,
           limit: GUEST_PAGE_SIZE,
           ...(libraryId ? { library_id: libraryId } : {}),
           ...(q ? { q } : {}),
-        }),
+        }, { signal }),
       );
       return {
-        ...page,
+        total: page.total, offset: page.offset,
         items: page.items.map((entry) =>
           entry.kind === "tv"
             ? { ...entry, show: withGuestArt(token, entry.show) }
@@ -69,14 +68,7 @@ export function useGuestLibraryItems(
         ),
       };
     },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
-      return loaded < lastPage.total ? loaded : undefined;
-    },
-    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0,
-    placeholderData: keepPreviousData,
   });
 }
 
@@ -115,26 +107,20 @@ export function useGuestShow(
 export function useGuestSeasonItems(
   token: string,
   seasonId: string,
-): UseInfiniteQueryResult<{ pages: PaginatedItemsResponse[]; pageParams: number[] }, unknown> {
-  return useInfiniteQuery({
+) {
+  return usePaginatedQuery<PaginatedItemsResponse["items"][number]>({
+    identity: rowId,
     queryKey: guestKeys.seasonItems(token, seasonId),
-    queryFn: async ({ pageParam }) => {
+    queryFn: async (offset, _cursor, signal) => {
       const page = assertOk(
         await client.share.seasons.items.get(token, seasonId, {
-          offset: pageParam,
+          offset,
           limit: GUEST_PAGE_SIZE,
-        }),
+        }, { signal }),
       );
-      return { ...page, items: page.items.map((item) => withGuestArt(token, item)) };
+      return { total: page.total, offset: page.offset, items: page.items.map((item) => withGuestArt(token, item)) };
     },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((count, page) => count + page.items.length, 0);
-      return loaded < lastPage.total ? loaded : undefined;
-    },
-    ...GUEST_QUERY_OPTIONS,
     enabled: token.length > 0 && seasonId.length > 0,
-    placeholderData: keepPreviousData,
   });
 }
 

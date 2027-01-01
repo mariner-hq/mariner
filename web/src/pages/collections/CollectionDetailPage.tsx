@@ -1,3 +1,4 @@
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { COLLECTIONS_DEFAULT_SEARCH } from "@/pages/collections/collection-sort";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -21,6 +22,7 @@ import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
 /** Collection detail: item/show grid with per-card remove and delete. Episodes collapse into their show. */
 export function CollectionDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/collections/$id" });
+  const visit = useListingVisit();
   const search = useSearch({ from: "/auth-guard/shell/collections/$id" });
   const { sort, view } = search;
   const filters = filterParams(search);
@@ -29,13 +31,13 @@ export function CollectionDetailPage() {
   const {
     items,
     total,
-    hasMore,
-    loadMore,
+    showFooter,
+    loadMore, recovery,
     isLoading,
     isFetching,
     isError: itemsError,
     refetch: refetchItems,
-  } = useBrowseEntries({ kind: "collection", id }, sort, filters);
+  } = useBrowseEntries({ kind: "collection", id }, sort, filters, visit);
   const removeFromCollection = useRemoveFromCollection();
   const deleteCollection = useDeleteCollection();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -43,6 +45,7 @@ export function CollectionDetailPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
+      state: next.view ? { listingVisit: visit } : {},
       to: "/collections/$id",
       params: { id },
       search: { sort: merged.sort, view: merged.view, ...merged.filters },
@@ -167,9 +170,9 @@ export function CollectionDetailPage() {
           />
         ))}
 
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

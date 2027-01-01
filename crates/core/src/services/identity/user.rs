@@ -18,6 +18,13 @@ use mariner_db::models::user_library;
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
+/// One account in the admin directory, independent of session pagination.
+pub struct UserListing {
+    pub user: User,
+    pub profile: Profile,
+    pub last_seen_at: Option<i64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserService {
     pool: SqlitePool,
@@ -364,8 +371,20 @@ impl UserService {
         Ok(user::find_all(&self.pool).await?)
     }
 
-    /// Every account with its profile for the admin list; the two scans are
-    /// joined here so the handler makes one service call.
+    pub async fn admin_directory(&self) -> Result<Vec<UserListing>, ServiceError> {
+        let accounts = self.list_users_with_profiles().await?;
+        let activity = session::last_active_by_user(&self.pool).await?;
+        Ok(accounts
+            .into_iter()
+            .map(|(user, profile)| UserListing {
+                last_seen_at: activity.get(&user.id).copied(),
+                user,
+                profile,
+            })
+            .collect())
+    }
+
+    /// Every account paired with its profile in two scans.
     pub async fn list_users_with_profiles(&self) -> Result<Vec<(User, Profile)>, ServiceError> {
         let users = user::find_all(&self.pool).await?;
         let profiles = profile::find_all(&self.pool).await?;

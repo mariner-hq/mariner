@@ -213,7 +213,7 @@ impl EnrichmentService {
         Ok(rows)
     }
 
-    /// One page of the unified pending list. `limit == 0` returns every row.
+    /// One bounded page. Bulk jobs select targets independently of the UI.
     pub async fn pending_page(
         &self,
         filter: PendingMetadataFilter,
@@ -221,15 +221,12 @@ impl EnrichmentService {
         limit: u64,
     ) -> Result<PendingEnrichmentPage, EnrichmentError> {
         let total = pending_metadata::count(self.pool(), &filter).await?;
-        let limit_i = if limit == 0 { 0 } else { limit.min(200) as i64 };
-        let offset = if limit == 0 {
-            0
-        } else {
-            page.saturating_sub(1)
-                .saturating_mul(limit)
-                .min(i64::MAX as u64) as i64
-        };
-        let rows = pending_metadata::list(self.pool(), &filter, limit_i, offset).await?;
+        let limit = limit.clamp(1, crate::PageWindow::MAX_LIMIT as u64);
+        let offset = page
+            .saturating_sub(1)
+            .saturating_mul(limit)
+            .min(i64::MAX as u64) as i64;
+        let rows = pending_metadata::list(self.pool(), &filter, limit as i64, offset).await?;
         Ok(PendingEnrichmentPage {
             total,
             page,

@@ -33,13 +33,17 @@ pub async fn find_all_visible(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
+    page: mariner_types::PageWindow,
 ) -> Result<Vec<Artist>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT a.id, a.name, a.provider_id, a.provider, a.created_at, a.updated_at \
          FROM artists a WHERE ",
     );
     push_visible_track_exists(&mut builder, restriction, allowed, "a.id");
-    builder.push(" ORDER BY a.name");
+    builder
+        .push(" ORDER BY a.name, a.id LIMIT ")
+        .push_bind(page.fetch_limit());
+    builder.push(" OFFSET ").push_bind(page.offset());
 
     builder
         .build_query_as::<Artist>()

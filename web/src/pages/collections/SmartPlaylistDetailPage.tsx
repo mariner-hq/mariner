@@ -35,7 +35,7 @@ export function SmartPlaylistDetailPage() {
   const { view } = search;
   const navigate = useNavigate();
   const { data: playlist, isPending } = useSmartPlaylist(id);
-  const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
+  const { items, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } = useSmartPlaylistItems(id);
   const deletePlaylist = useDeleteSmartPlaylist();
   const [deleteOpen, setDeleteOpen] = useState(false);
   // Stored rules carry ids; the summary reads names.
@@ -59,7 +59,7 @@ export function SmartPlaylistDetailPage() {
     void navigate({ to: route.to, params: { id: route.id } });
   }
 
-  const contentLoading = items.length === 0 && (isLoading || isFetching || total > 0);
+  const contentLoading = items.length === 0 && (isLoading || isFetching);
 
   // Only the playlist record loads as a whole page; re-evaluating after a view
   // change stays inside the content area.
@@ -153,9 +153,9 @@ export function SmartPlaylistDetailPage() {
           <LibraryGrid entries={items} view={view} onSelect={goToEntry} />
         ))}
 
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
 

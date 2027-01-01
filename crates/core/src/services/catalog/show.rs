@@ -80,46 +80,15 @@ impl ShowService {
         Self { pool }
     }
 
-    /// List shows ordered by title, optionally filtered to one library. `limit`
-    /// caps before processing; `allowed` restricts a standard user to granted
-    /// libraries.
+    /// One viewer-scoped page of presentable series in title order.
     pub async fn list_shows(
         &self,
         library_id: Option<LibraryId>,
-        limit: Option<i64>,
+        page: crate::PageWindow,
         allowed: Option<&[LibraryId]>,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<Vec<TvShow>, ServiceError> {
-        let shows = match library_id {
-            Some(lib) => {
-                let shows = tv_show::find_by_library_id(&self.pool, lib).await?;
-                let ids: Vec<_> = shows.iter().map(|show| show.id.clone()).collect();
-                let presentable = tv_show::presentable_show_ids(&self.pool, &ids).await?;
-                shows
-                    .into_iter()
-                    .filter(|show| presentable.contains(&show.id))
-                    .collect()
-            }
-            None => {
-                // Push the cap into SQL when admin-only; grant filtering needs the
-                // full list first, then a truncate afterwards.
-                let shows = match (allowed, limit) {
-                    (None, Some(limit)) => tv_show::find_all_limited(&self.pool, limit).await?,
-                    _ => tv_show::find_all(&self.pool).await?,
-                };
-                match allowed {
-                    Some(allowed) if !allowed.is_empty() => shows
-                        .into_iter()
-                        .filter(|s| allowed.iter().any(|id| id == &s.library_id))
-                        .collect(),
-                    Some(_) => Vec::new(), // a standard user with no grants sees nothing
-                    None => shows,
-                }
-            }
-        };
-        match limit {
-            Some(limit) if (limit as usize) < shows.len() => Ok(shows[..limit as usize].to_vec()),
-            _ => Ok(shows),
-        }
+        Ok(tv_show::find_page(&self.pool, library_id, allowed, restriction, page).await?)
     }
 
     /// Batch load localized show translations for listing DTO selection.

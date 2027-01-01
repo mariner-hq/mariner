@@ -45,7 +45,7 @@ struct ListRunsQuery {
         ("status" = Option<String>, Query, description = "queued | running | succeeded | failed | cancelled"),
         ("kind" = Option<String>, Query, description = "Catalog kind, e.g. download_transcode"),
         ("owner_user_id" = Option<String>, Query, description = "Owning user id"),
-        ("limit" = Option<i64>, Query, description = "Page size (default 50, max 200)"),
+        ("limit" = Option<i64>, Query, description = "Page size (default 20, max 100)"),
         ("offset" = Option<i64>, Query, description = "Page offset"),
     ),
     responses(
@@ -77,12 +77,17 @@ async fn list_jobs(
             "kind must be at most 64 characters".to_owned(),
         ));
     }
+    let (offset, limit) =
+        crate::routes::pagination::clamp_pagination(crate::routes::pagination::PaginationParams {
+            offset: query.offset,
+            limit: query.limit,
+        });
     let filter = JobFilter {
         status,
         kind: query.kind,
         owner_user_id,
-        limit: query.limit.unwrap_or(50).clamp(1, 200),
-        offset: query.offset.unwrap_or(0).max(0),
+        limit,
+        offset,
     };
     let (jobs, total) = service.list(filter).await?;
     Ok(Json(JobListResponse::new(
@@ -165,9 +170,12 @@ async fn list_job_runs(
     let job_id = JobId::parse_str(&id)?;
     // Cheap existence probe so a missing job is a 404, not an empty list.
     service.get(&job_id).await?;
-    let runs = service
-        .runs(&job_id, query.limit.unwrap_or(20).clamp(1, 200))
-        .await?;
+    let (_, limit) =
+        crate::routes::pagination::clamp_pagination(crate::routes::pagination::PaginationParams {
+            offset: None,
+            limit: query.limit,
+        });
+    let runs = service.runs(&job_id, limit).await?;
     Ok(Json(runs.iter().map(JobRunResponse::from_run).collect()))
 }
 

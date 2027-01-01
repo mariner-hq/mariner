@@ -115,6 +115,12 @@ export const deStrings: LocaleBundle = {
     footerPrivacy: "Datenschutzerklärung",
     footerSupport: "Unterstützung",
   },
+  pagination: {
+    pageInterrupted: "Laden unterbrochen. Versuche es erneut.",
+    loadMore: "Mehr laden",
+    prevPage: "Zurück",
+    nextPage: "Weiter",
+  },
   common: {
     closeDialog: "Dialog schließen",
     back: "Zurück",
@@ -448,7 +454,6 @@ export const deStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "Noch keine Mediatheken",
     emptyNoLibrariesBody:
       "Sobald der Serverbesitzer dir Zugriff auf eine Mediathek gewährt, erscheinen deine Medien hier.",
-    loadMore: "Mehr laden",
     shows: (n: number) => `${n} ${n === 1 ? "Serie" : "Serien"}`,
   },
   browse: {

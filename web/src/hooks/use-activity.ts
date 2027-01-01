@@ -7,13 +7,12 @@ import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { type ActivityEntry, type ActivityKind } from "@/lib/mock";
 import { activityKeys } from "@/lib/query-keys";
+import { PAGE_SIZE } from "@/lib/list-page";
 import type { components } from "@/types/api";
 
 type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 
 export type { ActivityEntry } from "@/lib/mock";
-
-const ACTIVITY_FEED_PAGE_SIZE = 50;
 
 /** Stable empty default so consumers always get a real array (they deref
  *  `.length` / `.slice` directly). */
@@ -54,14 +53,14 @@ function toActivityEntry(entry: ActivityFeedEntryDto): ActivityEntry {
 
 /** The persisted activity feed mapped to display entries; read state stays in the
  *  query cache, owned by `useActivityEntries`. */
-export function useActivityFeed() {
+export function useActivityFeed(page = 1) {
   return useQuery({
-    queryKey: activityKeys.feed,
+    queryKey: activityKeys.feed(page),
     queryFn: async () => {
       const feed = assertOk(
-        await client.events.activity_feed.get({ per_page: ACTIVITY_FEED_PAGE_SIZE }),
+        await client.events.activity_feed.get({ page: page - 1, per_page: PAGE_SIZE }),
       );
-      return feed.items.map(toActivityEntry);
+      return { entries: feed.items.map(toActivityEntry), hasMore: page * PAGE_SIZE < feed.total };
     },
   });
 }
@@ -110,17 +109,17 @@ export function useRecentActivity(limit = 5, options?: { refetchInterval?: numbe
  * `useQueryCacheData` rather than `useQuery` because the observer doesn't
  * re-render on direct cache writes in this stack.
  */
-export function useActivityEntries() {
+export function useActivityEntries(page = 1) {
   const queryClient = useQueryClient();
-  const { data: feed } = useActivityFeed();
-  const cached = useQueryCacheData<ActivityEntry[]>(activityKeys.feed);
-  const entries = cached ?? feed ?? EMPTY_FEED;
+  const { data: feed, isLoading, isError, refetch } = useActivityFeed(page);
+  const cached = useQueryCacheData<typeof feed>(activityKeys.feed(page));
+  const entries = cached?.entries ?? feed?.entries ?? EMPTY_FEED;
 
   const markAllRead = useCallback(() => {
-    queryClient.setQueryData<ActivityEntry[]>(activityKeys.feed, (current) =>
-      (current ?? []).map((entry) => (entry.unread ? { ...entry, unread: false } : entry)),
+    queryClient.setQueryData<typeof feed>(activityKeys.feed(page), (current) =>
+      current && { ...current, entries: current.entries.map((entry) => (entry.unread ? { ...entry, unread: false } : entry)) },
     );
-  }, [queryClient]);
+  }, [queryClient, page]);
 
-  return { entries, markAllRead };
+  return { entries, markAllRead, isLoading, isError, refetch, hasMore: feed?.hasMore ?? false };
 }

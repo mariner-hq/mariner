@@ -1,3 +1,4 @@
+import { PAGE_SIZE } from "@/lib/list-page";
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertSuccess, assertOk } from "@/lib/api";
@@ -5,18 +6,17 @@ import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { sessionKeys } from "@/lib/query-keys";
 
-/** Every session (expired included) with its owning user — the admin Devices
- *  page. Live-updates on `session.revoked` (an Admin-audience event) and on
- *  every SSE (re)connect; a standard user's list relies on its normal refetch. */
-export function useSessions() {
+/** One admin session page, expired sessions included. Refresh the series on
+ * revocation or SSE reconnect. */
+export function useSessions(offset = 0) {
   const queryClient = useQueryClient();
   const invalidate = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
   }, [queryClient]);
   useSseEvents(["session.revoked"], invalidate, invalidate);
   return useQuery({
-    queryKey: sessionKeys.all,
-    queryFn: async () => assertOk(await client.sessions.list.get()),
+    queryKey: sessionKeys.page(offset),
+    queryFn: async () => assertOk(await client.sessions.list.get({ offset, limit: PAGE_SIZE })),
   });
 }
 

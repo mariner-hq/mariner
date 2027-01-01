@@ -214,7 +214,7 @@ describe("PlayerPage", () => {
     const items = ["Dawn", "Dusk"].map((title) =>
       mockItem({ id: title, title, album_id: album.id, season_id: null, episode_number: null }),
     );
-    api("music.artists.getById.get").mockResolvedValue(apiOk({ artist, albums: [album] }));
+    api("music.artists.getById.get").mockResolvedValue(apiOk({ artist: { ...artist, album_count: 1 }, albums: [album], offset: 0 }));
     api("music.albums.getById.get").mockResolvedValue(apiOk({ artist, album }));
     api("music.albums.items.get").mockResolvedValue(apiOk({ items, total: 2, offset: 0 }));
     api("items.getById.get").mockImplementation(async (id: string) => apiOk(items.find((item) => item.id === id)));

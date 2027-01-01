@@ -774,7 +774,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all artists, ordered by name, each with its album count. */
+        /** List artists, ordered by name, each with its album count. */
         get: operations["list_artists"];
         put?: never;
         post?: never;
@@ -4293,6 +4293,8 @@ export interface components {
         ArtistDetailResponse: {
             albums: components["schemas"]["AlbumResponse"][];
             artist: components["schemas"]["ArtistResponse"];
+            /** Format: int64 */
+            offset: number;
         };
         /** @description A music artist as exposed over the API — includes album count for UI badges. */
         ArtistResponse: {
@@ -5724,6 +5726,11 @@ export interface components {
             failed: number;
             /** @description Failed (show, season) rows — the D-7 "surfaced for investigation" list. */
             failed_seasons: components["schemas"]["FailedMarkerAnalysisDto"][];
+            has_more: boolean;
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
             /**
              * Format: int64
              * @description Seasons waiting in the queue.
@@ -5973,6 +5980,241 @@ export interface components {
             override_value: string;
             /** Format: int64 */
             updated_at: number;
+        };
+        /** @description A bounded operational listing. No global count is needed for next/previous. */
+        PageResponse_AdminDownloadResponse: {
+            has_more: boolean;
+            items: {
+                container: string;
+                /** Format: int64 */
+                created_at: number;
+                device_id?: string | null;
+                device_label?: string | null;
+                /** Format: int64 */
+                estimated_bytes: number;
+                /**
+                 * Format: int64
+                 * @description `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+                 */
+                expires_at?: number | null;
+                file_exists: boolean;
+                id: string;
+                item_id: string;
+                ready: boolean;
+                /**
+                 * Format: int64
+                 * @description Artifact size once prepared (`None` while queued/preparing).
+                 */
+                size?: number | null;
+                /** @description `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`. */
+                status: string;
+                subtitle_track_id?: string | null;
+                tier_name: string;
+                title: string;
+                user_id: string;
+                username: string;
+                video_codec: string;
+            }[];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+        };
+        /** @description A bounded operational listing. No global count is needed for next/previous. */
+        PageResponse_AlbumResponse: {
+            has_more: boolean;
+            items: {
+                artist_id: string;
+                /** Format: int64 */
+                created_at: number;
+                id: string;
+                provider_id?: string | null;
+                title: string;
+                /** Format: int64 */
+                updated_at: number;
+                /** Format: int64 */
+                year?: number | null;
+            }[];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+        };
+        /** @description A bounded operational listing. No global count is needed for next/previous. */
+        PageResponse_ArtistResponse: {
+            has_more: boolean;
+            items: {
+                /** Format: int64 */
+                album_count: number;
+                /** Format: int64 */
+                created_at: number;
+                id: string;
+                name: string;
+                provider?: string | null;
+                provider_id?: string | null;
+                /** Format: int64 */
+                updated_at: number;
+            }[];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+        };
+        /** @description A bounded operational listing. No global count is needed for next/previous. */
+        PageResponse_DownloadResponse: {
+            has_more: boolean;
+            items: {
+                audio_codec: string;
+                container: string;
+                /** Format: int64 */
+                created_at: number;
+                /** @description Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`). */
+                delivered_mode: string;
+                /** @description The device that requested it (cosmetic snapshot). */
+                device_label?: string | null;
+                /** @description The preparation's failure reason, when it failed. */
+                error?: string | null;
+                /**
+                 * Format: int64
+                 * @description Admission estimate (also the reservation while unfinished).
+                 */
+                estimated_bytes: number;
+                /**
+                 * Format: int64
+                 * @description `None` means the copy never expires (`downloads.ttl_seconds = 0`).
+                 *     Sending `i64::MAX` would overflow JS `Date` in the web client.
+                 */
+                expires_at?: number | null;
+                /** Format: int64 */
+                file_size?: number | null;
+                /** @description Whether HDR/10-bit output was requested. */
+                hdr: boolean;
+                id: string;
+                job_id?: string | null;
+                media_item_id: string;
+                progress?: null | components["schemas"]["DownloadProgressResponse"];
+                /** Format: int64 */
+                ready_at?: number | null;
+                /** @description `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`. */
+                status: string;
+                subtitle_track_id?: string | null;
+                tier_name: string;
+                /** @description The media item's effective display title. */
+                title: string;
+                user_id: string;
+                video_codec: string;
+                /** @description `playback_active` when the preparation is parked behind playback. */
+                waiting_reason?: string | null;
+            }[];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+        };
+        /** @description A bounded operational listing. No global count is needed for next/previous. */
+        PageResponse_SessionResponse: {
+            has_more: boolean;
+            items: {
+                browser?: string | null;
+                /** Format: int64 */
+                created_at: number;
+                /** @description The device this session belongs to, when known. */
+                device_id?: string | null;
+                /** @description Auto-derived device label ("Chrome on macOS"); null when unrecognised. */
+                device_label?: string | null;
+                /** @description User-set device name, when the owner renamed it. */
+                device_name?: string | null;
+                display_name?: string | null;
+                /** Format: int64 */
+                expires_at: number;
+                /** @description Opaque session id — the key for `DELETE /sessions/{id}`. */
+                id: string;
+                /** @description True when this is the requesting admin's own session. */
+                is_current: boolean;
+                /**
+                 * Format: int64
+                 * @description Unix seconds of the session's last recorded activity.
+                 */
+                last_seen_at: number;
+                platform?: string | null;
+                user_id: string;
+                username: string;
+            }[];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+        };
+        /** @description A bounded operational listing. No global count is needed for next/previous. */
+        PageResponse_ShowSummaryResponse: {
+            has_more: boolean;
+            items: {
+                /**
+                 * Format: int64
+                 * @description Average episode runtime in minutes.
+                 */
+                average_runtime?: number | null;
+                /** @description Landscape artwork — the poster stays the universal fallback. */
+                backdrop_url?: string | null;
+                content_rating?: string | null;
+                /** Format: int64 */
+                created_at: number;
+                /**
+                 * Format: int64
+                 * @description First air date (unix seconds).
+                 */
+                first_aired?: number | null;
+                id: string;
+                /**
+                 * Format: int64
+                 * @description Last air date (unix seconds).
+                 */
+                last_aired?: number | null;
+                library_id: string;
+                /**
+                 * Format: double
+                 * @description Normalized Mariner attention score (0–100) aggregated across all sources.
+                 */
+                mariner_popularity?: number | null;
+                /**
+                 * Format: double
+                 * @description Normalized Mariner quality score (0–100) aggregated across all sources.
+                 */
+                mariner_score?: number | null;
+                /** @description True when any present episode still needs human review. */
+                needs_review: boolean;
+                /**
+                 * Format: int64
+                 * @description Next air date (unix seconds).
+                 */
+                next_aired?: number | null;
+                /** @description Country of origin. */
+                original_country?: string | null;
+                /** @description Original language (BCP 47-ish code, e.g. "en"). */
+                original_language?: string | null;
+                /** @description First broadcast network. */
+                original_network?: string | null;
+                overview?: string | null;
+                poster_url?: string | null;
+                provider?: string | null;
+                provider_id?: string | null;
+                /**
+                 * Format: double
+                 * @description Provider popularity/score signal.
+                 */
+                score?: number | null;
+                /** @description Broadcast status ("Ended", "Returning Series", …). */
+                status?: string | null;
+                title: string;
+                /** Format: int64 */
+                updated_at: number;
+                /** Format: int64 */
+                year?: number | null;
+            }[];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
         };
         /** @description Paginated wrapper for item lists. */
         PaginatedItemsResponse: {
@@ -7458,6 +7700,11 @@ export interface components {
             id: string;
             /** @description Whether this account has admin privileges. */
             is_admin: boolean;
+            /**
+             * Format: int64
+             * @description Most recent session activity, populated on the admin user list only.
+             */
+            last_seen_at?: number | null;
             /** @description The account's viewer profile — persona, avatar, and content ceiling. */
             profile: components["schemas"]["ProfileResponse"];
             /** Format: int64 */
@@ -7521,7 +7768,7 @@ export interface operations {
             query?: {
                 /** @description 0-based page number */
                 page?: number;
-                /** @description Page size, default 50, max 100 */
+                /** @description Page size, default 20, max 100 */
                 per_page?: number;
             };
             header?: never;
@@ -7552,7 +7799,12 @@ export interface operations {
     };
     list_admin_downloads: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7565,7 +7817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminDownloadResponse"][];
+                    "application/json": components["schemas"]["PageResponse_AdminDownloadResponse"];
                 };
             };
             /** @description Admin only */
@@ -7832,7 +8084,7 @@ export interface operations {
                 bucket?: string;
                 /** @description 1-based page (default 1) */
                 page?: number;
-                /** @description Page size (default 25, max 200); 0 = all */
+                /** @description Page size (default 20, max 100) */
                 limit?: number;
             };
             header?: never;
@@ -8017,7 +8269,7 @@ export interface operations {
                 kind?: string;
                 /** @description Owning user id */
                 owner_user_id?: string;
-                /** @description Page size (default 50, max 200) */
+                /** @description Page size (default 20, max 100) */
                 limit?: number;
                 /** @description Page offset */
                 offset?: number;
@@ -8569,7 +8821,7 @@ export interface operations {
                 type: string;
                 /** @description 1-based page number (default 1) */
                 page: number;
-                /** @description Rows per page, 1..=100 (default 25) */
+                /** @description Rows per page, 1..=100 (default 20) */
                 limit: number;
             };
             header?: never;
@@ -9582,7 +9834,12 @@ export interface operations {
     };
     list_artists: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9595,7 +9852,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ArtistResponse"][];
+                    "application/json": components["schemas"]["PageResponse_ArtistResponse"];
                 };
             };
             /** @description Internal server error */
@@ -9611,7 +9868,12 @@ export interface operations {
     };
     get_artist: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description Artist id */
@@ -9661,7 +9923,12 @@ export interface operations {
     };
     get_artist_albums: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description Artist id */
@@ -9677,7 +9944,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AlbumResponse"][];
+                    "application/json": components["schemas"]["PageResponse_AlbumResponse"];
                 };
             };
             /** @description Artist not found */
@@ -10903,7 +11170,12 @@ export interface operations {
     };
     list_downloads: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10916,7 +11188,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DownloadResponse"][];
+                    "application/json": components["schemas"]["PageResponse_DownloadResponse"];
                 };
             };
         };
@@ -14688,7 +14960,12 @@ export interface operations {
     };
     get_markers_status: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path: {
                 /** @description Library id */
@@ -15477,7 +15754,12 @@ export interface operations {
     };
     list_own_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15490,7 +15772,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionResponse"][];
+                    "application/json": components["schemas"]["PageResponse_SessionResponse"];
                 };
             };
             /** @description Authentication required */
@@ -16737,7 +17019,12 @@ export interface operations {
     };
     list_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16750,7 +17037,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionResponse"][];
+                    "application/json": components["schemas"]["PageResponse_SessionResponse"];
                 };
             };
             /** @description Authentication required */
@@ -18061,7 +18348,9 @@ export interface operations {
             query?: {
                 /** @description Restrict to shows in this library */
                 library_id?: string;
-                /** @description Maximum shows to return (1-100). Absent = every matching show */
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
                 limit?: number;
             };
             header?: never;
@@ -18076,7 +18365,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShowSummaryResponse"][];
+                    "application/json": components["schemas"]["PageResponse_ShowSummaryResponse"];
                 };
             };
             /** @description Internal server error */

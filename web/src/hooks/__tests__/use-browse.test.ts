@@ -42,7 +42,7 @@ describe("useBrowseEntries", () => {
       sorts: ["rating_desc", "title_asc"],
       offset: 0,
       limit: 24,
-    });
+    }, { signal: expect.any(AbortSignal) });
     expect(entryId(result.current.items[0])).toBe("a");
     expect(result.current.total).toBe(1);
     expect(result.current.hasMore).toBe(false);
@@ -123,6 +123,23 @@ describe("useBrowseEntries", () => {
 });
 
 describe("useBrowseFavorites", () => {
+  it("uses the supplied cursor and drops a shortened favorites tail", async () => {
+    const first = { ...PAGE, items: [makeItem({ id: "a" }), makeItem({ id: "b" })], total: 4, next_cursor: "after-b" };
+    const last = { ...PAGE, items: [makeItem({ id: "c" }), makeItem({ id: "d" })], total: 4 };
+    favoritesMock.mockResolvedValueOnce(apiOk(first)).mockResolvedValueOnce(apiOk(last))
+      .mockResolvedValueOnce(apiOk({ ...first, total: 3 }))
+      .mockResolvedValueOnce(apiOk({ ...last, total: 3, items: last.items.slice(0, 1) }));
+    const { result } = renderHookWithProvider(() => useBrowseFavorites("added_desc", {}));
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.items).toHaveLength(4));
+    expect(favoritesMock.mock.calls[1][0]).toMatchObject({ cursor: "after-b" });
+    expect(favoritesMock.mock.calls[1][0]).not.toHaveProperty("offset");
+    await act(async () => { await result.current.refetch(); });
+    await waitFor(() => expect(result.current.items.map((row) => row.id)).toEqual(["a", "b", "c"]));
+    expect(result.current.hasMore).toBe(false);
+  });
+
   it("posts to the flat favorites endpoint", async () => {
     favoritesMock.mockResolvedValue(
       apiOk({ limit: 24, offset: 0, total: 1, items: [makeItem({ id: "fav" })] }),
@@ -139,7 +156,7 @@ describe("useBrowseFavorites", () => {
       sorts: ["added_desc"],
       offset: 0,
       limit: 24,
-    });
+    }, { signal: expect.any(AbortSignal) });
     expect(result.current.items[0].id).toBe("fav");
   });
 });

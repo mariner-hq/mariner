@@ -123,6 +123,7 @@ pub async fn find_by_artist_id_visible(
     artist_id: ArtistId,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
+    page: mariner_types::PageWindow,
 ) -> Result<Vec<Album>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT al.id, al.artist_id, al.title, al.year, al.provider_id, \
@@ -132,7 +133,10 @@ pub async fn find_by_artist_id_visible(
     builder.push_bind(artist_id);
     builder.push(" AND ");
     push_visible_track_exists(&mut builder, restriction, allowed, "al.id");
-    builder.push(" ORDER BY al.year, al.title");
+    builder
+        .push(" ORDER BY al.year, al.title, al.id LIMIT ")
+        .push_bind(page.fetch_limit());
+    builder.push(" OFFSET ").push_bind(page.offset());
 
     builder
         .build_query_as::<Album>()

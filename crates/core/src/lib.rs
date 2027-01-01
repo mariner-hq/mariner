@@ -117,7 +117,6 @@ pub use mariner_media::trickplay::{
 };
 
 pub use config_store::TrickplayConfigOverrides;
-pub use mariner_types::TypeError;
 pub use mariner_types::subtitle::{burnable_bitmap_stream_index, is_burnable_bitmap};
 pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
@@ -130,6 +129,7 @@ pub use mariner_types::{
     SessionId, ShareTokenId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId,
     TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };
+pub use mariner_types::{PageWindow, TypeError};
 pub use mariner_types::{
     SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_hdr_transfer,
     is_high_bit_depth_pix_fmt, is_hlg_transfer, is_pq_transfer, is_supported_metadata_language,

@@ -34,8 +34,9 @@ impl MusicService {
         &self,
         restriction: Option<&ContentRestriction>,
         allowed: Option<&[LibraryId]>,
+        page: crate::PageWindow,
     ) -> Result<Vec<ArtistWithCount>, ServiceError> {
-        let artists = artist::find_all_visible(&self.pool, restriction, allowed).await?;
+        let artists = artist::find_all_visible(&self.pool, restriction, allowed, page).await?;
         let ids: Vec<ArtistId> = artists.iter().map(|a| a.id.clone()).collect();
         let counts =
             album::counts_by_artist_ids_visible(&self.pool, &ids, restriction, allowed).await?;
@@ -57,10 +58,32 @@ impl MusicService {
         id: ArtistId,
         restriction: Option<&ContentRestriction>,
         allowed: Option<&[LibraryId]>,
+        page: crate::PageWindow,
+    ) -> Result<(Artist, Vec<Album>, i64), ServiceError> {
+        let (artist, albums) = self.artist_albums(id, restriction, allowed, page).await?;
+        let counts = album::counts_by_artist_ids_visible(
+            &self.pool,
+            std::slice::from_ref(&artist.id),
+            restriction,
+            allowed,
+        )
+        .await?;
+        let total = counts.get(&artist.id).copied().unwrap_or(0);
+        Ok((artist, albums, total))
+    }
+
+    /// Validate visibility even beyond the last album, without counting every album.
+    pub async fn artist_albums(
+        &self,
+        id: ArtistId,
+        restriction: Option<&ContentRestriction>,
+        allowed: Option<&[LibraryId]>,
+        page: crate::PageWindow,
     ) -> Result<(Artist, Vec<Album>), ServiceError> {
         let artist =
             artist::find_by_id_visible(&self.pool, id.clone(), restriction, allowed).await?;
-        let albums = album::find_by_artist_id_visible(&self.pool, id, restriction, allowed).await?;
+        let albums =
+            album::find_by_artist_id_visible(&self.pool, id, restriction, allowed, page).await?;
         Ok((artist, albums))
     }
 

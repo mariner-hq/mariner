@@ -359,9 +359,13 @@ async fn failed_rows_expose_show_title_and_scope_by_library_and_status() {
     .await
     .expect("fail other show");
 
-    let rows = find_failed_by_library_id(&db.pool, tv.id.clone())
-        .await
-        .expect("failed rows");
+    let rows = find_failed_by_library_id(
+        &db.pool,
+        tv.id.clone(),
+        mariner_types::PageWindow::default(),
+    )
+    .await
+    .expect("failed rows");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].show_id, show_id);
     assert_eq!(rows[0].season_id, seasons[0]);
@@ -372,15 +376,17 @@ async fn failed_rows_expose_show_title_and_scope_by_library_and_status() {
     assert_eq!(rows[0].last_error.as_deref(), Some("extract failed"));
     assert!(rows[0].analyzed_at.is_some());
 
-    let other_rows = find_failed_by_library_id(&db.pool, other_tv.id)
-        .await
-        .expect("other library rows");
+    let other_rows =
+        find_failed_by_library_id(&db.pool, other_tv.id, mariner_types::PageWindow::default())
+            .await
+            .expect("other library rows");
     assert_eq!(other_rows.len(), 1);
     assert_eq!(other_rows[0].show_title, "Other Show");
 
-    let movie_rows = find_failed_by_library_id(&db.pool, movies.id)
-        .await
-        .expect("movie library rows");
+    let movie_rows =
+        find_failed_by_library_id(&db.pool, movies.id, mariner_types::PageWindow::default())
+            .await
+            .expect("movie library rows");
     assert!(movie_rows.is_empty());
 }
 
@@ -421,7 +427,7 @@ async fn failed_rows_are_ordered_newest_first() {
             .expect("set updated_at");
     }
 
-    let rows = find_failed_by_library_id(&db.pool, tv.id)
+    let rows = find_failed_by_library_id(&db.pool, tv.id, mariner_types::PageWindow::default())
         .await
         .expect("failed rows");
     let season_ids: Vec<SeasonId> = rows.into_iter().map(|row| row.season_id).collect();

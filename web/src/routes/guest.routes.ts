@@ -9,8 +9,13 @@ const GuestShowPage = lazyPage(() => import("@/pages/guest/GuestShowPage").then(
 const GuestSeasonPage = lazyPage(() => import("@/pages/guest/GuestSeasonPage").then((m) => ({ default: m.GuestSeasonPage })));
 const GuestPlayer = lazyPage(() => import("@/features/guest/GuestPlayer").then((m) => ({ default: m.GuestPlayer })));
 
+function guestSearch(search: Record<string, unknown>): { q?: string } {
+  return typeof search.q === "string" && search.q.length ? { q: search.q } : {};
+}
+
 export const guestShareRoute = createRoute({
   getParentRoute: () => rootRoute,
+  validateSearch: guestSearch,
   path: "/share/$token",
   component: GuestSharePage,
 });
@@ -18,6 +23,7 @@ export const guestShareRoute = createRoute({
 /** Server-scoped tokens browse one chosen library. */
 export const guestLibraryRoute = createRoute({
   getParentRoute: () => rootRoute,
+  validateSearch: guestSearch,
   path: "/share/$token/library/$libraryId",
   component: GuestLibraryPage,
 });

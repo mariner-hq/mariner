@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { listPageSearch } from "@/lib/list-page";
 import { createRoute } from "@tanstack/react-router";
 import { shellRoute } from "./layout.routes";
 import { isRequestFilter, type RequestFilter } from "@/lib/constants";
@@ -67,7 +69,11 @@ export const adminScanRoute = createRoute({
 export const adminStorageRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/storage",
-  component: AdminStoragePage,
+  validateSearch: listPageSearch,
+  component: function AdminStoragePageRoute() {
+    const { page } = adminStorageRoute.useSearch();
+    return createElement(AdminStoragePage, { page });
+  },
 });
 
 export const adminBackupRoute = createRoute({

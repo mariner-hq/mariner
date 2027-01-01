@@ -80,7 +80,7 @@ pub async fn browse_matches(
 }
 
 /// One page of browse matches plus its continuation cursor. With a cursor,
-/// each union branch is seeked past the last row and capped at `limit`, so
+/// each union branch is seeked past the last row and capped at `limit + 1`, so
 /// paging never materializes or sorts the whole union; otherwise plain
 /// `ORDER BY … LIMIT/OFFSET`.
 pub async fn browse_page(
@@ -102,7 +102,7 @@ pub async fn browse_page(
     builder.push(") ORDER BY ");
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
-    builder.push_bind(params.query.limit);
+    builder.push_bind(params.query.limit.saturating_add(1));
     // A cursor already skipped up to and including the previous page's last
     // row, so it takes precedence over the client's offset.
     builder.push(" OFFSET ");
@@ -179,13 +179,13 @@ pub async fn browse_favorite_page(
         builder.push(" ORDER BY ");
         push_branch_order_by(&mut builder, keyset.key);
         builder.push(" LIMIT ");
-        builder.push_bind(params.query.limit);
+        builder.push_bind(params.query.limit.saturating_add(1));
         builder.push(")");
     }
     builder.push(") ORDER BY ");
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
-    builder.push_bind(params.query.limit);
+    builder.push_bind(params.query.limit.saturating_add(1));
     builder.push(" OFFSET ");
     builder.push_bind(if keyset.is_some() {
         0
@@ -302,7 +302,7 @@ fn push_union(
     select_sorts: bool,
     keyset: Option<&KeysetPlan<'_>>,
 ) -> Result<(), ModelError> {
-    let branch_limit = keyset.map(|_| params.query.limit);
+    let branch_limit = keyset.map(|_| params.query.limit.saturating_add(1));
 
     // Items branch: non-episode media items.
     if branch_limit.is_some() {

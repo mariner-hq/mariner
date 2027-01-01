@@ -650,19 +650,25 @@ pub struct MarkerStatusResponse {
     pub failed: u64,
     /// Failed (show, season) rows — the D-7 "surfaced for investigation" list.
     pub failed_seasons: Vec<FailedMarkerAnalysisDto>,
+    pub offset: i64,
+    pub limit: i64,
+    pub has_more: bool,
 }
 
 impl MarkerStatusResponse {
     pub fn from_parts(
         status: &mariner_core::services::MarkerPoolStatus,
-        failed_seasons: Vec<FailedMarkerAnalysisDto>,
+        page: super::PageResponse<FailedMarkerAnalysisDto>,
     ) -> Self {
         Self {
             queue_depth: status.queue_depth,
             total_processed: status.total_processed,
             completed: status.completed,
             failed: status.failed,
-            failed_seasons,
+            failed_seasons: page.items,
+            offset: page.offset,
+            limit: page.limit,
+            has_more: page.has_more,
         }
     }
 }

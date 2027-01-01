@@ -4580,7 +4580,7 @@ async fn pending_page_lists_items_and_shows_with_filters() {
     let service = enrichment_service(db.pool.clone(), handle).await;
 
     let all = service
-        .pending_page(mariner_db::models::PendingMetadataFilter::default(), 1, 0)
+        .pending_page(mariner_db::models::PendingMetadataFilter::default(), 1, 20)
         .await
         .expect("pending page");
     assert_eq!(all.total, 2);

@@ -105,7 +105,7 @@ describe("PeopleListPage", () => {
 
     renderPeoplePage();
 
-    const loadMore = await screen.findByRole("button", { name: strings.library.loadMore });
+    const loadMore = await screen.findByRole("button", { name: strings.pagination.loadMore });
     fireEvent.click(loadMore);
 
     await vi.waitFor(() => {
@@ -120,7 +120,7 @@ describe("PeopleListPage", () => {
     renderPeoplePage();
 
     await screen.findByRole("heading", { name: strings.peopleList.title });
-    expect(screen.queryByRole("button", { name: strings.library.loadMore })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.pagination.loadMore })).not.toBeInTheDocument();
   });
   it("toggles a role filter into the request", async () => {
     peopleMock.mockResolvedValue(apiOk({ people: PEOPLE, total: PEOPLE.length, offset: 0, limit: 24 }));
@@ -133,6 +133,7 @@ describe("PeopleListPage", () => {
     await vi.waitFor(() => {
       expect(peopleMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ role: "actor", offset: 0 }),
+        { signal: expect.any(AbortSignal) },
       );
     });
   });

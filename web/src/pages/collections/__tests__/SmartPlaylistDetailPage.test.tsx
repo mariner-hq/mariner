@@ -160,7 +160,7 @@ describe("SmartPlaylistDetailPage", () => {
 
     renderSmartPlaylistDetailPage();
 
-    expect(await screen.findByRole("button", { name: strings.library.loadMore })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: strings.pagination.loadMore })).toBeInTheDocument();
   });
 
   it("deletes the playlist after confirmation", async () => {

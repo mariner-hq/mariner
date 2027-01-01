@@ -4,8 +4,10 @@
 use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{AuthUser, require_admin};
+use crate::routes::dto::PageResponse;
 use crate::routes::dto::SessionResponse;
-use axum::extract::{Path, State};
+use crate::routes::pagination::PaginationParams;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
@@ -30,8 +32,9 @@ pub fn router() -> Router<crate::AppState> {
     get,
     path = "/api/v1/sessions",
     tag = "sessions",
+    params(PaginationParams),
     responses(
-        (status = 200, description = "All sessions with owning user", body = Vec<SessionResponse>),
+        (status = 200, description = "All sessions with owning user", body = PageResponse<SessionResponse>),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
     )
@@ -39,17 +42,20 @@ pub fn router() -> Router<crate::AppState> {
 async fn list_sessions(
     State(service): State<AuthService>,
     auth: AuthUser,
-) -> Result<Json<Vec<SessionResponse>>, ApiError> {
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PageResponse<SessionResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
     require_admin(&auth)?;
 
-    let sessions = service.list_sessions().await?;
+    let sessions = service.list_sessions(page).await?;
     let current_session_id = auth.session_id;
-    Ok(Json(
+    Ok(Json(PageResponse::from_rows(
         sessions
             .iter()
             .map(|s| SessionResponse::from_session(s, &current_session_id))
             .collect(),
-    ))
+        page,
+    )))
 }
 
 /// Revoke every session except the caller's own — the settings page's
@@ -158,7 +164,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let sessions = body.as_array().unwrap();
+        let sessions = body["items"].as_array().unwrap();
         assert_eq!(sessions.len(), 2);
         let mine = sessions
             .iter()
@@ -266,7 +272,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(
-            body.as_array().unwrap().len(),
+            body["items"].as_array().unwrap().len(),
             1,
             "only the caller's session remains"
         );

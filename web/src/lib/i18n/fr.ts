@@ -114,6 +114,12 @@ export const frStrings: LocaleBundle = {
     footerPrivacy: "Politique de confidentialité",
     footerSupport: "Assistance",
   },
+  pagination: {
+    pageInterrupted: "Chargement interrompu. Réessayez.",
+    loadMore: "Charger plus",
+    prevPage: "Précédent",
+    nextPage: "Suivant",
+  },
   common: {
     closeDialog: "Fermer la boîte de dialogue",
     back: "Retour",
@@ -447,7 +453,6 @@ export const frStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "Aucune bibliothèque pour l'instant",
     emptyNoLibrariesBody:
       "Lorsque le propriétaire du serveur vous accordera l'accès à une bibliothèque, vos médias apparaîtront ici.",
-    loadMore: "Charger plus",
     shows: (n: number) => `${n} ${n === 1 ? "série" : "séries"}`,
   },
   browse: {

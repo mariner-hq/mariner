@@ -80,7 +80,12 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
 ///
 /// Expired rows are included so the admin list can badge them; callers compare
 /// the opaque session id for `is_current`.
-pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelError> {
+pub async fn list_all(
+    pool: &SqlitePool,
+    page: mariner_types::PageWindow,
+) -> Result<Vec<SessionWithUser>, ModelError> {
+    let limit = page.fetch_limit();
+    let offset = page.offset();
     sqlx::query_as!(
         SessionWithUser,
         "SELECT s.id AS \"id!: SessionId\", \
@@ -97,7 +102,9 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelEr
                 s.expires_at AS \"expires_at!: i64\" \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          LEFT JOIN devices d ON d.id = s.device_id \
-         ORDER BY s.created_at DESC"
+         ORDER BY s.created_at DESC, s.id DESC LIMIT ?1 OFFSET ?2",
+        limit,
+        offset
     )
     .fetch_all(pool)
     .await
@@ -109,7 +116,10 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelEr
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: UserId,
+    page: mariner_types::PageWindow,
 ) -> Result<Vec<SessionWithUser>, ModelError> {
+    let limit = page.fetch_limit();
+    let offset = page.offset();
     sqlx::query_as!(
         SessionWithUser,
         "SELECT s.id AS \"id!: SessionId\", \
@@ -127,12 +137,27 @@ pub async fn list_for_user(
          FROM sessions s JOIN users u ON u.id = s.user_id \
          LEFT JOIN devices d ON d.id = s.device_id \
          WHERE s.user_id = ?1 \
-         ORDER BY s.created_at DESC",
-        user_id
+         ORDER BY s.created_at DESC, s.id DESC LIMIT ?2 OFFSET ?3",
+        user_id,
+        limit,
+        offset
     )
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
+}
+
+/// One timestamp per account, independent of the current session page.
+pub async fn last_active_by_user(
+    pool: &SqlitePool,
+) -> Result<std::collections::HashMap<UserId, i64>, ModelError> {
+    let rows = sqlx::query!(
+        "SELECT user_id AS \"user_id!: UserId\", MAX(last_seen_at) AS \"seen!: i64\" FROM sessions GROUP BY user_id"
+    ).fetch_all(pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.user_id, row.seen))
+        .collect())
 }
 
 /// The session with this opaque id — the admin revoke path.

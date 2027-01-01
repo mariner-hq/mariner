@@ -77,6 +77,7 @@ describe("GenrePage", () => {
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(browseListMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "genre", id: "g-1" } }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -92,7 +93,7 @@ describe("GenrePage", () => {
 
     renderGenrePage();
 
-    const loadMore = await screen.findByRole("button", { name: strings.library.loadMore });
+    const loadMore = await screen.findByRole("button", { name: strings.pagination.loadMore });
     fireEvent.click(loadMore);
 
     await vi.waitFor(() => {
@@ -100,6 +101,7 @@ describe("GenrePage", () => {
     });
     expect(browseListMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ offset: PAGE_SIZE }),
+      { signal: expect.any(AbortSignal) },
     );
     expect((await screen.findAllByText("Second Page Item")).length).toBeGreaterThan(0);
   });

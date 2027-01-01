@@ -6,7 +6,7 @@
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
 use crate::routes::dto::{
-    AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse,
+    AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse, PageResponse,
     PaginatedItemsResponse,
 };
 use crate::routes::pagination::{PaginationParams, clamp_pagination};
@@ -31,12 +31,13 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/albums/:id/items", get(get_album_items))
 }
 
-/// List all artists, ordered by name, each with its album count.
+/// List artists, ordered by name, each with its album count.
 #[utoipa::path(
     get,
     path = "/api/v1/artists",
+    params(PaginationParams),
     responses(
-        (status = 200, description = "List of artists with album counts", body = Vec<ArtistResponse>),
+        (status = 200, description = "List of artists with album counts", body = PageResponse<ArtistResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -44,7 +45,9 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn list_artists(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-) -> Result<Json<Vec<ArtistResponse>>, ApiError> {
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PageResponse<ArtistResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -56,20 +59,20 @@ pub async fn list_artists(
         .await?;
     let artists = state
         .music_service
-        .list_artists(restriction.as_ref(), allowed.as_deref())
+        .list_artists(restriction.as_ref(), allowed.as_deref(), page)
         .await?;
     let result = artists
         .iter()
         .map(|a| ArtistResponse::from_artist(&a.artist, a.album_count))
         .collect();
-    Ok(Json(result))
+    Ok(Json(PageResponse::from_rows(result, page)))
 }
 
 /// Get an artist with their albums.
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}",
-    params(("id" = String, Path, description = "Artist id")),
+    params(("id" = String, Path, description = "Artist id"), PaginationParams),
     responses(
         (status = 200, description = "Artist details with albums", body = ArtistDetailResponse),
         (status = 404, description = "Artist not found", body = ErrorBody),
@@ -81,8 +84,10 @@ pub async fn list_artists(
 pub async fn get_artist(
     State(state): State<crate::AppState>,
     auth: AuthUser,
+    Query(params): Query<PaginationParams>,
     Path(id): Path<String>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -92,18 +97,20 @@ pub async fn get_artist(
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
         .await?;
-    let (artist, albums) = state
+    let (artist, albums, total) = state
         .music_service
         .get_artist(
             ArtistId::parse_str(&id)?,
             restriction.as_ref(),
             allowed.as_deref(),
+            page,
         )
         .await?;
     Ok(Json(ArtistDetailResponse::from_artist_and_albums(
         &artist,
-        albums.len() as i64,
-        &albums,
+        total,
+        &albums[..albums.len().min(page.limit() as usize)],
+        page.offset(),
     )))
 }
 
@@ -111,9 +118,9 @@ pub async fn get_artist(
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}/albums",
-    params(("id" = String, Path, description = "Artist id")),
+    params(("id" = String, Path, description = "Artist id"), PaginationParams),
     responses(
-        (status = 200, description = "List of albums", body = Vec<AlbumResponse>),
+        (status = 200, description = "List of albums", body = PageResponse<AlbumResponse>),
         (status = 404, description = "Artist not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -123,8 +130,10 @@ pub async fn get_artist(
 pub async fn get_artist_albums(
     State(state): State<crate::AppState>,
     auth: AuthUser,
+    Query(params): Query<PaginationParams>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
+) -> Result<Json<PageResponse<AlbumResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -136,14 +145,15 @@ pub async fn get_artist_albums(
         .await?;
     let (_, albums) = state
         .music_service
-        .get_artist(
+        .artist_albums(
             ArtistId::parse_str(&id)?,
             restriction.as_ref(),
             allowed.as_deref(),
+            page,
         )
         .await?;
     let result = albums.iter().map(AlbumResponse::from_album).collect();
-    Ok(Json(result))
+    Ok(Json(PageResponse::from_rows(result, page)))
 }
 
 /// List every track by an artist (across albums), paginated as summary cards,
@@ -373,9 +383,9 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["name"], "Beethoven");
-        assert_eq!(body[0]["album_count"], 1);
+        assert_eq!(body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(body["items"][0]["name"], "Beethoven");
+        assert_eq!(body["items"][0]["album_count"], 1);
 
         let res = app
             .clone()
@@ -405,7 +415,7 @@ mod tests {
             .await
             .unwrap();
         let body = body_json(res).await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
+        assert_eq!(body["items"].as_array().unwrap().len(), 1);
 
         let res = app
             .clone()
@@ -503,7 +513,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(
-            body.as_array().unwrap().len(),
+            body["items"].as_array().unwrap().len(),
             0,
             "a viewer granted no music library sees an empty artist list"
         );

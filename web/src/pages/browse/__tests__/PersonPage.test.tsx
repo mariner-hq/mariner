@@ -84,6 +84,7 @@ describe("PersonPage", () => {
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(browseListMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "person", id: "person-1" } }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 

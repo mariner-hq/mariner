@@ -1,3 +1,5 @@
+import { PAGE_SIZE } from "@/lib/list-page";
+import { PageLinks } from "@/components/navigation/PageLinks";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Badge } from "@/components/ui/Badge";
@@ -22,13 +24,15 @@ import type { components } from "@/types/api";
 type AdminDownloadResponse = components["schemas"]["AdminDownloadResponse"];
 
 /** Storage dashboard: per-library bytes, cache usage, disk gauge, and the admin download list. */
-export function AdminStoragePage() {
+export function AdminStoragePage({ page = 1 }: { page?: number }) {
   const { data: storage, isPending, isError, refetch } = useSystemStorage();
   const {
-    data: downloads = [],
+    data: downloadPage,
+    isPending: loadingDownloads,
     isError: downloadsError,
     refetch: refetchDownloads,
-  } = useAdminDownloads();
+  } = useAdminDownloads((page - 1) * PAGE_SIZE);
+  const downloads = downloadPage?.items ?? [];
   const deleteDownload = useDeleteAdminDownload();
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminDownloadResponse | null>(null);
@@ -130,7 +134,7 @@ export function AdminStoragePage() {
 
       <section className="mt-6">
         <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.storageReal.downloads}</h2>
-        {downloadsError ? (
+        {loadingDownloads ? <p role="status">{strings.common.loading}</p> : downloadsError ? (
           <div className="mt-3 flex items-center gap-3 rounded-xl border border-outline-variant/30 bg-surface-container px-4 py-3">
             <span className="text-sm text-on-surface-variant">{strings.common.unknownError}</span>
             <Button variant="outline" size="sm" onClick={() => void refetchDownloads()}>
@@ -167,6 +171,7 @@ export function AdminStoragePage() {
             </TableBody>
           </Table>
         )}
+        <PageLinks to="/admin/storage" page={page} hasMore={downloadPage?.has_more ?? false} />
       </section>
 
       <ConfirmDialog

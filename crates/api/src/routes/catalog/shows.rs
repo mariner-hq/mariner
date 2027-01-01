@@ -6,8 +6,8 @@
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
-    EnrichmentAcceptedResponse, PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse,
-    ShowDetailResponse, ShowSummaryResponse,
+    EnrichmentAcceptedResponse, PageResponse, PaginatedItemsResponse, SeasonDetailResponse,
+    SeasonResponse, ShowDetailResponse, ShowSummaryResponse,
 };
 use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
@@ -30,7 +30,8 @@ use crate::error::ErrorBody;
 pub struct ShowsQuery {
     /// Restrict to shows belonging to this library.
     pub library_id: Option<String>,
-    /// Maximum shows to return (1-100). Absent = every matching show.
+    pub offset: Option<i64>,
+    /// Maximum shows to return (default 20, max 100).
     pub limit: Option<i64>,
 }
 
@@ -53,10 +54,10 @@ pub fn router() -> Router<crate::AppState> {
     path = "/api/v1/shows",
     params(
         ("library_id" = Option<String>, Query, description = "Restrict to shows in this library"),
-        ("limit" = Option<i64>, Query, description = "Maximum shows to return (1-100). Absent = every matching show"),
+        PaginationParams,
     ),
     responses(
-        (status = 200, description = "Show summary cards", body = Vec<ShowSummaryResponse>),
+        (status = 200, description = "Show summary cards", body = PageResponse<ShowSummaryResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -65,7 +66,16 @@ pub async fn list_shows(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(query): Query<ShowsQuery>,
-) -> Result<Json<Vec<ShowSummaryResponse>>, ApiError> {
+) -> Result<Json<PageResponse<ShowSummaryResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(PaginationParams {
+        offset: query.offset,
+        limit: query.limit,
+    });
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let library_id = query
         .library_id
         .as_deref()
@@ -89,13 +99,10 @@ pub async fn list_shows(
         .await?;
     let shows = state
         .show_service
-        .list_shows(
-            library_id,
-            query.limit.map(|l| l.clamp(1, 100)),
-            allowed.as_deref(),
-        )
+        .list_shows(library_id, page, allowed.as_deref(), restriction.as_ref())
         .await?;
-    show_cards(&state.show_service, &shows, &auth.ui_language).await
+    let Json(cards) = show_cards(&state.show_service, &shows, &auth.ui_language).await?;
+    Ok(Json(PageResponse::from_rows(cards, page)))
 }
 
 /// Up to twenty related series in relevance order, across visible libraries.
@@ -577,8 +584,8 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["title"], "The Show");
+        assert_eq!(body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(body["items"][0]["title"], "The Show");
 
         let res = app
             .clone()

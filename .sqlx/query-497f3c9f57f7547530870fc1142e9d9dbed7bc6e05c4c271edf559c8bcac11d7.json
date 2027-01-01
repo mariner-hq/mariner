@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.id AS \"id!: SessionId\", s.user_id AS \"user_id!: UserId\", u.username AS \"username!: String\", u.display_name AS \"display_name?: String\", s.device_id AS \"device_id?: DeviceId\", d.label AS \"device_label?: String\", d.name AS \"device_name?: String\", d.platform AS \"device_platform?: String\", d.browser AS \"device_browser?: String\", s.last_seen_at AS \"last_seen_at!: i64\", s.created_at AS \"created_at!: i64\", s.expires_at AS \"expires_at!: i64\" FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN devices d ON d.id = s.device_id ORDER BY s.created_at DESC",
+  "query": "SELECT s.id AS \"id!: SessionId\", s.user_id AS \"user_id!: UserId\", u.username AS \"username!: String\", u.display_name AS \"display_name?: String\", s.device_id AS \"device_id?: DeviceId\", d.label AS \"device_label?: String\", d.name AS \"device_name?: String\", d.platform AS \"device_platform?: String\", d.browser AS \"device_browser?: String\", s.last_seen_at AS \"last_seen_at!: i64\", s.created_at AS \"created_at!: i64\", s.expires_at AS \"expires_at!: i64\" FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN devices d ON d.id = s.device_id ORDER BY s.created_at DESC, s.id DESC LIMIT ?1 OFFSET ?2",
   "describe": {
     "columns": [
       {
@@ -137,7 +137,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 2
     },
     "nullable": [
       false,
@@ -154,5 +154,5 @@
       false
     ]
   },
-  "hash": "965057772c7051c25c9340052218084421fb6aeaf434a003cdb468b35b61f5cf"
+  "hash": "497f3c9f57f7547530870fc1142e9d9dbed7bc6e05c4c271edf559c8bcac11d7"
 }

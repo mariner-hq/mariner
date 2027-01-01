@@ -6,8 +6,7 @@ import type { BulkEnrichmentRequest, PendingFilter } from "../lib/media-health";
 
 export const PENDING_PAGE_SIZE = 25;
 
-/** One page of the unified pending list. The UI never asks for `limit=0`; that
- *  is the agent/bulk path. Keys live under `healthKeys` so the existing health
+/** One page of the unified pending list. Keys live under `healthKeys` so the existing health
  *  invalidation refreshes the table too. */
 export function usePendingEnrichmentPage(filter: PendingFilter, page: number) {
   return useQuery({

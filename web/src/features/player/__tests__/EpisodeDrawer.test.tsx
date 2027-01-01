@@ -151,7 +151,7 @@ it("moves keyboard focus to the first newly loaded episode on the final page", a
   open();
   await screen.findByText(strings.player.noEpisodes);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "s2" } });
-  const more = await screen.findByText(strings.library.loadMore);
+  const more = await screen.findByText(strings.pagination.loadMore);
   more.focus();
   fireEvent.click(more);
   expect(await screen.findByRole("button", { name: /Finale/ })).toHaveFocus();

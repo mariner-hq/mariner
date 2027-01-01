@@ -4,9 +4,11 @@ pub mod tickets;
 
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{AuthUser, require_admin};
+use crate::routes::dto::PageResponse;
 use crate::routes::dto::{AdminDownloadResponse, DownloadOptionsResponse, DownloadResponse};
+use crate::routes::pagination::PaginationParams;
 use crate::routes::serve::serve_file;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
@@ -270,19 +272,23 @@ async fn serve_download(
     get,
     path = "/api/v1/downloads",
     tag = "downloads",
+    params(PaginationParams),
     responses(
-        (status = 200, description = "The caller's downloads", body = Vec<DownloadResponse>),
+        (status = 200, description = "The caller's downloads", body = PageResponse<DownloadResponse>),
     )
 )]
 async fn list_downloads(
     State(service): State<DownloadService>,
     auth: AuthUser,
-) -> Result<Json<Vec<DownloadResponse>>, ApiError> {
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PageResponse<DownloadResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
     let views = service
         .list_for_user(
             auth.user.id.clone(),
             restriction(&auth).as_ref(),
             auth.is_admin(),
+            page,
         )
         .await?;
     let item_ids: Vec<ItemId> = views
@@ -290,7 +296,7 @@ async fn list_downloads(
         .map(|view| view.download.media_item_id.clone())
         .collect();
     let titles = service.titles_for_item_ids(&item_ids).await?;
-    Ok(Json(
+    Ok(Json(PageResponse::from_rows(
         views
             .iter()
             .map(|view| {
@@ -301,7 +307,8 @@ async fn list_downloads(
                 DownloadResponse::from_view(view, title)
             })
             .collect(),
-    ))
+        page,
+    )))
 }
 
 /// Cancel a queued/running preparation. Idempotent for terminal jobs.
@@ -472,17 +479,20 @@ async fn delete_download(
     get,
     path = "/api/v1/admin/downloads",
     tag = "downloads",
+    params(PaginationParams),
     responses(
-        (status = 200, description = "All downloads with owning user", body = Vec<AdminDownloadResponse>),
+        (status = 200, description = "All downloads with owning user", body = PageResponse<AdminDownloadResponse>),
         (status = 403, description = "Admin only", body = ErrorBody),
     )
 )]
 async fn list_admin_downloads(
     State(service): State<DownloadService>,
     auth: AuthUser,
-) -> Result<Json<Vec<AdminDownloadResponse>>, ApiError> {
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PageResponse<AdminDownloadResponse>>, ApiError> {
+    let page = mariner_core::PageWindow::from(params);
     require_admin(&auth)?;
-    let downloads = service.list_all_admin().await?;
+    let downloads = service.list_all_admin(page).await?;
     let paths: Vec<Option<std::path::PathBuf>> = downloads
         .iter()
         .map(|download| download.file_path.as_ref().map(std::path::PathBuf::from))
@@ -501,7 +511,7 @@ async fn list_admin_downloads(
         .map(|download| download.media_item_id.clone())
         .collect();
     let titles = service.titles_for_item_ids(&item_ids).await?;
-    Ok(Json(
+    Ok(Json(PageResponse::from_rows(
         downloads
             .iter()
             .zip(exists)
@@ -513,7 +523,8 @@ async fn list_admin_downloads(
                 AdminDownloadResponse::from_download(download, title, file_exists)
             })
             .collect(),
-    ))
+        page,
+    )))
 }
 
 /// Delete any download (owner check bypassed) and its artifact. Admin only.
@@ -892,7 +903,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let rows = body.as_array().expect("array");
+        let rows = body["items"].as_array().expect("array");
         assert_eq!(rows.len(), 1);
         assert!(
             rows[0]["expires_at"].is_null(),
@@ -924,7 +935,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let rows = body.as_array().expect("array");
+        let rows = body["items"].as_array().expect("array");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], download_id.to_string());
         assert_eq!(rows[0]["status"], "queued");

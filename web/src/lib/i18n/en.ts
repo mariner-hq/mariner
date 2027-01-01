@@ -104,6 +104,12 @@ export const enStrings = {
     footerPrivacy: "Privacy Policy",
     footerSupport: "Support",
   },
+  pagination: {
+    pageInterrupted: "Loading was interrupted. Try again.",
+    loadMore: "Load more",
+    prevPage: "Previous",
+    nextPage: "Next",
+  },
   common: {
     closeDialog: "Close dialog",
     back: "Back",
@@ -435,7 +441,6 @@ export const enStrings = {
     emptyAction: "Scan now",
     emptyNoLibrariesTitle: "No libraries yet",
     emptyNoLibrariesBody: "When the server owner grants you access to a library, your media will show up here.",
-    loadMore: "Load more",
     shows: (n: number) => `${n} shows`,
   },
   browse: {

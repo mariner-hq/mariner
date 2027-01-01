@@ -1,3 +1,4 @@
+import { PAGE_SIZE } from "@/lib/list-page";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk } from "@/lib/api";
@@ -82,7 +83,7 @@ function toDownloadRow(download: DownloadResponse): DownloadRow {
  *  every transition refetches the single `downloadKeys.all` entry, and a
  *  reconnect invalidates once to heal missed events. The 2 s/5 s refetch is a
  *  backstop for no-`EventSource` browsers and dropped streams. */
-export function useDownloads() {
+export function useDownloads(offset = 0) {
   const queryClient = useQueryClient();
   useSseEvents(
     ["download.updated"],
@@ -96,15 +97,15 @@ export function useDownloads() {
   );
 
   return useQuery({
-    queryKey: downloadKeys.all,
+    queryKey: downloadKeys.page(offset),
     queryFn: async () => {
-      const downloads = assertOk(await client.downloads.list.get({}));
-      return downloads.map(toDownloadRow);
+      const page = assertOk(await client.downloads.list.get({ offset, limit: PAGE_SIZE }));
+      return { ...page, items: page.items.map(toDownloadRow) };
     },
     // Fallback only — SSE carries progress live; polling lets a missed hint
     // (or another device's change) still converge.
     refetchInterval: (query) => {
-      const rows = query.state.data;
+      const rows = query.state.data?.items;
       const active = rows?.some(
         (row) => row.status === "queued" || row.status === "waiting" || row.status === "preparing",
       );

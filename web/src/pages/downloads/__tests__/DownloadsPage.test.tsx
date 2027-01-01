@@ -49,20 +49,20 @@ describe("DownloadsPage", () => {
   });
 
   it("renders the user's downloads from the API", async () => {
-    listMock.mockResolvedValue(apiOk([DOWNLOAD]));
+    listMock.mockResolvedValue(apiOk({ items: [DOWNLOAD], offset: 0, limit: 20, has_more: false }));
     renderWithProvider(<DownloadsPage />);
     expect(await screen.findByText("Example Title")).toBeInTheDocument();
     expect(screen.getByText(/1080p/)).toBeInTheDocument();
   });
 
   it("renders a ready row with no expiry as 'No expiry'", async () => {
-    listMock.mockResolvedValue(apiOk([{ ...DOWNLOAD, expires_at: null }]));
+    listMock.mockResolvedValue(apiOk({ items: [{ ...DOWNLOAD, expires_at: null }], offset: 0, limit: 20, has_more: false }));
     renderWithProvider(<DownloadsPage />);
     expect(await screen.findByText(/No expiry/)).toBeInTheDocument();
   });
 
   it("shows the empty state when there are no downloads", async () => {
-    listMock.mockResolvedValue(apiOk([]));
+    listMock.mockResolvedValue(apiOk({ items: [], offset: 0, limit: 20, has_more: false }));
     renderWithProvider(<DownloadsPage />);
     expect(await screen.findByText(strings.downloads.emptyTitle)).toBeInTheDocument();
   });

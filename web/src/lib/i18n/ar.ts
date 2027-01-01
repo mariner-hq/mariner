@@ -134,6 +134,12 @@ export const arStrings: LocaleBundle = {
     footerPrivacy: "سياسة الخصوصية",
     footerSupport: "الدعم",
   },
+  pagination: {
+    pageInterrupted: "توقف التحميل. حاول مرة أخرى.",
+    loadMore: "تحميل المزيد",
+    prevPage: "السابق",
+    nextPage: "التالي",
+  },
   common: {
     closeDialog: "إغلاق الحوار",
     back: "رجوع",
@@ -464,7 +470,6 @@ export const arStrings: LocaleBundle = {
     emptyNoLibrariesTitle: "لا توجد مكتبات بعد",
     emptyNoLibrariesBody:
       "عندما يمنحك مالك الخادم صلاحية الوصول إلى مكتبة، ستظهر وسائطك هنا.",
-    loadMore: "تحميل المزيد",
     shows: (n: number) =>
       pluralizeAr(n, "مسلسل واحد", "مسلسلان", "مسلسلات", "مسلسلًا", "مسلسل"),
   },

@@ -173,14 +173,36 @@ pub async fn find_active_by_user(
     pool: &SqlitePool,
     user_id: UserId,
     now: i64,
+    is_admin: bool,
+    restriction: Option<&mariner_types::ContentRestriction>,
+    page: mariner_types::PageWindow,
 ) -> Result<Vec<Download>, ModelError> {
+    use crate::models::media_metadata::{
+        push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
+    };
     let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
     query.push(DOWNLOAD_COLUMNS);
     query.push(" FROM downloads WHERE user_id = ");
     query.push_bind(user_id.to_string());
     query.push(" AND expires_at > ");
     query.push_bind(now);
-    query.push(" ORDER BY created_at DESC");
+    // Apply grants and both rating ceilings before LIMIT, including for the
+    // lookahead row. Hidden downloads must never affect page boundaries.
+    query.push(" AND EXISTS (SELECT 1 FROM media_items mi");
+    push_content_rating_join(&mut query, restriction, "mi.id");
+    if restriction.is_some() {
+        query.push(" LEFT JOIN tv_seasons ts ON ts.id = mi.season_id LEFT JOIN tv_shows sh ON sh.id = ts.show_id");
+    }
+    query.push(" WHERE mi.id = downloads.media_item_id");
+    if !is_admin {
+        query.push(" AND EXISTS (SELECT 1 FROM user_libraries ul WHERE ul.user_id = downloads.user_id AND ul.library_id = mi.library_id)");
+    }
+    push_content_rating_filter(&mut query, restriction);
+    push_content_rating_filter_on(&mut query, restriction, "sh.content_rating");
+    query.push(") ORDER BY created_at DESC, id DESC LIMIT ");
+    query.push_bind(page.fetch_limit());
+    query.push(" OFFSET ");
+    query.push_bind(page.offset());
     query
         .build_query_as::<Download>()
         .fetch_all(pool)
@@ -441,7 +463,12 @@ pub async fn find_by_user_id(
 }
 
 /// Every download with its owner's name — the admin view (expired included).
-pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelError> {
+pub async fn list_all(
+    pool: &SqlitePool,
+    page: mariner_types::PageWindow,
+) -> Result<Vec<DownloadWithUser>, ModelError> {
+    let limit = page.fetch_limit();
+    let offset = page.offset();
     sqlx::query_as!(
         DownloadWithUser,
         "SELECT d.id AS \"id!: DownloadId\", d.user_id AS \"user_id!: UserId\", \
@@ -471,7 +498,9 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelE
                 j.waiting_reason AS \"job_waiting_reason?: WaitingReason\" \
          FROM downloads d JOIN users u ON u.id = d.user_id \
          LEFT JOIN jobs j ON j.id = d.job_id \
-         ORDER BY d.created_at DESC"
+         ORDER BY d.created_at DESC, d.id DESC LIMIT ?1 OFFSET ?2",
+        limit,
+        offset
     )
     .fetch_all(pool)
     .await

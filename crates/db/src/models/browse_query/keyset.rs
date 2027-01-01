@@ -1,5 +1,5 @@
 //! Keyset pagination. Each union branch is seeked past the cursor and capped
-//! at one page, so the outer merge sorts at most two pages instead of the whole
+//! at one page plus a lookahead row, so the outer merge sorts a bounded
 //! union; multi-key and per-show aggregate sorts keep `OFFSET` pagination.
 
 use super::cursor::{BrowseCursor, CursorValue};
@@ -193,15 +193,19 @@ pub(super) async fn fetch_page_rows(
 
 /// Turn fetched rows into a page plus its continuation cursor.
 pub(super) fn build_page(
-    rows: Vec<(SearchMatch, Option<CursorValue>)>,
+    mut rows: Vec<(SearchMatch, Option<CursorValue>)>,
     sorts: &[SortKey],
     keyset_sort: Option<SortKey>,
     limit: i64,
 ) -> Result<BrowsePage, ModelError> {
-    // Only a full page can have a successor; and a non-finite REAL sort value
+    // A lookahead row proves a successor exists. A non-finite REAL sort value
     // cannot be represented in JSON, so such a page carries no cursor rather
     // than failing the request.
-    let next_cursor = match (keyset_sort, rows.len() as i64 == limit, rows.last()) {
+    let has_more = rows.len() as i64 > limit;
+    if has_more {
+        rows.pop();
+    }
+    let next_cursor = match (keyset_sort, has_more, rows.last()) {
         (Some(_), true, Some((last, value))) if cursor_value_is_encodable(value) => Some(
             BrowseCursor::new(
                 serialize_sort_keys(sorts),

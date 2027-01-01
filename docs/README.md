@@ -10,6 +10,7 @@ configuration, remote access, features, API reference, and roadmap.
 | Doc | Covers |
 |---|---|
 | [Architecture](architecture.md) | Crates, schema, ERD, data flows, config resolution, error mapping, repositories |
+| [Pagination](pagination.md) | List contracts, query bounds, continuation and web recovery |
 | [Testing](testing.md) | Nextest, Miri, criterion, coverage, and what runs on pull requests |
 | [Benchmarks](benchmarks.md) | Measured scan, playback, memory, and idle behavior against the targets |
 | [Chaos and failure injection](chaos.md) | The `mariner-chaos` scenario matrix and how to run it |

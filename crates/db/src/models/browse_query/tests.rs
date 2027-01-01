@@ -1254,6 +1254,7 @@ async fn walk_keyset(
             .await
             .expect("browse page");
         if page.matches.is_empty() {
+            assert!(collected.is_empty(), "a cursor must lead to another row");
             break;
         }
         assert!(page.matches.len() as i64 <= page_size);

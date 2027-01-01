@@ -17,6 +17,8 @@ pub mod language;
 pub mod markers;
 pub mod naming;
 mod normalize;
+mod page;
+pub use page::PageWindow;
 pub mod probe;
 pub mod providers;
 pub mod subtitle;

@@ -74,8 +74,10 @@ index|idx_scheduled_tasks_due|CREATE INDEX idx_scheduled_tasks_due ON scheduled_
 index|idx_scheduled_tasks_kind|CREATE INDEX idx_scheduled_tasks_kind ON scheduled_tasks ( kind )
 index|idx_scheduled_tasks_kind_global|CREATE UNIQUE INDEX idx_scheduled_tasks_kind_global ON scheduled_tasks ( kind ) WHERE subject IS NULL
 index|idx_scheduled_tasks_kind_subject|CREATE UNIQUE INDEX idx_scheduled_tasks_kind_subject ON scheduled_tasks ( kind , subject ) WHERE subject IS NOT NULL
+index|idx_sessions_created_id|CREATE INDEX idx_sessions_created_id ON sessions ( created_at DESC , id DESC )
 index|idx_sessions_device_id|CREATE INDEX idx_sessions_device_id ON sessions ( device_id )
 index|idx_sessions_expires_at|CREATE INDEX idx_sessions_expires_at ON sessions ( expires_at )
+index|idx_sessions_user_created_id|CREATE INDEX idx_sessions_user_created_id ON sessions ( user_id , created_at DESC , id DESC )
 index|idx_sessions_user_id|CREATE INDEX idx_sessions_user_id ON sessions ( user_id )
 index|idx_share_tokens_created_by|CREATE INDEX idx_share_tokens_created_by ON share_tokens ( created_by )
 index|idx_show_provider_episode_gaps_show_id|CREATE INDEX idx_show_provider_episode_gaps_show_id ON show_provider_episode_gaps ( show_id )

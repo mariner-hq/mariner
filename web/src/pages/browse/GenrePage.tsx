@@ -1,3 +1,4 @@
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -18,13 +19,14 @@ import { LibraryGrid } from "./components/LibraryGrid";
 
 export function GenrePage() {
   const { id } = useParams({ from: "/auth-guard/shell/genre/$id" });
+  const visit = useListingVisit();
   const search = useSearch({ from: "/auth-guard/shell/genre/$id" });
   const { sort, view } = search;
   const filters = filterParams(search);
   const navigate = useNavigate();
   const { data: genre, isLoading: genreLoading } = useGenre(id);
-  const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
-    useBrowseEntries({ kind: "genre", id }, sort, filters);
+  const { items, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } =
+    useBrowseEntries({ kind: "genre", id }, sort, filters, visit);
 
   // Ambient backdrop echoes the first tagged item with art (never blank while any poster exists).
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
@@ -32,6 +34,7 @@ export function GenrePage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
+      state: next.view ? { listingVisit: visit } : {},
       to: "/genre/$id",
       params: { id }, search: {
         sort: merged.sort,
@@ -114,9 +117,9 @@ export function GenrePage() {
           </div>
         ))}
 
-      {hasMore && !contentLoading && (
+      {showFooter && !contentLoading && (
         <div className="mt-8 flex justify-center">
-          <LoadMoreButton loading={isFetching} onLoadMore={loadMore} />
+          <LoadMoreButton recovery={recovery} loading={isFetching} onLoadMore={loadMore} />
         </div>
       )}
     </div>

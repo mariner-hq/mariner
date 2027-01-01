@@ -5,11 +5,13 @@
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
+use crate::routes::dto::PageResponse;
 use crate::routes::dto::{
     AnalyzeMarkersRequest, AnalyzeMarkersResponse, FailedMarkerAnalysisDto, MarkerStatusResponse,
     MarkersResponse, UpdateMarkersRequest,
 };
-use axum::extract::{Path, State};
+use crate::routes::pagination::PaginationParams;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -194,7 +196,7 @@ async fn update_markers(
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/{id}/markers-status",
-    params(("id" = String, Path, description = "Library id")),
+    params(("id" = String, Path, description = "Library id"), PaginationParams),
     responses(
         (status = 200, description = "Marker analysis status", body = MarkerStatusResponse),
         (status = 401, description = "Authentication required"),
@@ -210,6 +212,7 @@ async fn get_markers_status(
     State(analysis): State<Option<MarkerAnalysisService>>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(params): Query<PaginationParams>,
 ) -> Result<Json<MarkerStatusResponse>, ApiError> {
     // Admin-only diagnostic surface, same gate as the analyze trigger.
     require_admin(&auth)?;
@@ -218,15 +221,16 @@ async fn get_markers_status(
     let analysis = analysis.ok_or_else(|| {
         ApiError::ServiceUnavailable("marker analysis is not configured on this server".into())
     })?;
+    let page = mariner_core::PageWindow::from(params);
     let failed_seasons = analysis
-        .failed_by_library(library_id)
+        .failed_by_library(library_id, page)
         .await?
         .iter()
         .map(FailedMarkerAnalysisDto::from_row)
         .collect();
     Ok(Json(MarkerStatusResponse::from_parts(
         &analysis.status(),
-        failed_seasons,
+        PageResponse::from_rows(failed_seasons, page),
     )))
 }
 
@@ -839,6 +843,28 @@ mod tests {
         assert_eq!(failed[0]["show_title"], "Failing Show");
         assert_eq!(failed[0]["season_number"], 1);
         assert_eq!(failed[0]["last_error"], "ffmpeg failed");
+        assert_eq!(body["limit"], 20);
+        assert_eq!(body["has_more"], false);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/libraries/{}/markers-status?limit=999&offset=1",
+                        tv.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let page = body_json(res).await;
+        assert_eq!(page["failed_seasons"], serde_json::json!([]));
+        assert_eq!(page["limit"], 100);
+        assert_eq!(page["offset"], 1);
+        assert_eq!(page["has_more"], false);
 
         let res = app
             .oneshot(

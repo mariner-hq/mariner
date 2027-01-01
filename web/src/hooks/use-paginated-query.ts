@@ -1,100 +1,138 @@
-import { useEffect, useRef, useState } from "react";
-import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
+import { listingKey } from "@/lib/query-keys";
 
-/** One server-paginated page — every paginated browse endpoint exposes
- *  `{ items, total, offset }` (map `shows`/… onto `items` in the caller). */
-export interface PaginatedPage<TItem> {
-  items: TItem[];
-  total: number;
-  offset: number;
+export function rowId(row: { id: string }) {
+  return row.id;
 }
 
-/** Shared driver for the offset-paginated browse hooks: accumulates pages so
- *  "Load more" appends, and resets when `queryKey` changes. The append is
- *  guarded by the response's own offset so a stale page cannot land wrongly. */
-export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = PaginatedPage<TItem>>({
-  queryKey,
-  enabled,
-  pageSize,
-  queryFn,
-}: {
-  /** Fully identifies the page series — every param that changes the result set
-   *  must be part of it; the offset is appended internally. */
-  queryKey: QueryKey;
-  enabled: boolean;
-  pageSize: number;
-  queryFn: (offset: number) => Promise<TPage>;
-}) {
-  const [offset, setOffset] = useState(0);
-  const queryClient = useQueryClient();
-  // Seed the accumulator from cached page 0 so a remount with a warm cache
-  // skips the one-frame EMPTY grid; a genuinely empty series seeds `[]`. Stale
-  // cache is fine — the merge effect refetches offset 0 and replaces the list.
-  const [allItems, setAllItems] = useState<TItem[]>(() => {
-    const cached = queryClient.getQueryData<TPage>([...queryKey, 0]);
-    return cached && cached.offset === 0 ? cached.items : [];
-  });
+type PaginatedPage<T> = {
+  items: T[];
+  offset: number;
+  next_cursor?: string | null;
+} & ({ total: number } | { has_more: boolean });
 
-  const query = useQuery<TPage>({
-    queryKey: [...queryKey, offset] as const,
-    queryFn: async () => queryFn(offset),
-    enabled,
-    // Keep the previous page as `data` while the next fetches: TanStack Query v5
-    // drops it when the offset key changes, flipping `hasMore` and unmounting the
-    // grid to a skeleton (the jump-to-top on "Load more"). The merge below guards
-    // on the response offset, so the placeholder is never merged.
-    placeholderData: keepPreviousData,
-  });
+interface Boundary {
+  offset: number;
+  cursor?: string;
+}
 
-  // Reset the accumulator + offset when the page series changes. Compared by
-  // value: callers build fresh key arrays every render, so a reference compare
-  // would reset on every render and loop forever.
-  const resetKey = JSON.stringify(queryKey);
-  const prevKey = useRef<string>("");
-  useEffect(() => {
-    if (resetKey !== prevKey.current) {
-      setAllItems([]);
-      setOffset(0);
-      prevKey.current = resetKey;
+function nextBoundary<T>(
+  last: PaginatedPage<T>,
+  _: PaginatedPage<T>[],
+  current: Boundary,
+  history: Boundary[],
+): Boundary | undefined {
+  // Count server rows independently of deduplication and client-side filtering.
+  const offset = current.offset + last.items.length;
+  if (!last.items.length) return undefined;
+  // A fresh cursor proves there is a successor, even when overlapping rows
+  // under concurrent edits make the raw offset reach the old count early.
+  const cursor = last.next_cursor;
+  if (cursor && !history.some((boundary) => boundary.cursor === cursor)) {
+    return { offset, cursor };
+  }
+  const more = "has_more" in last ? last.has_more : offset < last.total;
+  return more ? { offset } : undefined;
+}
+
+/** Reuse the deduplication index only when TanStack preserves the whole prefix.
+ * A changed page, a shorter series or a new visibility predicate rebuilds it. */
+function createProjection<T>(identity: (item: T) => string, visible?: (item: T) => boolean) {
+  let previous: PaginatedPage<T>[] = [];
+  let seen = new Set<string>();
+  let items: T[] = [];
+  let unchanged = 0;
+  return (pages: PaginatedPage<T>[]) => {
+    if (!previous.every((batch, index) => batch === pages[index])) {
+      previous = [];
+      seen = new Set();
+      items = [];
+      unchanged = 0;
     }
-  }, [resetKey]);
+    const added: T[] = [];
+    for (const batch of pages.slice(previous.length)) {
+      let grew = false;
+      for (const item of batch.items) {
+        const key = identity(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added.push(item);
+        if (!visible || visible(item)) grew = true;
+      }
+      unchanged = grew ? 0 : unchanged + 1;
+    }
+    previous = pages;
+    if (added.length) items = items.concat(added);
+    return { items, stalled: unchanged >= 2 };
+  };
+}
 
-  // Merge a page response only when it answers the current offset. Page 0 always
-  // replaces the list (its refetch is the freshest truth); a new page appends; a
-  // refetch of an appended page replaces that slice in place.
-  useEffect(() => {
-    if (!query.data || query.data.offset !== offset) return;
-    const page = query.data;
-    setAllItems((prev) => {
-      if (offset === 0 || prev.length === 0) return page.items;
-      if (prev.length <= offset) return [...prev, ...page.items];
-      const next = [...prev];
-      next.splice(offset, page.items.length, ...page.items);
-      return next;
-    });
-  }, [query.data, offset]);
-
-  const hasMore = query.data ? query.data.offset + query.data.items.length < query.data.total : false;
-
-  // Re-entrancy guard: two loadMore calls before `isFetching` flips would
-  // advance the offset twice and permanently skip the middle page.
-  const loadingRef = useRef(false);
-  useEffect(() => {
-    loadingRef.current = query.isFetching;
-  }, [query.isFetching]);
+/** Cache the whole series under its viewer-scoped query key. A refetch replaces
+ * pages atomically and recomputes boundaries from the new responses. */
+export function usePaginatedQuery<T, P extends PaginatedPage<T> = PaginatedPage<T>>({
+  queryKey,
+  visit,
+  enabled,
+  queryFn,
+  identity,
+  visible,
+  hasSupplementaryResults,
+}: {
+  queryKey: QueryKey;
+  visit?: string;
+  enabled: boolean;
+  queryFn: (offset: number, cursor: string | undefined, signal: AbortSignal) => Promise<P>;
+  identity: (item: T) => string;
+  visible?: (item: T) => boolean;
+  /** Some feeds also carry visible data outside the paged item array. */
+  hasSupplementaryResults?: (page: P) => boolean;
+}) {
+  const query = useInfiniteQuery({
+    queryKey: listingKey(queryKey, visit),
+    enabled,
+    initialPageParam: { offset: 0 } satisfies Boundary,
+    queryFn: async ({ pageParam, signal }: { pageParam: Boundary; signal: AbortSignal }) => {
+      const { offset, cursor } = pageParam;
+      const request = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+      const page = await queryFn(offset, cursor, request);
+      request.throwIfAborted();
+      if (!cursor && page.offset !== offset) throw new Error("Unexpected pagination offset");
+      return page;
+    },
+    getNextPageParam: nextBoundary<T>,
+    retry: false,
+    // Let an offline append fail into the manual footer instead of queueing an
+    // automatic retry for reconnect while the user is looking at the list.
+    networkMode: "always",
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+  });
+  const pages = query.data?.pages;
+  const page = pages?.at(-1);
+  const project = useMemo(() => createProjection(identity, visible), [identity, visible]);
+  const { items, stalled } = useMemo(() => project(pages ?? []), [pages, project]);
+  const hasContent = items.length > 0 || Boolean(page && hasSupplementaryResults?.(page));
+  const refreshFailed = query.isRefetchError && hasContent;
 
   return {
     ...query,
-    items: allItems,
-    total: query.data?.total ?? 0,
-    hasMore,
+    data: page,
+    page,
+    items,
+    total: page && "total" in page ? page.total : items.length,
+    isError: query.isError && !hasContent,
+    hasMore: query.hasNextPage,
+    showFooter: query.hasNextPage || refreshFailed,
+    recovery: refreshFailed ? "refresh" as const : query.isFetchNextPageError || stalled,
     loadMore: () => {
-      if (!loadingRef.current && hasMore) {
-        loadingRef.current = true;
-        setOffset((prev) => prev + pageSize);
+      if (query.isFetching) return;
+      if (refreshFailed) {
+        void query.refetch({ cancelRefetch: false });
+      } else if (query.hasNextPage) {
+        void query.fetchNextPage({ cancelRefetch: false });
       }
     },
-    // The raw latest-page response — callers with a richer page type read extras.
-    page: query.data,
   };
 }

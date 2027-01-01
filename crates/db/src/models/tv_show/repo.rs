@@ -25,17 +25,28 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Presentable shows, ordered by title and capped at `limit` — the related-shows
-/// row never transfers the whole show table.
-pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvShow>, ModelError> {
+/// Apply grants and presentation rules before taking the page and lookahead.
+pub async fn find_page(
+    pool: &SqlitePool,
+    library: Option<LibraryId>,
+    allowed: Option<&[LibraryId]>,
+    restriction: Option<&ContentRestriction>,
+    page: mariner_types::PageWindow,
+) -> Result<Vec<TvShow>, ModelError> {
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, library_id, title, provider_id, provider, \
              poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
              FROM tv_shows ts WHERE 1 = 1",
     );
     push_metadata_present_show(&mut builder);
-    builder.push(" ORDER BY ts.title LIMIT ");
-    builder.push_bind(limit);
+    if let Some(id) = library {
+        builder.push(" AND ts.library_id = ").push_bind(id);
+    }
+    push_show_library_filter(&mut builder, allowed);
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ORDER BY ts.title, ts.id LIMIT ");
+    builder.push_bind(page.fetch_limit());
+    builder.push(" OFFSET ").push_bind(page.offset());
     builder
         .build_query_as::<TvShow>()
         .fetch_all(pool)
@@ -437,22 +448,19 @@ pub async fn unmatched_shows(pool: &SqlitePool) -> Result<(i64, Vec<ShowHealthIt
     crate::models::media_item::health_sample(pool, qb).await
 }
 
-/// Every show's id + title — the extras roll-up's folder→show matcher, so a large
-/// show table costs one cheap scan.
-pub async fn find_title_map(pool: &SqlitePool) -> Result<Vec<(ShowId, String)>, ModelError> {
-    struct TitleMapRow {
-        id: ShowId,
-        title: String,
+/// Stream titles without allocating a catalog-sized result or sorting it.
+pub async fn visit_titles(
+    pool: &SqlitePool,
+    mut visit: impl FnMut(LibraryId, ShowId, &str),
+) -> Result<(), ModelError> {
+    use futures_util::TryStreamExt;
+    let mut rows = sqlx::query!(
+        "SELECT library_id AS \"library!: LibraryId\", id AS \"id!: ShowId\", title AS \"title!: String\" FROM tv_shows"
+    ).fetch(pool);
+    while let Some(row) = rows.try_next().await? {
+        visit(row.library, row.id, &row.title);
     }
-    let rows = sqlx::query_as!(
-        TitleMapRow,
-        "SELECT id AS \"id!: ShowId\", title AS \"title!: String\" \
-         FROM tv_shows ORDER BY title"
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(rows.into_iter().map(|row| (row.id, row.title)).collect())
+    Ok(())
 }
 
 /// Remaining metadata gaps for ONE show — what the metadata-apply endpoint reports

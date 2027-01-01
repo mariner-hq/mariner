@@ -2,10 +2,12 @@
 //! one offset/limit contract for collections, favorites, shows, seasons,
 //! artists, and albums.
 
+use mariner_core::PageWindow;
 use serde::Deserialize;
 
 /// Query parameters for paginated item listing.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PaginationParams {
     /// Number of items to skip (default: 0).
     pub offset: Option<i64>,
@@ -14,17 +16,41 @@ pub struct PaginationParams {
 }
 
 /// Default number of items per page.
-pub(crate) const DEFAULT_PAGE_LIMIT: i64 = 20;
+pub(crate) const DEFAULT_PAGE_LIMIT: i64 = PageWindow::DEFAULT_LIMIT;
 
-/// Maximum number of items per page.
-pub(crate) const MAX_PAGE_LIMIT: i64 = 100;
+#[cfg(test)]
+pub(crate) const MAX_PAGE_LIMIT: i64 = PageWindow::MAX_LIMIT;
 
 /// Clamp raw pagination params into a valid `(offset, limit)` pair.
 pub(crate) fn clamp_pagination(params: PaginationParams) -> (i64, i64) {
-    let offset = params.offset.unwrap_or(0).max(0);
-    let limit = params
-        .limit
-        .unwrap_or(DEFAULT_PAGE_LIMIT)
-        .clamp(1, MAX_PAGE_LIMIT);
-    (offset, limit)
+    let page = PageWindow::from(params);
+    (page.offset(), page.limit())
+}
+
+impl From<PaginationParams> for PageWindow {
+    fn from(params: PaginationParams) -> Self {
+        Self::new(
+            params.offset.unwrap_or(0),
+            params.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_bounds() {
+        for (offset, limit, expected) in [
+            (None, None, (0, 20)),
+            (Some(-1), Some(0), (0, 1)),
+            (Some(7), Some(i64::MAX), (7, 100)),
+        ] {
+            assert_eq!(
+                clamp_pagination(PaginationParams { offset, limit }),
+                expected
+            );
+        }
+    }
 }

@@ -140,7 +140,7 @@ function EpisodeList({ season, currentId, onSelect }: Selection & { season: Seas
         <button ref={more} type="button" className="w-full p-3" onClick={load}
           aria-disabled={episodes.isFetching || episodes.isPending} aria-busy={episodes.isFetching}>
           {episodes.isPaused ? strings.error.offlineBanner : episodes.isFetching ? strings.common.loading : episodes.isError
-            ? <>{strings.error.generic} {strings.player.retry}</> : strings.library.loadMore}
+            ? <>{strings.error.generic} {strings.player.retry}</> : strings.pagination.loadMore}
         </button>
       ) : !pages?.some(page => page.items.some(isPlayable)) && (
         <p role="status">{strings.player.noEpisodes}</p>

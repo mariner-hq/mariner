@@ -19,7 +19,7 @@ pub fn router() -> Router<crate::AppState> {
 struct ActivityFeedQuery {
     /// 0-based page number.
     page: Option<u64>,
-    /// Page size (default 50, max 100).
+    /// Page size (default 20, max 100).
     per_page: Option<u64>,
 }
 
@@ -30,7 +30,7 @@ struct ActivityFeedQuery {
     tag = "events",
     params(
         ("page" = Option<u64>, Query, description = "0-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Page size, default 50, max 100"),
+        ("per_page" = Option<u64>, Query, description = "Page size, default 20, max 100"),
     ),
     responses(
         (status = 200, description = "Paginated activity feed", body = ActivityFeedResponse),
@@ -52,7 +52,9 @@ async fn list_activity(
     let (entries, total) = service
         .list(
             query.page.unwrap_or(0),
-            query.per_page.unwrap_or(50),
+            query
+                .per_page
+                .unwrap_or(mariner_core::PageWindow::DEFAULT_LIMIT as u64),
             viewer,
         )
         .await?;
