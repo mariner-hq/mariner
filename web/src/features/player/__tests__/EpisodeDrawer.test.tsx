@@ -36,6 +36,19 @@ function open() {
 
 const completed = (id: string) => snapshot({ media_item_id: id, completed: true, position_seconds: 0, duration_seconds: 0, updated_at: 1 });
 
+it("keeps unavailable episodes distinct from malformed progress", async () => {
+  items.mockResolvedValue(apiOk({ offset: 0, total: 2, items: [
+    { id: "one", episode_number: 1, title: "Unknown" }, { id: "two", episode_number: 2, title: "Known" },
+  ] }));
+  progress.mockResolvedValue(apiOk({ version: 1, items: [
+    { media_item_id: "one", snapshot: null }, { media_item_id: "two", snapshot: completed("two") },
+  ] }));
+  open();
+  await screen.findByText(strings.player.episodeWatched);
+  expect(screen.getByRole("button", { name: /Unknown/ })).not.toHaveTextContent(strings.player.episodeWatched);
+  expect(screen.queryByText(strings.player.progressUnavailable, { exact: false })).toBeNull();
+});
+
 it.each([
   { ...completed("one"), viewer_id: "other" }, completed("wrong"),
   { ...completed("one"), version: 2 }, { ...completed("one"), revision: -1 },

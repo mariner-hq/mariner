@@ -45,6 +45,24 @@ function menu() {
 }
 
 describe("WatchedAction", () => {
+  it("does not fetch watched state for a grid of closed menus", () => {
+    renderWithProvider(<>{Array.from({ length: 20 }, (_, index) =>
+      <DropdownMenu key={index} label={`actions ${index}`} trigger="open">
+        <WatchedAction itemId={String(index)} menu />
+      </DropdownMenu>)}</>);
+    expect(screen.getAllByRole("button")).toHaveLength(20);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse embedded playback on an account change", async () => {
+    const cache = renderWithProvider(<WatchedAction itemId="one" detail={watched} />);
+    expect(await screen.findByText("Mark as unwatched")).toBeEnabled();
+    act(() => { cache.setQueryData(authKeys.me, { id: "other" }); });
+    expect(await screen.findByText(strings.error.retry)).toBeEnabled();
+    expect(screen.queryByText("Mark as unwatched")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("preserves a newer revision when navigating back to a cached detail", async () => {
     const cache = new QueryClient();
     cache.setQueryData(authKeys.me, { id: "viewer" });

@@ -42,9 +42,14 @@ it("refreshes historical watched memberships only on completion changes", () => 
 it("cancels the first episode batch before refreshing an acknowledged item", async () => {
   const cache = new QueryClient();
   const queryKey = playerKeys.episodeProgress(["one"], "viewer");
-  const queryFn = vi.fn().mockReturnValueOnce(new Promise(() => {})).mockResolvedValue("fresh");
+  let release = () => {};
+  const first = new Promise<string>(resolve => { release = () => resolve("stale"); });
+  const queryFn = vi.fn().mockReturnValueOnce(first).mockResolvedValue("fresh");
   const stop = new QueryObserver(cache, { queryKey, queryFn }).subscribe(() => {});
   acceptPlayback(cache, "one", snapshot(state));
   await vi.waitFor(() => expect(cache.getQueryData(queryKey)).toBe("fresh"));
+  release();
+  await first;
+  expect(cache.getQueryData(queryKey)).toBe("fresh");
   stop();
 });
