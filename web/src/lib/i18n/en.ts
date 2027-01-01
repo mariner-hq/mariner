@@ -1787,6 +1787,8 @@ export const enStrings = {
       streamingStartupTimeout: "Streaming startup timeout (seconds)",
       streamingStartupTimeoutHint: "Upper bound on waiting for the first output (HLS master playlist or direct transcode first byte); returns as soon as output is ready. Applies after a restart.",
       streamingStallTimeout: "Producer stall timeout (seconds)",
+      grantRenewal: "Playback grant renewal interval (seconds)",
+      grantRenewalHint: "Native players renew every 60–1800 seconds, with 60 extra seconds for retries. Changes apply at the next issue or renewal.",
       streamingStallTimeoutHint: "Reap a live producer (HLS, remux, or direct transcode) that makes neither output nor CPU progress for this long. 30–3600 seconds. Applies after a restart.",
       streamingDirectTranscodeMaxConcurrent: "Max concurrent direct transcodes",
       streamingDirectTranscodeMaxConcurrentHint: "Direct HTTP /stream transcodes that may run at once. HLS and remux keep their own limits. Applies after a restart.",

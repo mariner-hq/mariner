@@ -446,6 +446,10 @@ startup_timeout_seconds = 10
 # Default: 300
 producer_stall_timeout_seconds = 300
 
+# Native playback URL renewal interval (60–1800 seconds). A further 60 seconds
+# allow for retries. Changes apply at issuance and renewal without a restart.
+playback_grant_renewal_seconds = 300
+
 # How many direct HTTP /stream transcode sessions may run at once. Applies
 # only to direct HTTP transcode; HLS and remux keep their own caps above.
 # Valid range: 1–64.

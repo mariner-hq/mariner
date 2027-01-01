@@ -1863,6 +1863,8 @@ export const esStrings: LocaleBundle = {
       streamingStartupTimeout: "Tiempo de inicio del streaming (segundos)",
       streamingStartupTimeoutHint: "Límite máximo de espera de la primera salida (lista maestra HLS o primer byte de la transcodificación directa); vuelve en cuanto la salida está lista. Se aplica tras reiniciar.",
       streamingStallTimeout: "Tiempo de estancamiento del productor (segundos)",
+      grantRenewal: "Intervalo de renovación del permiso de reproducción (segundos)",
+      grantRenewalHint: "Los reproductores nativos renuevan el permiso cada 60–1800 segundos, con 60 segundos más para reintentos. Se aplica al emitir o renovar el permiso.",
       streamingStallTimeoutHint: "Termina un productor activo (HLS, remux o transcodificación directa) que no avanza ni en salida ni en CPU durante este tiempo. 30–3600 segundos. Se aplica tras reiniciar.",
       streamingDirectTranscodeMaxConcurrent: "Máximo de transcodificaciones directas simultáneas",
       streamingDirectTranscodeMaxConcurrentHint: "Transcodificaciones directas de HTTP /stream que pueden ejecutarse a la vez. HLS y remux mantienen sus propios límites. Se aplica tras reiniciar.",

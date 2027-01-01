@@ -292,6 +292,11 @@ impl Config {
     /// Catches contradictions only visible once the final config is assembled,
     /// e.g. a TLS certificate without a key.
     fn validate(&self) -> Result<(), ConfigError> {
+        if !(60..=1800).contains(&self.streaming.playback_grant_renewal_seconds) {
+            return Err(ConfigError::InvalidConfig(
+                "streaming.playback_grant_renewal_seconds must be between 60 and 1800".into(),
+            ));
+        }
         match (&self.server.tls_cert_path, &self.server.tls_key_path) {
             (Some(_), None) => {
                 return Err(ConfigError::InvalidConfig(
@@ -435,6 +440,9 @@ impl Config {
             }
             "streaming.startup_timeout_seconds" => {
                 serde_json::json!(self.streaming.startup_timeout_seconds)
+            }
+            "streaming.playback_grant_renewal_seconds" => {
+                serde_json::json!(self.streaming.playback_grant_renewal_seconds)
             }
             "streaming.producer_stall_timeout_seconds" => {
                 serde_json::json!(self.streaming.producer_stall_timeout_seconds)
@@ -719,6 +727,9 @@ impl Config {
             }
             "streaming.startup_timeout_seconds" => {
                 self.streaming.startup_timeout_seconds = value.as_u64().unwrap_or(10);
+            }
+            "streaming.playback_grant_renewal_seconds" => {
+                self.streaming.playback_grant_renewal_seconds = value.as_u64().unwrap_or(300);
             }
             "streaming.producer_stall_timeout_seconds" => {
                 self.streaming.producer_stall_timeout_seconds = value.as_u64().unwrap_or(300);
@@ -1293,6 +1304,10 @@ impl Config {
             self.streaming.startup_timeout_seconds = n;
         }
 
+        const RENEWAL: &str = "MARINER_STREAMING__PLAYBACK_GRANT_RENEWAL_SECONDS";
+        if let Ok(val) = std::env::var(RENEWAL) {
+            self.streaming.playback_grant_renewal_seconds = parse_env_u64(RENEWAL, &val)?;
+        }
         if let Ok(val) = std::env::var("MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS") {
             let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS".into(),

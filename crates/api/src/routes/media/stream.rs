@@ -44,6 +44,8 @@ pub fn router() -> Router<crate::AppState> {
 /// Optional transcode profile from query parameters.
 #[derive(Debug, Deserialize, Default)]
 pub struct TranscodeQuery {
+    #[serde(skip)]
+    native_only: bool,
     #[serde(default)]
     playback_sync: bool,
     container: Option<String>,
@@ -59,6 +61,18 @@ pub struct TranscodeQuery {
 }
 
 impl TranscodeQuery {
+    pub(super) fn native(profile: &TranscodeProfile, start_seconds: f64) -> Self {
+        Self {
+            native_only: true,
+            playback_sync: true,
+            container: Some(profile.container.to_owned()),
+            video_codec: profile.video_codec.as_deref().map(str::to_owned),
+            audio_codec: profile.audio_codec.as_deref().map(str::to_owned),
+            start_seconds: Some(start_seconds),
+            hdr: false,
+        }
+    }
+
     fn into_profile(self) -> Option<TranscodeProfile> {
         let container = self.container?;
         if container.is_empty() {
@@ -222,6 +236,7 @@ pub(crate) async fn serve_media(
     // `Option<f64>` and `bool` are Copy, so these survive the `into_profile` move below.
     let start_seconds = query.start_seconds;
     let hdr_requested = query.hdr;
+    let native_only = query.native_only;
     let profile = query.into_profile();
 
     // Only profiled requests reach the remux path, so only they validate the
@@ -256,6 +271,9 @@ pub(crate) async fn serve_media(
     .await?;
 
     match plan {
+        MediaServePlan::Transcode { .. } if native_only => Err(ApiError::UnprocessableEntity(
+            "native delivery unavailable; use authenticated HLS".into(),
+        )),
         MediaServePlan::Direct => {
             let file = match tokio::fs::File::open(&meta.file_path).await {
                 Ok(f) => f,
@@ -545,6 +563,7 @@ fn not_found_response(message: &str) -> Result<Response, ApiError> {
 
 #[cfg(test)]
 mod tests {
+    mod playback_grants;
     use super::*;
     use axum::http::Request;
     use axum::http::header::RANGE;

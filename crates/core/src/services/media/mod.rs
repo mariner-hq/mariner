@@ -5,6 +5,7 @@ pub mod download;
 pub mod hls;
 pub mod markers;
 pub mod playback;
+pub mod playback_grants;
 pub mod probe;
 pub mod probe_state;
 pub mod remux;

@@ -313,6 +313,10 @@ pub struct StreamingConfig {
     #[serde(default = "default_streaming_stall_timeout")]
     pub producer_stall_timeout_seconds: u64,
 
+    /// Native players renew the same playback URL at this interval.
+    #[serde(default = "default_grant_renewal")]
+    pub playback_grant_renewal_seconds: u64,
+
     /// Maximum concurrent direct HTTP transcode sessions. Default: `2`.
     #[serde(default = "default_direct_transcode_max_concurrent")]
     pub direct_transcode_max_concurrent: usize,
@@ -331,10 +335,15 @@ impl Default for StreamingConfig {
             acquire_timeout_seconds: default_streaming_acquire_timeout(),
             startup_timeout_seconds: default_streaming_startup_timeout(),
             producer_stall_timeout_seconds: default_streaming_stall_timeout(),
+            playback_grant_renewal_seconds: default_grant_renewal(),
             direct_transcode_max_concurrent: default_direct_transcode_max_concurrent(),
             tonemap_enabled: default_streaming_tonemap_enabled(),
         }
     }
+}
+
+const fn default_grant_renewal() -> u64 {
+    300
 }
 
 const fn default_streaming_acquire_timeout() -> u64 {

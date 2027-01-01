@@ -1757,6 +1757,8 @@ export const ptStrings: LocaleBundle = {
       streamingStartupTimeout: "Tempo limite de início do streaming (segundos)",
       streamingStartupTimeoutHint: "Limite máximo de espera pela primeira saída (lista mestre HLS ou primeiro byte da transcodificação direta); retorna assim que a saída estiver pronta. Aplica-se após reiniciar.",
       streamingStallTimeout: "Tempo de travamento do produtor (segundos)",
+      grantRenewal: "Intervalo de renovação da autorização de reprodução (segundos)",
+      grantRenewalHint: "Os reprodutores nativos renovam a autorização a cada 60–1800 segundos, com mais 60 segundos para novas tentativas. Aplica-se na próxima emissão ou renovação.",
       streamingStallTimeoutHint: "Encerra um produtor ativo (HLS, remux ou transcodificação direta) que não avança em saída nem em CPU por esse tempo. 30–3600 segundos. Aplica-se após reiniciar.",
       streamingDirectTranscodeMaxConcurrent: "Máximo de transcodificações diretas simultâneas",
       streamingDirectTranscodeMaxConcurrentHint: "Transcodificações diretas HTTP /stream que podem ocorrer ao mesmo tempo. HLS e remux mantêm seus próprios limites. Aplica-se após reiniciar.",

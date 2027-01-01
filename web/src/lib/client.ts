@@ -908,9 +908,29 @@ export const client = {
         get: (id: string, query: paths["/api/v1/items/{id}/hls"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/hls", { params: { path: { id }, query }, ...init }),
       },
+      playback_grants: {
+        post: (id: string, body: components["schemas"]["PlaybackGrantRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/items/{id}/playback-grants", { params: { path: { id } }, body, ...init }),
+      },
+      playback_stream: {
+        get: (id: string, query: paths["/api/v1/items/{id}/playback-stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/items/{id}/playback-stream", { params: { path: { id }, query }, ...init }),
+        head: (id: string, query: paths["/api/v1/items/{id}/playback-stream"]["head"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.HEAD("/api/v1/items/{id}/playback-stream", { params: { path: { id }, query }, ...init }),
+      },
       stream: {
         get: (id: string, query: paths["/api/v1/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/stream", { params: { path: { id }, query }, ...init }),
+      },
+    },
+    playback_grants: {
+      deleteById: {
+        delete: (grant_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/playback-grants/{grant_id}", { params: { path: { grant_id } }, ...init }),
+      },
+      renew: {
+        post: (grant_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/playback-grants/{grant_id}/renew", { params: { path: { grant_id } }, ...init }),
       },
     },
   },

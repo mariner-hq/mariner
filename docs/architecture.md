@@ -1191,7 +1191,7 @@ sequenceDiagram
     participant DB as SQLite
 
     Client->>Tower: HTTP request
-    Tower->>Tower: CORS headers (permissive)
+    Tower->>Tower: CORS policy (anonymous reads only on playback-grant media)
     Tower->>Tower: Trace (log method, path, status, duration)
     Tower->>Tower: RED metrics (method, MatchedPath template, status, duration)
     Tower->>Router: Routed to /api/v1/*
@@ -1956,14 +1956,15 @@ maps the returned plan to HTTP (ADR-021, no HTTP types in core).
 | `ttl_seconds` | `u64` | `604800` | Cached-remux TTL, the background cleanup task evicts on a half-TTL cadence; env `MARINER_REMUX__TTL_SECONDS` |
 
 **`[streaming]` section:** shared lifecycle limits for every streaming path
-(HLS, remux, and direct HTTP `/stream` transcode). All require a restart to
-apply; wrong values are rejected at the config/env/settings boundary.
+(HLS, remux, and direct HTTP `/stream` transcode). Only the playback grant
+renewal interval applies without a restart.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `acquire_timeout_seconds` | `u64` | `15` | Bounded wait for a streaming slot before a retryable busy error (`503`); applies to HLS initial slot acquisition, remux, and direct HTTP transcode (HLS resume re-acquire keeps its internal 5 s). Range 1–60; env `MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS` |
 | `startup_timeout_seconds` | `u64` | `10` | Upper bound on waiting for the first output: HLS master playlist/child exit and direct HTTP transcode first stdout byte. Returns immediately once output is ready. Range 1–60; env `MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS` |
 | `producer_stall_timeout_seconds` | `u64` | `300` | Producer stall requires flat output **and** CPU ticks (disabled without reliable CPU readings). Direct HTTP transcodes independently use this duration for a full response queue to drain one chunk, even without CPU readings. Range 30–3600; env `MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS` |
+| `playback_grant_renewal_seconds` | `u64` | `300` | Native client renewal cadence. Range 60–1800; env `MARINER_STREAMING__PLAYBACK_GRANT_RENEWAL_SECONDS`. New and renewed grants expire 60 seconds after the next renewal is due. |
 | `direct_transcode_max_concurrent` | `usize` | `2` | Maximum concurrent direct HTTP `/stream` transcode sessions (HLS and remux keep their own caps). Range 1–64; env `MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT` |
 | `tonemap_enabled` | `bool` | `true` | Automatically tone-map HDR sources to BT.709 SDR for HLS, direct transcode, and prepared downloads; false keeps the pre-HDR 8-bit behavior and disables HDR output; env `MARINER_STREAMING__TONEMAP_ENABLED` |
 
@@ -1990,6 +1991,23 @@ completes after the player closes, the tab detaches its reader using the
 returned session ID. Overlapping starts can share a producer, so cleanup
 waits for the newer response before detaching an obsolete ID.
 HLS pause keepalives and party session ownership are unchanged.
+
+**Native playback grants.** A session bearer mints a relative media URL for
+one item, mode and codec profile. The server stores hashes of both secrets
+in a process-local registry (4096 entries, expired entries reclaimed on mint).
+The originating session can renew the stable URL, including while paused, or
+revoke it by management ID. Restart or expiry requires a new mint. Anyone
+holding the URL can replay it during its renewed lifetime: use HTTPS and
+strip query strings from proxy logs. Request tracing records only the path.
+Only the grant media route permits anonymous cross-origin GET/HEAD and Range.
+Packaged sign-in and control requests still need a suitable origin policy.
+
+Readers recheck session, library, parental ceiling and PIN override on every
+request and every 15 seconds during delivery. Revocation and expiry interrupt
+open bodies. Direct and finalized media support ranges; a growing remux can
+restart at a new `start_seconds` anchor. Transcode plans return 422 so the
+client can switch to authenticated HLS with `playback_sync=true`. Keep the
+same authenticated progress writer throughout. Grant reads never write history.
 
 **HDR tone mapping (2026-12-19).** `streaming.tonemap_enabled` (default true)
 runs the CPU `zscale`/`tonemap` chain (setparams → linear → `hable` curve →

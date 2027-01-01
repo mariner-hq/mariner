@@ -1884,6 +1884,8 @@ export const frStrings: LocaleBundle = {
       streamingStartupTimeout: "Délai de démarrage du streaming (secondes)",
       streamingStartupTimeoutHint: "Délai maximal d'attente de la première sortie (liste maître HLS ou premier octet du transcodage direct) ; revient dès que la sortie est prête. S'applique après un redémarrage.",
       streamingStallTimeout: "Délai d'inactivité du producteur (secondes)",
+      grantRenewal: "Intervalle de renouvellement des autorisations de lecture (secondes)",
+      grantRenewalHint: "Les lecteurs natifs renouvellent l’autorisation toutes les 60 à 1800 secondes, avec 60 secondes de plus pour réessayer. S’applique à la prochaine émission ou au prochain renouvellement.",
       streamingStallTimeoutHint: "Arrête un producteur actif (HLS, remux ou transcodage direct) qui ne progresse ni en sortie ni en CPU pendant cette durée. 30 à 3600 secondes. S'applique après un redémarrage.",
       streamingDirectTranscodeMaxConcurrent: "Transcodages directs simultanés max",
       streamingDirectTranscodeMaxConcurrentHint: "Transcodages directs HTTP /stream pouvant s'exécuter en même temps. Le HLS et le remux conservent leurs propres limites. S'applique après un redémarrage.",

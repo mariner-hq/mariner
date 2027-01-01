@@ -59,6 +59,7 @@ const SETTINGS: SettingsResponse = {
     { key: "trickplay.jpeg_quality", value: 3, source: "default", restart_required: false, kind: "u8", is_set: true, section: "playback" },
     { key: "trickplay.interval_seconds", value: 10, source: "default", restart_required: false, kind: "u32", is_set: true, section: "playback" },
     { key: "hls.segment_ttl_seconds", value: 3600, source: "default", restart_required: true, kind: "u64", is_set: true, section: "streaming" },
+    { key: "streaming.playback_grant_renewal_seconds", value: 300, source: "default", restart_required: false, kind: "u64", is_set: true, section: "streaming" },
     { key: "hls.max_concurrent_sessions", value: 1, source: "default", restart_required: true, kind: "u32", is_set: true, section: "streaming" },
     { key: "markers.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "playback" },
     { key: "markers.auto_detect", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "playback" },
@@ -250,6 +251,22 @@ describe("SettingsPage", () => {
 
     fireEvent.change(driverSelect, { target: { value: "none" } });
     expect(within(hardwareCard).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
+  });
+
+  it("saves the playback grant interval in Streaming without a restart", async () => {
+    const key = "streaming.playback_grant_renewal_seconds";
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(
+      apiOk({ key, value: 180, source: "db", restart_required: false, applied: true }),
+    );
+    renderSettings();
+
+    const card = within(await screen.findByRole("region", { name: CARD_STREAMING }));
+    const input = card.getByLabelText(strings.settings.settings.grantRenewal);
+    fireEvent.change(input, { target: { value: "180" } });
+    fireEvent.click(card.getByRole("button", { name: strings.settings.save }));
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith(key, { value: 180 }));
+    expect(card.queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
   });
 
   it("saves a changed setting through its card footer", async () => {

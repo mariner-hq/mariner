@@ -1,0 +1,358 @@
+use super::*;
+use axum::body::to_bytes;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const DIRECT: &str =
+    r#"{"mode":"direct","container":"matroska","video_codec":"h264","audio_codec":"aac"}"#;
+const REMUX: &str = r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","start_seconds":42}"#;
+
+async fn send(app: &Router, req: axum::http::request::Builder, body: &'static str) -> Response {
+    app.clone()
+        .oneshot(req.body(Body::from(body)).unwrap())
+        .await
+        .unwrap()
+}
+
+fn control(path: &str, token: &str) -> axum::http::request::Builder {
+    Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+}
+
+async fn json_body(response: Response) -> Value {
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+}
+
+async fn mint(app: &Router, item: &ItemId, token: &str, body: &'static str) -> (String, String) {
+    let response = send(
+        app,
+        control(&format!("/api/v1/items/{item}/playback-grants"), token),
+        body,
+    )
+    .await;
+    let grant = json_body(response).await;
+    assert_eq!(grant["renew_after_seconds"], 300);
+    assert_eq!(grant["expires_in_seconds"], 360);
+    let url = grant["playback_url"].as_str().unwrap();
+    assert!(!url.contains(token));
+    (
+        url.to_owned(),
+        format!(
+            "/api/v1/playback-grants/{}",
+            grant["grant_id"].as_str().unwrap()
+        ),
+    )
+}
+
+async fn advance(seconds: u64) {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(seconds)).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn native_ranges_retry_and_renew_without_a_second_writer() {
+    let db = test_support::test_db().await;
+    let (state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let user = state
+        .auth_service
+        .validate_session(&token)
+        .await
+        .unwrap()
+        .user;
+    let store = state.config_store.clone();
+    let app = crate::create_router(state, vec![]);
+    let (url, management) = mint(&app, &item, &token, DIRECT).await;
+    let response = send(&app, Request::get(&url).header(header::ORIGIN, "null"), "").await;
+    assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert!(
+        !response
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+    );
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(response.status(), 200);
+    let open = response.into_body();
+    advance(300).await;
+    let def = store
+        .defs()
+        .iter()
+        .find(|d| d.key == "streaming.playback_grant_renewal_seconds")
+        .unwrap();
+    assert!(def.hot);
+    store.set(def, &json!(120)).unwrap();
+    let renew = format!("{management}/renew");
+    let timing = json_body(send(&app, control(&renew, &token), "").await).await;
+    assert_eq!(
+        timing,
+        json!({"renew_after_seconds":120,"expires_in_seconds":180})
+    );
+    advance(70).await;
+    assert_eq!(to_bytes(open, 1024).await.unwrap().len(), 1024);
+    for range in ["bytes=900-", "bytes=900-", "bytes=0-123"] {
+        let response = send(&app, Request::get(&url).header(RANGE, range), "").await;
+        assert_eq!(response.status(), 206);
+        assert_eq!(
+            to_bytes(response.into_body(), 1024).await.unwrap().len(),
+            124
+        );
+    }
+    assert_eq!(
+        send(&app, Request::get(&url).header(RANGE, "bytes=2000-"), "")
+            .await
+            .status(),
+        416
+    );
+    let pending = send(&app, Request::get(&url), "").await;
+    advance(111).await;
+    assert!(to_bytes(pending.into_body(), 1024).await.is_err());
+    assert_eq!(send(&app, Request::get(&url), "").await.status(), 401);
+    assert_eq!(send(&app, control(&renew, &token), "").await.status(), 401);
+    assert!(
+        mariner_core::models::playback_state::find_by_user_and_item(&db.pool, user.id, item)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn grant_management_requires_originating_bearer_and_media_requires_exact_scope() {
+    let db = test_support::test_db().await;
+    let (state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let user = state
+        .auth_service
+        .validate_session(&token)
+        .await
+        .unwrap()
+        .user;
+    let other = state.auth_service.create_session(user.id).await.unwrap();
+    let app = crate::create_router(state, vec![]);
+    let path = format!("/api/v1/items/{item}/playback-grants");
+    assert_eq!(
+        send(
+            &app,
+            Request::post(&path)
+                .header(header::COOKIE, format!("mariner_session={token}"))
+                .header(header::CONTENT_TYPE, "application/json"),
+            DIRECT
+        )
+        .await
+        .status(),
+        401
+    );
+    assert_eq!(
+        send(
+            &app,
+            control(&path, &token),
+            r#"{"mode":"direct","container":"mp4","video_codec":"h264","audio_codec":"aac"}"#
+        )
+        .await
+        .status(),
+        422
+    );
+    let (url, management) = mint(&app, &item, &token, DIRECT).await;
+    let cross = url.replace(&item.to_string(), &ItemId::new().to_string());
+    assert_eq!(send(&app, Request::get(cross), "").await.status(), 401);
+    assert_eq!(
+        send(&app, Request::get(format!("{url}&container=mp4")), "")
+            .await
+            .status(),
+        400
+    );
+    assert_eq!(
+        send(&app, control(&format!("{management}/renew"), &other), "")
+            .await
+            .status(),
+        401
+    );
+    for session in [&other, &token] {
+        let response = send(
+            &app,
+            control(&management, session).method(Method::DELETE),
+            "",
+        )
+        .await;
+        assert_eq!(response.status(), 204);
+        let expected = if session == &token { 401 } else { 200 };
+        assert_eq!(send(&app, Request::get(&url), "").await.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn anonymous_preflight_is_limited_to_native_media() {
+    let (app, item, _, _dir, _db) = test_app().await;
+    for route in ["playback-stream", "stream", "playback-grants"] {
+        let response = send(
+            &app,
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri(format!("/api/v1/items/{item}/{route}"))
+                .header(header::ORIGIN, "null")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "range"),
+            "",
+        )
+        .await;
+        assert_eq!(
+            response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            route == "playback-stream"
+        );
+    }
+}
+
+#[tokio::test]
+async fn remux_allows_head_and_distant_anchors_and_stops_on_revoke() {
+    let db = test_support::test_db().await;
+    let (state, item, token, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let app = crate::create_router(state, vec![]);
+    let (url, management) = mint(&app, &item, &token, REMUX).await;
+    assert!(url.ends_with("start_seconds=42"));
+    let head = send(&app, Request::head(&url), "").await;
+    assert_eq!(head.headers()[header::ACCEPT_RANGES], "none");
+    let first = send(&app, Request::get(&url), "").await;
+    assert_eq!(first.status(), 200);
+    assert_eq!(to_bytes(first.into_body(), 1024).await.unwrap().len(), 1024);
+    let distant = url.replace("start_seconds=42", "start_seconds=103");
+    let response = send(&app, Request::get(distant), "").await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        send(
+            &app,
+            control(&management, &token).method(Method::DELETE),
+            ""
+        )
+        .await
+        .status(),
+        204
+    );
+    assert!(to_bytes(response.into_body(), 1024).await.is_err());
+}
+
+#[tokio::test]
+async fn failed_native_remux_never_authorizes_a_transcode() {
+    let db = test_support::test_db().await;
+    let (state, item, token, _cache, dir) = remux_test_state(&db, &[9; 1024]).await;
+    let mtime = std::fs::metadata(dir.path().join("movie.mkv"))
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let target = state
+        .remux_service
+        .remux_path(&item, 1024, mtime as i64, 42.0);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(RemuxService::failed_marker_for(&target), b"failed").unwrap();
+    let app = crate::create_router(state, vec![]);
+    let (url, _) = mint(&app, &item, &token, REMUX).await;
+    assert_eq!(send(&app, Request::get(url), "").await.status(), 422);
+}
+
+#[test]
+fn openapi_separates_management_credentials_from_native_reads() {
+    let spec: Value = serde_json::from_str(&crate::openapi_json().unwrap()).unwrap();
+    let paths = &spec["paths"];
+    for (path, method) in [
+        ("/api/v1/items/{id}/playback-grants", "post"),
+        ("/api/v1/playback-grants/{grant_id}/renew", "post"),
+        ("/api/v1/playback-grants/{grant_id}", "delete"),
+    ] {
+        assert_eq!(paths[path][method]["security"], json!([{"bearerAuth":[]}]));
+    }
+    let scheme = &spec["components"]["securitySchemes"]["playbackGrant"];
+    assert_eq!(scheme["in"], "query");
+    assert_eq!(scheme["name"], "grant");
+    for method in ["get", "head"] {
+        assert_eq!(
+            paths["/api/v1/items/{id}/playback-stream"][method]["security"],
+            json!([{"playbackGrant":[]}])
+        );
+    }
+}
+
+#[tokio::test]
+async fn viewer_restrictions_and_session_are_live_on_every_read() {
+    let db = test_support::test_db().await;
+    let (state, item, _admin, _cache, _dir) = remux_test_state(&db, &[9; 1024]).await;
+    let library = mariner_core::models::media_item::find_by_id(&db.pool, item.clone())
+        .await
+        .unwrap()
+        .library_id;
+    let user = state
+        .user_service
+        .create_user("viewer", "password", None, false)
+        .await
+        .unwrap();
+    let token = state
+        .auth_service
+        .create_session(user.id.clone())
+        .await
+        .unwrap();
+    let app = crate::create_router(state.clone(), vec![]);
+    state
+        .user_service
+        .grant_library(user.id.clone(), library.clone())
+        .await
+        .unwrap();
+    let (url, management) = mint(&app, &item, &token, DIRECT).await;
+    let open = send(&app, Request::get(&url), "").await;
+    state
+        .user_service
+        .revoke_library(user.id.clone(), library.clone())
+        .await
+        .unwrap();
+    assert_eq!(send(&app, Request::get(&url), "").await.status(), 404);
+    assert_eq!(
+        send(&app, control(&format!("{management}/renew"), &token), "")
+            .await
+            .status(),
+        404
+    );
+    advance(16).await;
+    assert!(to_bytes(open.into_body(), 1024).await.is_err());
+    state
+        .user_service
+        .grant_library(user.id.clone(), library)
+        .await
+        .unwrap();
+    test_support::insert_media_metadata(
+        &db.handle,
+        &mariner_core::NewMediaMetadata::builder()
+            .media_item_id(item)
+            .title("Movie".to_owned())
+            .content_rating(Some("R".to_owned()))
+            .created_at(1)
+            .updated_at(1)
+            .build()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    state
+        .user_service
+        .update_user(user.id, None, false, Some("PG"), Some("1234"))
+        .await
+        .unwrap();
+    assert_eq!(send(&app, Request::get(&url), "").await.status(), 404);
+    state
+        .auth_service
+        .activate_pin_override(&token)
+        .await
+        .unwrap();
+    assert_eq!(send(&app, Request::get(&url), "").await.status(), 200);
+    state.auth_service.destroy_session(&token).await.unwrap();
+    assert_eq!(send(&app, Request::get(&url), "").await.status(), 401);
+}

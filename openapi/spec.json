@@ -6792,6 +6792,71 @@
         }
       }
     },
+    "/api/v1/items/{id}/playback-grants": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Mint a reusable URL with a signed-in viewer's bearer. Send the native\nplayer's negotiated profile. Transport is always playback_sync read-only:\nkeep one authenticated progress writer across retries and HLS fallback.\nRenew even while paused. After expiry or restart mint again and resume.",
+        "operationId": "issue_playback_grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackGrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Playback URL and relative timing in seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackGrantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid anchor or request"
+          },
+          "401": {
+            "description": "Session bearer required"
+          },
+          "403": {
+            "description": "Viewer restricted"
+          },
+          "404": {
+            "description": "Item unavailable"
+          },
+          "422": {
+            "description": "Incompatible profile; use authenticated HLS"
+          },
+          "503": {
+            "description": "Grant capacity reached"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/playback-state": {
       "get": {
         "tags": [
@@ -6916,6 +6981,153 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/items/{id}/playback-stream": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Reuse the issued URL for native video, reconnects and Range seeks. Change\nonly start_seconds for a distant remux seek (media time zero is the anchor).\nGrowing remux is sequential. On delivery failure use authenticated HLS;\nnever treat authorization denial as a delivery failure.",
+        "operationId": "play_granted_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_seconds",
+            "in": "query",
+            "description": "Remux anchor in seconds",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "Single byte range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full media or growing remux"
+          },
+          "206": {
+            "description": "Partial media"
+          },
+          "400": {
+            "description": "Invalid media query"
+          },
+          "401": {
+            "description": "Invalid grant or parent session"
+          },
+          "403": {
+            "description": "Viewer restricted"
+          },
+          "404": {
+            "description": "Item unavailable"
+          },
+          "416": {
+            "description": "Unsatisfiable range"
+          },
+          "422": {
+            "description": "Native delivery unavailable"
+          },
+          "503": {
+            "description": "Streaming busy"
+          }
+        },
+        "security": [
+          {
+            "playbackGrant": []
+          }
+        ]
+      },
+      "head": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Probe for Accept-Ranges: bytes without starting a remux or writing progress.",
+        "operationId": "probe_granted_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_seconds",
+            "in": "query",
+            "description": "Remux anchor in seconds",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "Single byte range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media metadata"
+          },
+          "206": {
+            "description": "Partial media metadata"
+          },
+          "400": {
+            "description": "Invalid media query"
+          },
+          "401": {
+            "description": "Invalid grant or parent session"
+          },
+          "403": {
+            "description": "Viewer restricted"
+          },
+          "404": {
+            "description": "Item unavailable"
+          },
+          "416": {
+            "description": "Unsatisfiable range"
+          },
+          "422": {
+            "description": "Native delivery unavailable"
+          }
+        },
+        "security": [
+          {
+            "playbackGrant": []
+          }
+        ]
       }
     },
     "/api/v1/items/{id}/playback-sync": {
@@ -10695,6 +10907,88 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/playback-grants/{grant_id}": {
+      "delete": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Stop the originating session's grant and active responses. Idempotent.",
+        "operationId": "revoke_playback_grant",
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "description": "Management ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No matching active grant remains for this session"
+          },
+          "401": {
+            "description": "Session bearer required"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/playback-grants/{grant_id}/renew": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Renew with the original bearer session. The media URL stays valid without\nreattaching it. Media traffic never renews the grant. Retry window: 60s.",
+        "operationId": "renew_playback_grant",
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "description": "Management ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New timing from now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackRenewalResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid session or inactive grant"
+          },
+          "403": {
+            "description": "Viewer restricted"
+          },
+          "404": {
+            "description": "Item unavailable"
+          },
+          "422": {
+            "description": "Native delivery unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/playback-sync/snapshots": {
@@ -20237,6 +20531,96 @@
           }
         }
       },
+      "PlaybackGrantMode": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "remux"
+        ]
+      },
+      "PlaybackGrantRequest": {
+        "type": "object",
+        "required": [
+          "mode",
+          "container",
+          "video_codec"
+        ],
+        "properties": {
+          "audio_codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "container": {
+            "type": "string",
+            "description": "A native container token for direct play, or mp4 for remux."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PlaybackGrantMode"
+          },
+          "start_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Remux anchor. Direct players seek with Range."
+          },
+          "video_codec": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlaybackGrantResponse": {
+        "type": "object",
+        "required": [
+          "grant_id",
+          "playback_url",
+          "renew_after_seconds",
+          "expires_in_seconds"
+        ],
+        "properties": {
+          "expires_in_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "grant_id": {
+            "type": "string",
+            "description": "Management identifier, never accepted as a media credential."
+          },
+          "playback_url": {
+            "type": "string",
+            "description": "Relative secret URL for this server only. Never log or persist it."
+          },
+          "renew_after_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "PlaybackRenewalResponse": {
+        "type": "object",
+        "required": [
+          "renew_after_seconds",
+          "expires_in_seconds"
+        ],
+        "properties": {
+          "expires_in_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "renew_after_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "PlaybackSnapshotItem": {
         "type": "object",
         "required": [
@@ -23628,6 +24012,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Transfer bearer from a 200 download ticket response; only for the corresponding attachment transfer."
+      },
+      "playbackGrant": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "grant",
+        "description": "Opaque per-item playback secret. Keep the URL out of logs."
       }
     }
   },

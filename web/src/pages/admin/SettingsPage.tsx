@@ -75,6 +75,7 @@ const STREAMING_CARD_KEYS = [
   "streaming.acquire_timeout_seconds",
   "streaming.startup_timeout_seconds",
   "streaming.producer_stall_timeout_seconds",
+  "streaming.playback_grant_renewal_seconds",
   "streaming.direct_transcode_max_concurrent",
   "streaming.tonemap_enabled",
   "hls.segment_ttl_seconds",

@@ -101,6 +101,13 @@ impl ConfigStore {
         read_lock(&self.inner).clone()
     }
 
+    /// Frequent playback renewals only need the live interval.
+    pub fn playback_grant_renewal_seconds(&self) -> u64 {
+        read_lock(&self.inner)
+            .streaming
+            .playback_grant_renewal_seconds
+    }
+
     pub fn get(&self, def: &SettingDef) -> Value {
         read_lock(&self.inner).get_setting(def)
     }

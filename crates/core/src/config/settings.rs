@@ -528,6 +528,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Streaming,
     },
     SettingDef {
+        key: "streaming.playback_grant_renewal_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_STREAMING__PLAYBACK_GRANT_RENEWAL_SECONDS"),
+        hot: true,
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
         key: "streaming.producer_stall_timeout_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS"),
@@ -770,6 +777,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "streaming.acquire_timeout_seconds" => (1, 60),
                 "streaming.startup_timeout_seconds" => (1, 60),
                 "streaming.producer_stall_timeout_seconds" => (30, 3600),
+                "streaming.playback_grant_renewal_seconds" => (60, 1800),
                 "streaming.direct_transcode_max_concurrent" => (1, 64),
                 "enrichment.max_concurrent" => (1, 64),
                 "enrichment.per_item_timeout_seconds" => (5, 3600),
