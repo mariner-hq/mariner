@@ -24,7 +24,7 @@ import {
   useToggleFavorite,
 } from "@/hooks/use-items";
 import { apiOk } from "@/test/api";
-import { browseKeys, itemKeys } from "@/lib/query-keys";
+import { browseKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -507,10 +507,10 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
 describe("useProgressMap (derived from continue-watching cache, M3)", () => {
   it("derives progress fractions from cached continue-watching data", () => {
     const { queryClient, wrapper } = sharedClient();
-    queryClient.setQueryData(itemKeys.continueWatching, [
+    queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
       makeItem({ id: "item-2", position_seconds: 60, duration_seconds: 120 }),
-    ]);
+    ] });
 
     const { result } = renderHook(() => useProgressMap(), { wrapper });
     expect(result.current).toEqual({ "item-1": 0.45, "item-2": 0.5 });
@@ -524,13 +524,13 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
 
   it("skips items without valid position/duration fields", () => {
     const { queryClient, wrapper } = sharedClient();
-    queryClient.setQueryData(itemKeys.continueWatching, [
+    queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
       makeItem({ id: "item-2", duration_seconds: 120 }),
       // duration_seconds = 0 (division by zero).
       makeItem({ id: "item-3", position_seconds: 10, duration_seconds: 0 }),
       makeItem({ id: "item-4" }),
-    ]);
+    ] });
 
     const { result } = renderHook(() => useProgressMap(), { wrapper });
     expect(result.current).toEqual({ "item-1": 0.45 });
@@ -538,9 +538,9 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
 
   it("caps the progress fraction at 1.0 when position exceeds duration", () => {
     const { queryClient, wrapper } = sharedClient();
-    queryClient.setQueryData(itemKeys.continueWatching, [
+    queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 150, duration_seconds: 100 }),
-    ]);
+    ] });
 
     const { result } = renderHook(() => useProgressMap(), { wrapper });
     expect(result.current).toEqual({ "item-1": 1 });
@@ -552,9 +552,9 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
     expect(result.current).toEqual({});
 
     act(() => {
-      queryClient.setQueryData(itemKeys.continueWatching, [
+      queryClient.setQueryData(homeKeys.feed, { continue_watching: [
         makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
-      ]);
+      ] });
     });
 
     expect(result.current).toEqual({ "item-1": 0.45 });
@@ -564,9 +564,9 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
 describe("useResumeRow (continue-watching cache)", () => {
   it("returns the row's raw position and duration for a resumable item", () => {
     const { queryClient, wrapper } = sharedClient();
-    queryClient.setQueryData(itemKeys.continueWatching, [
+    queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 754, duration_seconds: 2_590 }),
-    ]);
+    ] });
 
     const { result } = renderHook(() => useResumeRow("item-1"), { wrapper });
     expect(result.current).toEqual({ positionSeconds: 754, durationSeconds: 2_590 });
@@ -574,10 +574,10 @@ describe("useResumeRow (continue-watching cache)", () => {
 
   it("returns null when the item has no row or a non-positive position", () => {
     const { queryClient, wrapper } = sharedClient();
-    queryClient.setQueryData(itemKeys.continueWatching, [
+    queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 0, duration_seconds: 2_590 }),
       makeItem({ id: "item-2", position_seconds: 754, duration_seconds: 2_590 }),
-    ]);
+    ] });
 
     const { result: none } = renderHook(() => useResumeRow("item-unknown"), { wrapper });
     expect(none.current).toBeNull();
@@ -590,21 +590,20 @@ describe("useResumeRow (continue-watching cache)", () => {
 
 
 describe("use-item hooks (API-backed home rows)", () => {
-  it("useHomeFeed fetches the whole feed in one request and mirrors continue-watching", async () => {
+  it("useHomeFeed shares one feed request with progress bars", async () => {
     const watching = [
       makeItem({ id: "i1", title: "Halfway", position_seconds: 45, duration_seconds: 100, updated_at: 3 }),
     ];
     const feed = { libraries: [], featured: [], continue_watching: watching, favorites: [], recently_added: [] };
     homeMock.mockResolvedValue(apiOk(feed));
 
-    const { queryClient, wrapper } = sharedClient();
+    const { wrapper } = sharedClient();
     const { result } = renderHook(() => useHomeFeed(), { wrapper });
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data).toEqual(feed);
     expect(homeMock).toHaveBeenCalledTimes(1);
-    // The feed is the only source of continue-watching; mirror it so progress maps and Resume hints work.
-    expect(queryClient.getQueryData(itemKeys.continueWatching)).toEqual(watching);
+    expect(renderHook(() => useProgressMap(), { wrapper }).result.current).toEqual({ i1: 0.45 });
   });
 
   it("useHomeFeed refreshes when a scan or terminal enrichment event arrives", async () => {

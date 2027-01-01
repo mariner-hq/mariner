@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/PosterCard";
+import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useSeasonItems } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
@@ -43,6 +44,13 @@ export function SeasonEpisodeList({
             <PosterCard
               key={episode.id}
               item={{ ...episode, poster_url: episode.poster_url ?? posterFallback ?? null }}
+              menuContent={
+                <ItemActionMenu
+                  item={episode}
+                  canMarkWatched
+                  onPlay={() => void navigate({ to: "/player/$id", params: { id: episode.id } })}
+                />
+              }
               meta={
                 episode.episode_number != null
                   ? strings.detail.episodeNumber(season.season_number, episode.episode_number)

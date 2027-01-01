@@ -95,6 +95,22 @@ pub const HOME_ORDERING_KEY: &str = "home.ordering";
 /// Per-profile interface language override; `""` means match the device/default.
 pub const UI_LANGUAGE_KEY: &str = "interface.language";
 
+// The disjoint ranges guarantee a valid pair even when only one key is reset.
+pub const SAVE_PERCENT: PreferenceDef = PreferenceDef {
+    key: "playback.save_percent",
+    kind: PreferenceKind::IntRange { min: 0, max: 25 },
+    default_json: "5",
+    section: PreferenceSection::Playback,
+    hidden: false,
+};
+pub const COMPLETION_PERCENT: PreferenceDef = PreferenceDef {
+    key: "playback.completion_percent",
+    kind: PreferenceKind::IntRange { min: 75, max: 99 },
+    default_json: "95",
+    section: PreferenceSection::Playback,
+    hidden: false,
+};
+
 /// Every preference a profile may store. Order drives UI rendering.
 pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     PreferenceDef {
@@ -132,6 +148,8 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         section: PreferenceSection::Playback,
         hidden: false,
     },
+    SAVE_PERCENT,
+    COMPLETION_PERCENT,
     PreferenceDef {
         key: "playback.default_volume",
         kind: PreferenceKind::Percent,

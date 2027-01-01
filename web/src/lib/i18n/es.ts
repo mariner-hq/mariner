@@ -268,6 +268,8 @@ export const esStrings: LocaleBundle = {
         "interface.language": "Idioma de la interfaz",
         "playback.autoplay_next": "Reproducir automáticamente el siguiente episodio",
         "playback.next_up_wait": "Espera antes del siguiente episodio",
+        "playback.save_percent": "Guardar progreso a partir del",
+        "playback.completion_percent": "Marcar como visto al",
         "playback.resume_behaviour": "Al reanudar",
         "playback.default_volume": "Volumen predeterminado",
         "playback.on_finish": "Al terminar un título",
@@ -277,6 +279,8 @@ export const esStrings: LocaleBundle = {
         "home.ordering": "Orden de la pantalla de inicio",
       },
       hints: {
+        "playback.save_percent": "También establece el mínimo para seguir viendo. Se conservan las posiciones guardadas.",
+        "playback.completion_percent": "Se aplica a los próximos guardados sin cambiar el estado actual.",
         "interface.language":
           "En modo automático, Mariner usa el idioma del navegador si está disponible. Si no, usa el idioma predeterminado del servidor.",
         "playback.autoplay_next": "Inicia el siguiente episodio cuando termina uno.",
@@ -293,6 +297,8 @@ export const esStrings: LocaleBundle = {
       },
       units: {
         "playback.next_up_wait": " s",
+        "playback.save_percent": " %",
+        "playback.completion_percent": " %",
       },
       tokenLabels: {
         ask: "Preguntar cada vez",
@@ -974,6 +980,11 @@ export const esStrings: LocaleBundle = {
     share: "Compartir",
     removeFavorite: "Quitar de favoritos",
     addFavorite: "Añadir a favoritos",
+    markWatched: "Marcar como visto",
+    markUnwatched: "Marcar como no visto",
+    watchedFailed: "No se pudo actualizar el estado de visualización.",
+    watched: "Marcado como visto",
+    unwatched: "Marcado como no visto",
     playTitle: (title: string) => `Reproducir ${title}`,
     openDetails: (title: string) => `Abrir detalles de ${title}`,
     moreActions: (title: string) => `Más acciones para ${title}`,

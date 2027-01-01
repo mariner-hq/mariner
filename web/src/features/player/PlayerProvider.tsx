@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
 import {
@@ -68,7 +67,6 @@ const PARTY_BURN_PENDING_TIMEOUT_MS = 5_000;
  * anchors); direct play's offset is always 0.
  */
 export function PlayerProvider({ children, viewerId, notice }: { children: ReactNode; viewerId: string; notice?: ReactNode }) {
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [activeItemId, setActiveItemId] = useState("");
   /** Watch-together party id; "" = solo. Cleared when the active item changes. */
@@ -592,9 +590,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     wasPlayingRef,
     unmountRef,
     savePosition,
-    queryClient,
     // Any open item gets the pagehide save — direct mode included (endSession no-ops).
-    itemActive: activeItemId.length > 0,
+    activeItemId,
     enabled: !partyActive,
     endSession,
     playing,

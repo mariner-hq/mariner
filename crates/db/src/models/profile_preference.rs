@@ -4,9 +4,9 @@
 //! generic commands (upsert conflicts on `(profile_id, key)`); reads are plain
 //! pool queries.
 
-use crate::ProfileId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{ProfileId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -18,6 +18,28 @@ pub struct ProfilePreference {
     /// JSON-encoded value.
     pub value: String,
     pub updated_at: i64,
+}
+
+/// Read a related pair in one snapshot, including defaults-only viewers.
+pub async fn pair_for_user(
+    pool: &SqlitePool,
+    user: &UserId,
+    first: &str,
+    second: &str,
+) -> Result<(Option<String>, Option<String>), ModelError> {
+    let row = sqlx::query!(
+        r#"SELECT a.value AS "first?: String", b.value AS "second?: String"
+           FROM profiles p
+           LEFT JOIN profile_preferences a ON a.profile_id = p.id AND a.key = ?2
+           LEFT JOIN profile_preferences b ON b.profile_id = p.id AND b.key = ?3
+           WHERE p.user_id = ?1"#,
+        user,
+        first,
+        second
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.first, r.second)).unwrap_or_default())
 }
 
 /// Every persisted preference for a profile.

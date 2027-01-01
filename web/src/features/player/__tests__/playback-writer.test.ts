@@ -12,6 +12,17 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it("lets the server apply a zero percent floor", async () => {
+    const send = vi.fn().mockResolvedValue(accepted(0, 1));
+    const writer = playbackWriter(snapshot(), send, vi.fn());
+    writer.mutate(sample(0));
+    expect(send).not.toHaveBeenCalled();
+    writer.begin();
+    writer.mutate(sample(0));
+    await writer.retry();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ position_seconds: 0 }));
+  });
+
   it("reports an outage once while keeping the original command for retry", async () => {
     const send = vi.fn().mockRejectedValue(new TypeError("offline"));
     const events = { failed: vi.fn(), settled: vi.fn(), overflow: vi.fn() };

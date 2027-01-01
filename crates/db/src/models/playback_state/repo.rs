@@ -213,8 +213,8 @@ pub async fn find_continue_watching(
     push_episode_show_rating_join(&mut builder, restriction, "ps.media_item_id", "cw");
     builder.push(" WHERE ps.user_id = ");
     builder.push_bind(user_id);
-    builder.push(" AND ps.completed = 0 AND ps.position_seconds >= ");
-    builder.push_bind(ignore_floor);
+    builder.push(" AND ps.completed = 0 AND ps.position_seconds * 100 >= ");
+    builder.push_bind(ignore_floor * 100.0);
     builder.push(" * ps.duration_seconds AND mi.missing_since IS NULL");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "cw_show.content_rating");
@@ -288,9 +288,9 @@ pub async fn find_up_next(
     push_content_rating_join(&mut builder, restriction, "cand.id");
     builder.push(
         " WHERE f.rn = 1 \
-           AND (nps.id IS NULL OR nps.completed = 1 OR nps.position_seconds < ",
+           AND (nps.id IS NULL OR nps.completed = 1 OR nps.position_seconds * 100 < ",
     );
-    builder.push_bind(ignore_floor);
+    builder.push_bind(ignore_floor * 100.0);
     builder.push(" * nps.duration_seconds)");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "sh.content_rating");

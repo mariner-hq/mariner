@@ -111,8 +111,8 @@ export function useVideoEvents({
         liveRef.current.mediaWindowEnd = d;
         // No probed total (direct play, or an unprobed item) → the element's duration wins.
         if (totalDurationRef.current <= 0) {
-          totalDurationRef.current = d;
-          dispatch({ type: "duration", duration: liveRef.current.startSeconds + d });
+          totalDurationRef.current = liveRef.current.startSeconds + d;
+          dispatch({ type: "duration", duration: totalDurationRef.current });
         }
       }
     };
@@ -156,7 +156,7 @@ export function useVideoEvents({
       const total = totalDurationRef.current;
       if (persistPositionEnabled && total > 0) {
         persistPosition({
-          positionSeconds: video.currentTime + liveRef.current.startSeconds || total,
+          positionSeconds: total,
           durationSeconds: total,
         });
       }

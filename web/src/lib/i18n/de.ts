@@ -268,6 +268,8 @@ export const deStrings: LocaleBundle = {
         "interface.language": "Oberflächensprache",
         "playback.autoplay_next": "Nächste Folge automatisch abspielen",
         "playback.next_up_wait": "Wartezeit vor der nächsten Folge",
+        "playback.save_percent": "Fortschritt speichern ab",
+        "playback.completion_percent": "Als gesehen markieren ab",
         "playback.resume_behaviour": "Beim Fortsetzen",
         "playback.default_volume": "Standardlautstärke",
         "playback.on_finish": "Wenn ein Titel endet",
@@ -277,6 +279,8 @@ export const deStrings: LocaleBundle = {
         "home.ordering": "Reihenfolge der Startseite",
       },
       hints: {
+        "playback.save_percent": "Gilt auch für „Weiterschauen“. Gespeicherte Positionen bleiben erhalten.",
+        "playback.completion_percent": "Gilt für zukünftige Speicherungen. Der bisherige Status bleibt erhalten.",
         "interface.language":
           "Bei automatischer Auswahl verwendet Mariner die Sprache deines Browsers. Ist sie nicht verfügbar, gilt die Standardsprache des Servers.",
         "playback.autoplay_next": "Startet die nächste Folge, wenn eine endet.",
@@ -294,6 +298,8 @@ export const deStrings: LocaleBundle = {
       },
       units: {
         "playback.next_up_wait": " s",
+        "playback.save_percent": " %",
+        "playback.completion_percent": " %",
       },
       tokenLabels: {
         ask: "Jedes Mal fragen",
@@ -979,6 +985,11 @@ export const deStrings: LocaleBundle = {
     share: "Teilen",
     removeFavorite: "Aus Favoriten entfernen",
     addFavorite: "Zu Favoriten hinzufügen",
+    markWatched: "Als gesehen markieren",
+    markUnwatched: "Als ungesehen markieren",
+    watchedFailed: "Wiedergabestatus konnte nicht geändert werden.",
+    watched: "Als gesehen markiert",
+    unwatched: "Als ungesehen markiert",
     playTitle: (title: string) => `${title} abspielen`,
     openDetails: (title: string) => `Details zu ${title} öffnen`,
     moreActions: (title: string) => `Weitere Aktionen für ${title}`,

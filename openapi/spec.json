@@ -3616,7 +3616,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "List in-progress items (position at or above the 5% floor, not completed),\nmost recently updated first, as card summaries with their saved resume\nposition.",
+        "summary": "List in-progress items (at or above the profile minimum, not completed),\nmost recently updated first, as card summaries with their saved resume\nposition.",
         "operationId": "get_continue_watching",
         "responses": {
           "200": {
@@ -6955,7 +6955,7 @@
           "playback"
         ],
         "summary": "Update the viewer's resume position for an item.",
-        "description": "Positions below 5% of the duration create no row (204 — nothing changed);\npositions at or above 95% flip the row to `completed`. One row per\n(user, item) pair — repeated calls upsert, never append.",
+        "description": "Positions below the profile minimum (default 5%) change nothing (204);\nthe profile completion threshold (default 95%) is inclusive. One row per\n(user, item) pair — repeated calls upsert, never append.",
         "operationId": "update_playback_state",
         "parameters": [
           {
@@ -7309,7 +7309,7 @@
         "tags": [
           "playback"
         ],
-        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset clears current progress and completion,\nreturning null state while retaining lifetime plays, watch statistics and revision. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nbelow 5% is ignored, at least 95% completes. An identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.\nFor every intent, send expected_viewer from discovery to fence account changes.\nOmission or null is supported for compatibility: the write is scoped solely\nto the currently authenticated account, with no account-change protection.",
+        "summary": "Save against the observed revision. Progress cannot undo completion: use replay\nagainst a known completion. Explicit reset clears current progress and completion,\nreturning null state while retaining lifetime plays, watch statistics and revision. Never\nreset on ordinary restart or download removal. Use a fresh mutation UUID per\nimmutable request and retry with exactly the same payload. Probed duration wins;\nprofile save and completion thresholds apply when received (defaults 5% and 95%).\nUse watched for explicit movie/episode completion and reset for unwatched.\nBoth require the current revision and supersede earlier playback starts.\nWatched credits one transition, with zero seconds if duration is unknown.\nAn identical last accepted mutation\nreturns duplicate; stale or unsafe writes return conflict. Consume the returned\nsnapshot, never rebase an obsolete mutation. Ordering ignores device clocks.\nFor every intent, send expected_viewer from discovery to fence account changes.\nOmission or null is supported for compatibility: the write is scoped solely\nto the currently authenticated account, with no account-change protection.",
         "operationId": "put_playback_sync",
         "parameters": [
           {
@@ -20979,6 +20979,38 @@
                 "format": "double",
                 "maximum": 31536000,
                 "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mutation_id",
+              "base_revision",
+              "intent"
+            ],
+            "properties": {
+              "base_revision": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "expected_viewer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "intent": {
+                "type": "string",
+                "enum": [
+                  "watched"
+                ]
+              },
+              "mutation_id": {
+                "type": "string",
+                "format": "uuid"
               }
             }
           },

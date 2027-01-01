@@ -36,7 +36,7 @@ function useInvalidateMatch() {
     refresh({ predicate: ({ queryKey }) => playerKeys.isEpisodeNeighbour(queryKey) });
     for (const queryKey of [
       healthKeys.all, browseKeys.all, homeKeys.feed, itemKeys.all, itemKeys.searchAll,
-      itemKeys.continueWatching, showKeys.all, showKeys.seasonsAll, personKeys.all,
+      showKeys.all, showKeys.seasonsAll, personKeys.all,
       genreKeys.all, musicKeys.all, collectionKeys.all, smartPlaylistKeys.all, duplicateKeys.all,
     ]) {
       refresh({ queryKey });
