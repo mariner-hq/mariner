@@ -1,4 +1,4 @@
-import { useListingVisit } from "@/hooks/use-listing-visit";
+import { listingNavigation, useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -44,7 +44,7 @@ export function PersonPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
-      state: next.view ? { listingVisit: visit } : {},
+      state: listingNavigation(visit, next),
       to: "/person/$id",
       params: { id }, search: {
         sort: merged.sort,

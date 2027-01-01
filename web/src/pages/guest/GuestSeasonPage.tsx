@@ -1,4 +1,5 @@
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -14,7 +15,7 @@ export function GuestSeasonPage() {
   const { token, seasonId } = useParams({ from: "/share/$token/season/$seasonId" });
   const navigate = useNavigate();
   const { items: episodes, isPending, isError, refetch, loadMore, showFooter, isFetching, recovery, total } =
-    useGuestSeasonItems(token, seasonId);
+    useGuestSeasonItems(token, seasonId, useListingVisit());
 
   if (isPending) {
     return <LoadingState label={strings.common.loading} className="min-h-screen" />;

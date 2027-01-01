@@ -23,8 +23,9 @@ export function useCachedAlbumCovers() {
   return covers;
 }
 
-export function useMusicArtists() {
+export function useMusicArtists(visit?: string) {
   return usePaginatedQuery<components["schemas"]["ArtistResponse"]>({
+    visit,
     queryKey: musicKeys.artists,
     enabled: true,
     identity: rowId,
@@ -33,10 +34,11 @@ export function useMusicArtists() {
   });
 }
 
-export function useMusicArtist(id: string) {
+export function useMusicArtist(id: string, visit?: string) {
   type Detail = components["schemas"]["ArtistDetailResponse"];
   type Albums = Detail & { items: Detail["albums"]; total: number };
   return usePaginatedQuery<Detail["albums"][number], Albums>({
+    visit,
     queryKey: musicKeys.artist(id),
     enabled: Boolean(id),
     identity: rowId,
@@ -55,8 +57,9 @@ export function useMusicAlbum(id: string) {
   });
 }
 
-export function useAlbumTracks(id: string) {
+export function useAlbumTracks(id: string, visit?: string) {
   return usePaginatedQuery<components["schemas"]["ItemSummaryResponse"]>({
+    visit,
     queryKey: musicKeys.tracks(id),
     enabled: Boolean(id),
     identity: rowId,

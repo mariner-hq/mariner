@@ -107,8 +107,10 @@ export function useGuestShow(
 export function useGuestSeasonItems(
   token: string,
   seasonId: string,
+  visit?: string,
 ) {
   return usePaginatedQuery<PaginatedItemsResponse["items"][number]>({
+    visit,
     identity: rowId,
     queryKey: guestKeys.seasonItems(token, seasonId),
     queryFn: async (offset, _cursor, signal) => {

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { useListingVisit } from "@/hooks/use-listing-visit";
 import { RouteFallback } from "@/components/ui/RouteFallback";
 import { MusicTrackList } from "@/features/music/components/MusicTrackList";
 import { useAlbumTracks, useMusicAlbum } from "@/features/music/hooks/use-music";
@@ -19,7 +20,7 @@ export function AlbumPage() {
 
 function AlbumContent({ id }: { id: string }) {
   const album = useMusicAlbum(id);
-  const tracks = useAlbumTracks(id);
+  const tracks = useAlbumTracks(id, useListingVisit());
   const playback = useAlbumPlayback(id);
   if (album.isLoading) return <RouteFallback />;
   if (!album.data) {

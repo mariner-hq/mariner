@@ -1,4 +1,4 @@
-import { useListingVisit } from "@/hooks/use-listing-visit";
+import { listingNavigation, useListingVisit } from "@/hooks/use-listing-visit";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
@@ -34,7 +34,7 @@ export function FavoritesPage() {
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
-      state: next.view ? { listingVisit: visit } : {},
+      state: listingNavigation(visit, next),
       to: "/favorites",
       search: {
         sort: merged.sort,
