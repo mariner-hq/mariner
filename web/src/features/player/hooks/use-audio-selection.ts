@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useToast } from "@/components/ui/use-toast";
+import { useCallback, useMemo, useState } from "react";
 import { displayLanguage, formatCodec } from "@/lib/format";
 import { languageCode } from "@/lib/media-codes";
 import { strings } from "@/lib/strings";
@@ -19,51 +18,33 @@ function option(track: Track) {
   return { id: String(track.track_index), label: label || `#${track.track_index}`, channels };
 }
 
-export function useAudioSelection(itemId: string, info: Info | undefined, solo: boolean, unmappedFallback: boolean) {
+export function projectAudio(summary: NonNullable<Info["summary"]>, track: Track) {
+  return { ...summary, audio_codec: track.codec, audio_channels: track.channels };
+}
+
+export function useAudioSelection(itemId: string, info: Info | undefined, solo: boolean) {
   const tracks = solo && info?.summary?.video_codec && info.audio_tracks.length > 1
     ? info.audio_tracks : undefined;
-  const [choice, setChoice] = useState<{ item: string; index: number } | null>(null);
-  // Late metadata can populate the menu, but assigning a track to an already
-  // running fallback would replace its HLS reader at the original anchor.
-  const currentChoice = choice?.item === itemId ? choice.index : undefined;
-  const preferred = currentChoice ?? info?.preferred_audio_index;
-  const selected = unmappedFallback && currentChoice === undefined
-    ? undefined
+  const [launch, setLaunch] = useState<{ item: string; index: number | null | undefined } | null>(null);
+  const [choice, setChoice] = useState<number>();
+  const started = launch?.item === itemId;
+  const preferred = started ? choice ?? launch.index : info?.preferred_audio_index;
+  // An unmapped launch stays unmapped when the probe recovers. Only the
+  // menu reflects refreshed metadata until an explicit switch.
+  const selected = started && preferred === null ? undefined
     : tracks?.find((track) => track.track_index === preferred) ?? info?.audio_tracks[0];
   const audioIndex = tracks ? selected?.track_index : undefined;
   const audioTracks = useMemo(() => tracks?.map(option) ?? [], [tracks]);
   const summary = useMemo(() => {
     if (!info?.summary || !tracks || !selected) return info?.summary ?? null;
-    return { ...info.summary, audio_codec: selected.codec, audio_channels: selected.channels };
+    return projectAudio(info.summary, selected);
   }, [info?.summary, tracks, selected]);
-  // A preference refresh in the mini-player applies at the next launch.
-  useEffect(() => {
-    setChoice((current) => {
-      if (audioIndex === undefined) return null;
-      return current?.item === itemId && current.index === audioIndex
-        ? current : { item: itemId, index: audioIndex };
-    });
-  }, [itemId, audioIndex]);
-  const choose = useCallback((index: number | undefined) => {
-    setChoice(index === undefined ? null : { item: itemId, index });
+  // Null denotes probe fallback. An ordinary single-track source has no
+  // explicit mapping but still supplies its language to subtitle selection.
+  const startAudio = useCallback((index: number | null | undefined) => {
+    setLaunch({ item: itemId, index });
+    setChoice(undefined);
   }, [itemId]);
-  return { tracks, selected, audioIndex, audioTracks, summary, choose };
-}
-
-/** One rollback per explicit change, retired when the replacement can play. */
-export function useAudioRollback(
-  itemId: string,
-  failed: boolean,
-) {
-  const previous = useRef<(() => void) | null>(null);
-  const toast = useToast();
-  useEffect(() => () => { previous.current = null; }, [itemId]);
-  useEffect(() => {
-    if (!failed || !previous.current) return;
-    const rollback = previous.current;
-    previous.current = null;
-    rollback();
-    toast.show(strings.player.audioSwitchFailed);
-  }, [failed, toast]);
-  return previous;
+  const resetAudio = useCallback(() => setLaunch(null), []);
+  return { tracks, selected, audioIndex, audioTracks, summary, startAudio, resetAudio, choose: setChoice };
 }

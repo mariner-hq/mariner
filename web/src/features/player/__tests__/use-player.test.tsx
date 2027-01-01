@@ -1,4 +1,5 @@
 import { snapshot } from "./playback-snapshot";
+import * as directPlay from "@/features/player/lib/direct-play";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { authSession } from "@/test/mocks/auth";
@@ -707,6 +708,25 @@ describe("PlayerProvider", () => {
     if (fail) expect(videoEl().currentTime).toBe(92);
     expect(playSpy).not.toHaveBeenCalled();
     expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+  });
+
+  it("plans a manual stereo to multichannel switch using the selected codec and channels", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const plan = vi.spyOn(directPlay, "explainPlaybackMode");
+    api("items.technical_info.get").mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 1,
+      audio_tracks: [
+        { track_index: 1, codec: "aac", channels: 2 },
+        { track_index: 7, codec: "ac3", channels: 6 },
+      ],
+      summary: { container: "mp4", video_codec: "h264", audio_codec: "aac", audio_channels: 2, duration_seconds: 2590 },
+    }));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    fireEvent.canPlay(videoEl());
+    act(() => resultRef.current?.actions.setAudio("7"));
+    expect(plan).toHaveBeenLastCalledWith(videoEl(), expect.objectContaining({ audio_codec: "ac3", audio_channels: 6 }), true);
   });
 
   it("returns to the working audio after a failed switch", async () => {

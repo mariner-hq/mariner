@@ -1,3 +1,4 @@
+import { SourceTransition } from "@/features/player/lib/source-transition";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -51,7 +52,8 @@ import { MusicTransport } from "@/features/player/components/MusicTransport";
 import { MusicPlaybackContext } from "@/features/player/hooks/use-music-playback";
 import { useMusicQueue } from "@/features/player/hooks/use-music-queue";
 import { useNativeRecovery } from "@/features/player/hooks/use-native-recovery";
-import { useAudioRollback, useAudioSelection } from "@/features/player/hooks/use-audio-selection";
+import { useAudioSwitch } from "@/features/player/hooks/use-audio-switch";
+import { useAudioSelection } from "@/features/player/hooks/use-audio-selection";
 import { PlayerShell } from "@/features/player/components/PlayerShell";
 import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -111,8 +113,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   /* Profile-backed preferences; defaults mirror the registry before the query resolves. */
   const playerPrefs = usePlayerPreferences();
-  const { tracks, selected, audioIndex, audioTracks, summary: playbackSummary, choose } =
-    useAudioSelection(activeItemId, technicalInfo, !partyId, playback?.reason === "probe_unavailable");
+  const audio = useAudioSelection(activeItemId, technicalInfo, !partyId);
+  const { tracks, selected, audioIndex, audioTracks, summary: playbackSummary, startAudio, resetAudio } = audio;
   const {
     subtitle,
     subtitleOffset,
@@ -173,16 +175,11 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   const liveRef = useRef<LiveState>({ ...BASE_LIVE });
   const unmountRef = useRef({ itemId: "", duration: 0, startSeconds: 0 });
   const positionRef = useRef(0); // media time
-  // Absolute content time while a failed element cannot supply a valid clock.
-  const recoveryTarget = useRef<number | null>(null);
+  const [source] = useState(() => new SourceTransition());
   /** Media-time length of the transcode window (HLS) or the full duration (direct). */
   const totalDurationRef = useRef(0);
-  /** Resume position applied after direct-play metadata arrives. */
-  const pendingSeekRef = useRef<number | null>(null);
   const playingRef = useRef(false);
   const wasPlayingRef = useRef(false);
-  /** Play once the stream is attachable — set by the resume choice and by far-seeks while playing. */
-  const autoPlayRef = useRef(false);
   const recoveriesRef = useRef(0);
   const volumeRef = useRef(70);
   const mutedRef = useRef(false);
@@ -241,7 +238,6 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     videoError,
     preparingStream,
   } = media;
-  const rollbackAudio = useAudioRollback(activeItemId, Boolean(videoError || hlsError));
 
   /* Seed the volume from the profile preference once it loads, until the user overrides it. */
   useEffect(() => {
@@ -316,13 +312,12 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   /* A party is a separate session even when the mini-player has the same item. */
   useEffect(() => {
-    autoPlayRef.current = false;
+    source.cancel();
+    resetAudio();
     playingRef.current = false;
     wasPlayingRef.current = false;
     positionRef.current = 0;
-    recoveryTarget.current = null;
     recoveriesRef.current = 0;
-    pendingSeekRef.current = null;
     manualLevelRef.current = null;
     totalDurationRef.current = 0;
     liveRef.current = { ...BASE_LIVE, itemId: activeItemId };
@@ -342,7 +337,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     setResumePosition(null);
     // A drawer open for the PREVIOUS item must not pop over the next one.
     closeDrawer();
-  }, [activeItemId, partyId, setNextUpVisible, closeDrawer]);
+  }, [activeItemId, partyId, setNextUpVisible, closeDrawer, source, resetAudio]);
 
   /* Party mode is single-item: cleared in the render phase, not an effect. On
      a same-commit open(item) + openParty(item), the reset effect's closure
@@ -357,8 +352,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     partyId,
     itemId: activeItemId,
     videoRef,
-    autoPlayRef,
-    pendingSeekRef,
+    source,
     dispatch,
     setStartSeconds,
   });
@@ -400,11 +394,10 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
         total > 0
           ? Math.min(Math.max(0, current), Math.max(0, total - HLS_END_RUNWAY_S))
           : Math.max(0, current);
-      autoPlayRef.current = playingRef.current;
+      source.arm(playingRef.current);
       endSessionRef.current();
       setHdrTransitioning(true);
       dispatch({ type: "position", position: capped });
-      pendingSeekRef.current = null;
       setHdrRequested(enabled);
       setStartSeconds(capped);
     },
@@ -415,11 +408,10 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       effectiveHdrEnabled,
       videoRef,
       liveRef,
-      autoPlayRef,
+      source,
       playingRef,
       endSessionRef,
       dispatch,
-      pendingSeekRef,
       setStartSeconds,
     ],
   );
@@ -495,10 +487,9 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
             total > 0
               ? Math.min(Math.max(0, current), Math.max(0, total - HLS_END_RUNWAY_S))
               : Math.max(0, current);
-          autoPlayRef.current = playingRef.current;
+          source.arm(playingRef.current);
           endSessionRef.current();
           dispatch({ type: "position", position: capped });
-          pendingSeekRef.current = null;
           setStartSeconds(capped);
         }
       }
@@ -513,11 +504,10 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       queuePartyBurnControl,
       videoRef,
       liveRef,
-      autoPlayRef,
+      source,
       playingRef,
       endSessionRef,
       dispatch,
-      pendingSeekRef,
       setStartSeconds,
       setSubtitleState,
     ],
@@ -586,7 +576,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   /* Party status is recorded by the server from its authoritative clock; the
      client must not write playback_state in party mode. */
   const { persistNow } = usePositionPersistence({
-    recoveryTarget,
+    source,
     videoRef,
     liveRef,
     positionRef,
@@ -658,6 +648,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       // `ok` without a summary is inconsistent; never wait on it.
       (technicalInfo?.probe_state === "ok" && !technicalInfo.summary)
     ) {
+      startAudio(null);
       setPlayback({ mode: "hls", reason: "probe_unavailable" });
       return;
     }
@@ -666,9 +657,11 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     // A native source cannot guarantee a non-primary or ambiguous default.
     const needsMapping = tracks !== undefined &&
       (audioIndex !== tracks[0]?.track_index || tracks.slice(1).some((track) => track.is_default));
+    startAudio(audioIndex);
     setPlayback(explainPlaybackMode(videoRef.current, summary, needsMapping));
   }, [
     playbackSummary,
+    startAudio,
     audioIndex,
     tracks,
     activeItemId,
@@ -691,14 +684,13 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
     if (position === null || (musicQueue ? !musicQueue.resume : playerPrefs.resumeBehaviour === "restart")) {
       setResumePosition(null);
-      autoPlayRef.current = true;
+      source.requestPlay(true);
       setStartSeconds(0);
       return;
     }
     if (musicQueue || playerPrefs.resumeBehaviour === "resume") {
       setResumePosition(null);
-      autoPlayRef.current = true;
-      pendingSeekRef.current = mode === "remux" ? 0 : mode === "direct" && position > 0 ? position : null;
+      source.arm(true, mode === "remux" ? 0 : mode === "direct" && position > 0 ? position : null);
       setStartSeconds(Math.max(0, position));
       return;
     }
@@ -713,6 +705,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     playbackState,
     partyActive,
     playerPrefs.resumeBehaviour,
+    source,
     musicQueue,
   ]);
 
@@ -753,51 +746,26 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     // The failed source's media clock becomes the new content anchor.
     // Clear the relative position before the next pause/persistence tick.
     positionRef.current = 0;
-    recoveryTarget.current = target;
-    pendingSeekRef.current = null;
-    autoPlayRef.current = true;
+    source.begin("hls", target, true);
     dispatch({ type: "play" });
     dispatch({ type: "position", position: target });
     setStartSeconds(target);
     setPlayback({ mode: "hls", reason: "playback_error" });
-  }, []);
+  }, [source]);
   const {
     onNativeError, toggleFailedSource, retryNativeSource, seekFailedSource, finalizeFailedSource,
   } = useNativeRecovery({
-    recoveryTarget,
+    source,
     itemId: activeItemId, mode, enabled: !partyActive && !musicQueue,
-    startSeconds, remuxFinalizeTick, videoRef, autoPlayRef, playingRef, pendingSeekRef, positionRef, dispatch, switchToHls,
+    startSeconds, remuxFinalizeTick, videoRef, playingRef, positionRef, dispatch, switchToHls,
   });
 
-  const setAudio = useCallback((id: string) => {
-    const next = tracks?.find((track) => String(track.track_index) === id);
-    if (!next || next.track_index === audioIndex ||
-        !playback || !playbackSummary || partyActive || musicQueue || hdrTransitioning) return;
-    const nativeSeek = playback.mode === "hls" ? null : pendingSeekRef.current;
-    const current = recoveryTarget.current ??
-      (nativeSeek ?? videoRef.current?.currentTime ?? positionRef.current) + liveRef.current.startSeconds;
-    const wasPlaying = recoveryTarget.current !== null ? autoPlayRef.current : playingRef.current;
-    const replace = (index: number | undefined, plan: PlaybackExplanation, target: number, play: boolean) => {
-      endSessionRef.current();
-      autoPlayRef.current = play;
-      recoveryTarget.current = target;
-      positionRef.current = 0;
-      pendingSeekRef.current = plan.mode === "direct" ? target : plan.mode === "hls" ? null : 0;
-      setRemuxFinalized(false);
-      remuxFinalizedRef.current = false;
-      recoveriesRef.current = 0;
-      setStartSeconds(target);
-      setPlayback(plan);
-      choose(index);
-      dispatch({ type: "dismissError" });
-      dispatch({ type: "position", position: target });
-    };
-    rollbackAudio.current ??= () => replace(audioIndex, playback, recoveryTarget.current ?? current, autoPlayRef.current);
-    const plan = playback.mode === "hls" ? playback : explainPlaybackMode(
-      videoRef.current, { ...playbackSummary, audio_codec: next.codec }, true,
-    );
-    replace(next.track_index, plan, current, wasPlaying);
-  }, [audioIndex, tracks, playback, playbackSummary, partyActive, musicQueue, hdrTransitioning, choose, rollbackAudio]);
+  const setAudio = useAudioSwitch({
+    source, audio, playback, disabled: partyActive || !!musicQueue || hdrTransitioning,
+    failed: Boolean(videoError || hlsError), videoRef, playingRef, positionRef, liveRef,
+    endSessionRef, recoveriesRef, remuxFinalizedRef, setRemuxFinalized,
+    setStartSeconds, setPlayback, dispatch,
+  });
 
   /* A growing remux plays immediately; once the job finishes the server flips
      the URL to Range serving and the src re-points at the finalized file. */
@@ -819,16 +787,15 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
         setRemuxFinalized(false);
         setStartSeconds(recovery.position);
       }
-      pendingSeekRef.current = recovery ? Math.max(0, recovery.position - anchor) : positionRef.current;
-      autoPlayRef.current = recovery?.play ?? playingRef.current;
+      source.arm(recovery?.play ?? playingRef.current,
+        recovery ? Math.max(0, recovery.position - anchor) : positionRef.current);
       setRemuxFinalizeTick((tick) => tick + 1);
     },
   });
 
   /* Attach playback: direct (native + Range) or HLS (lazy transcode), once the resume choice and mode are decided. */
   usePlaybackAttach({
-    rollbackAudio,
-    recoveryTarget,
+    source,
     positionRef,
     playbackSync: playbackRevision !== undefined,
     videoRef,
@@ -846,7 +813,6 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     tiers: partyActive ? partyTiers : hlsSession?.active_tiers,
     manualLevelRef,
     recoveriesRef,
-    autoPlayRef,
     dispatch,
     setQualityLevels,
     setQualityControllable,
@@ -907,11 +873,11 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   // A failed manual switch has a known working source, even while paused.
   const handleNativeError = useCallback(
-    () => rollbackAudio.current === null && onNativeError(),
-    [rollbackAudio, onNativeError],
+    () => !source.switching && onNativeError(),
+    [source, onNativeError],
   );
   useVideoEvents({
-    recoveryTarget,
+    source,
     onNativeError: handleNativeError,
     onPlaybackStart: savePosition.begin,
     videoRef,
@@ -925,8 +891,6 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     liveRef,
     totalDurationRef,
     modeRef,
-    pendingSeekRef,
-    autoPlayRef,
     setNextUpVisible,
     onFinished: handleFinished,
     seekHoldRef: partySeekHoldRef,
@@ -952,16 +916,14 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   }, [dispatch]);
 
   const { togglePlay: toggleMedia, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
-    recoveryTarget,
+    source,
     seekFailedSource,
     videoRef,
     stageRef,
     liveRef,
     modeRef,
     endSessionRef,
-    autoPlayRef,
     playingRef,
-    pendingSeekRef,
     finalizedRef: remuxFinalizedRef,
     setRemuxFinalized,
     restart: savePosition.restart,
@@ -1010,8 +972,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     dispatch,
     persistNow,
     endSessionRef,
-    autoPlayRef,
-    pendingSeekRef,
+    source,
     mode,
     fallbackToHls: retryNativeSource,
     refetchHls,
@@ -1067,11 +1028,9 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
   const toggleCurrentSource = () => {
     const video = videoRef.current;
-    if ((modeRef.current === "hls" || pendingSeekRef.current !== null) && recoveryTarget.current !== null) {
-      // load() pauses the unloaded element. Until attachment, toggle the
-      // pending start instead of calling play() on that empty element.
-      autoPlayRef.current = !autoPlayRef.current;
-      dispatch({ type: autoPlayRef.current ? "play" : "pause" });
+    const pendingPlay = source.togglePending(modeRef.current);
+    if (pendingPlay !== null) {
+      dispatch({ type: pendingPlay ? "play" : "pause" });
       return;
     }
     if (video?.paused) {
@@ -1085,7 +1044,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       // Let the new source start playback once it is ready.
       if (video.ended && liveRef.current.startSeconds > 0) {
         seekExact(0);
-        autoPlayRef.current = true;
+        source.requestPlay(true);
         return;
       }
       // Element zero on a reminted stream is the window start, not a replay.

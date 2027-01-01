@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 
@@ -6,7 +7,7 @@ import { POSITION_SAVE_INTERVAL_MS } from "@/features/player/lib/player-constant
 import type { LiveState } from "@/features/player/lib/player-utils";
 
 interface PositionPersistenceParams {
-  recoveryTarget?: RefObject<number | null>;
+  source?: SourceTransition;
   videoRef: RefObject<HTMLVideoElement | null>;
   liveRef: RefObject<LiveState>;
   positionRef: RefObject<number>;
@@ -24,7 +25,7 @@ interface PositionPersistenceParams {
 /** Position persistence: the 10s tick, pause/ended, unmount and pagehide saves.
  *  Values come from refs so the latest position survives a mid-frame unmount. */
 export function usePositionPersistence({
-  recoveryTarget,
+  source,
   videoRef,
   liveRef,
   positionRef,
@@ -42,11 +43,11 @@ export function usePositionPersistence({
   const persistNow = useCallback(() => {
     if (!enabled) return;
     const { itemId, totalDuration, startSeconds } = liveRef.current;
-    const pos = recoveryTarget?.current ?? ((videoRef.current?.currentTime ?? positionRef.current) + startSeconds);
+    const pos = source?.position ?? ((videoRef.current?.currentTime ?? positionRef.current) + startSeconds);
     if (itemId.length > 0 && pos >= 0 && totalDuration > 0) {
       savePosition.mutate({ positionSeconds: pos, durationSeconds: totalDuration });
     }
-  }, [enabled, liveRef, positionRef, videoRef, savePosition, recoveryTarget]);
+  }, [enabled, liveRef, positionRef, videoRef, savePosition, source]);
 
   /* ---- Persist + end the session on pagehide. React cleanup does not run on
      tab close, so direct mode would lose its final position (`endSession` is a
@@ -72,16 +73,16 @@ export function usePositionPersistence({
       const duration = totalDurationRef.current;
       if (liveRef.current.itemId !== activeItemId || !Number.isFinite(duration) || duration <= 0) return;
       lastWriter.current.mutate({
-        positionSeconds: recoveryTarget?.current ?? (positionRef.current + liveRef.current.startSeconds),
+        positionSeconds: source?.position ?? (positionRef.current + liveRef.current.startSeconds),
         durationSeconds: duration,
       });
     }, POSITION_SAVE_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [activeItemId, enabled, playing, liveRef, positionRef, totalDurationRef, recoveryTarget]);
+  }, [activeItemId, enabled, playing, liveRef, positionRef, totalDurationRef, source]);
 
   /* ---- Persist on pause / ended. ---- */
   useEffect(() => {
-    const position = recoveryTarget?.current ?? (positionRef.current + liveRef.current.startSeconds);
+    const position = source?.position ?? (positionRef.current + liveRef.current.startSeconds);
     if (
       enabled &&
       wasPlayingRef.current &&
@@ -95,7 +96,7 @@ export function usePositionPersistence({
       });
     }
     wasPlayingRef.current = playing;
-  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef, recoveryTarget]);
+  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef, source]);
 
   /* ---- Persist on real unmount — fire-and-forget, cleanup can't await. ---- */
   // Capture the final keepalive before passive cleanup retires the viewer's
@@ -106,16 +107,16 @@ export function usePositionPersistence({
     // at unmount.
     const unmount = unmountRef;
     const position = positionRef;
-    const recovery = recoveryTarget;
+    const recovery = source;
     return () => {
       if (!enabled) return;
       const { itemId: id, duration: dur, startSeconds: start } = unmount.current;
-      const pos = recovery?.current ?? ((video?.currentTime ?? position.current) + start);
+      const pos = recovery?.position ?? ((video?.currentTime ?? position.current) + start);
       if (id && pos >= 0 && dur > 0) {
         lastWriter.current.mutate({ positionSeconds: pos, durationSeconds: dur });
       }
     };
-  }, [enabled, videoRef, positionRef, unmountRef, recoveryTarget]);
+  }, [enabled, videoRef, positionRef, unmountRef, source]);
 
   return { persistNow };
 }

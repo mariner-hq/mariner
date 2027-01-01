@@ -27,7 +27,8 @@ export async function waitForManifestReady(
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
-  while (!signal.aborted) {
+  const aborted = () => signal.aborted;
+  while (!aborted()) {
     try {
       // parseAs text — an m3u8 is text, not JSON. The endpoint declares no error
       // schema for text bodies, so readiness is judged by the HTTP status.
@@ -37,7 +38,7 @@ export async function waitForManifestReady(
         parseAs: "text",
       });
       if (res.response.ok) {
-        if (signal.aborted || Date.now() > deadline) return false;
+        if (aborted() || Date.now() > deadline) return false;
         if (typeof res.data === "string") options.onManifest?.(res.data);
         return true;
       }
@@ -49,7 +50,7 @@ export async function waitForManifestReady(
       // Aborted or a transient network failure — keep polling until the
       // deadline; the signal is re-checked at the top of the loop.
     }
-    if (signal.aborted || Date.now() >= deadline) return false;
+    if (aborted() || Date.now() >= deadline) return false;
     await sleep(Math.min(pollMs, deadline - Date.now()), signal);
   }
   return false;

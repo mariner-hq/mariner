@@ -1,3 +1,4 @@
+import { SourceTransition } from "@/features/player/lib/source-transition";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import Hls, { LoaderContextType } from "hls.js";
 import { afterEach, expect, it, vi } from "vitest";
@@ -32,7 +33,7 @@ function attach() {
     playbackSync: true, activeItemId: "item", mode: "hls", positionRef: { current: 0 }, startSeconds: 0, windowStartSeconds: 0,
     hlsUrl: "/api/v1/hls/s1/master.m3u8", sessionId: "s1", summary: null, tiers: undefined,
     videoRef: { current: video }, hlsRef: { current: null }, manualLevelRef: { current: null },
-    recoveriesRef: { current: 0 }, autoPlayRef: { current: false }, remuxFinalizeTick: 0,
+    recoveriesRef: { current: 0 }, source: new SourceTransition(), remuxFinalizeTick: 0,
     remuxFinalizedRef: { current: false }, setStartSeconds: vi.fn(), dispatch: vi.fn(),
     setQualityLevels: vi.fn(), setQualityControllable: vi.fn(),
   };

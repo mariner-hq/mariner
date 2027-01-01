@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type HlsType from "hls.js";
@@ -20,8 +21,7 @@ import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { strings } from "@/lib/strings";
 
 interface PlaybackAttachParams {
-  rollbackAudio?: RefObject<(() => void) | null>;
-  recoveryTarget?: RefObject<number | null>;
+  source: SourceTransition;
   positionRef: RefObject<number>;
   playbackSync: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -50,7 +50,6 @@ interface PlaybackAttachParams {
   tiers: string[] | undefined;
   manualLevelRef: RefObject<string | null>;
   recoveriesRef: RefObject<number>;
-  autoPlayRef: RefObject<boolean>;
   dispatch: MediaDispatch;
   setQualityLevels: (value: QualityOption[]) => void;
   /** Whether hls.js drives playback (false on Safari's native HLS) — the quality
@@ -61,8 +60,7 @@ interface PlaybackAttachParams {
 /** Attaches the chosen playback mode to the video element, once the resume
  *  choice is made (startSeconds != null) and the mode is decided. */
 export function usePlaybackAttach({
-  rollbackAudio,
-  recoveryTarget,
+  source,
   positionRef,
   videoRef,
   hlsRef,
@@ -79,7 +77,6 @@ export function usePlaybackAttach({
   tiers,
   manualLevelRef,
   recoveriesRef,
-  autoPlayRef,
   dispatch,
   setQualityLevels,
   setQualityControllable,
@@ -92,11 +89,6 @@ export function usePlaybackAttach({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
-    const rollback = rollbackAudio?.current;
-    const acceptAudio = () => {
-      if (rollbackAudio && rollbackAudio.current === rollback) rollbackAudio.current = null;
-    };
-
     if (mode === "direct" || mode === "remux") {
       if (!playbackSync) return;
       // The native element handles seeking; the resume position applies in
@@ -105,13 +97,11 @@ export function usePlaybackAttach({
       // same-URL src reassignment may hit the cache.
       dispatch({ type: "preparing", preparing: false });
       setQualityControllable(false);
-      if (rollback) video.addEventListener("canplay", acceptAudio, { once: true });
       video.src =
         mode === "remux"
           ? `${remuxStreamUrl(activeItemId, summary, startSeconds, audioIndex)}&playback_sync=true${remuxFinalizedRef.current ? "&final=1" : ""}`
           : `/api/v1/items/${activeItemId}/stream?playback_sync=true`;
       return () => {
-        video.removeEventListener("canplay", acceptAudio);
         video.removeAttribute("src");
         try {
           video.load();
@@ -206,7 +196,7 @@ export function usePlaybackAttach({
           ) {
             consecutiveRemintAttemptsRef.current += 1;
             const target = hlsRemintTarget(windowStartSeconds, fragStart);
-            autoPlayRef.current = !video.paused;
+            source.requestPlay(!video.paused);
             dispatch({ type: "position", position: target });
             dispatch({ type: "preparing", preparing: true });
             setStartSeconds(target);
@@ -237,28 +227,24 @@ export function usePlaybackAttach({
 
       // Start from the window start once the stream is attachable; skipped when
       // a far-seek re-minted while paused.
-      const target = recoveryTarget?.current;
-      const recovering = target != null;
-      // The server can back off an anchor near the end. Seek within the
-      // returned window instead of replaying the backed-off interval.
-      const offset = target == null ? 0 : Math.max(0, target - windowStartSeconds);
+      const attachment = source.hlsAttachment(windowStartSeconds);
       const finish = () => {
-        if (isDisposed() || recoveryTarget?.current !== target) return;
-        if (offset > 0) {
-          video.currentTime = offset;
-          positionRef.current = offset;
+        if (isDisposed()) return;
+        const play = attachment.ready();
+        if (play === null) return;
+        if (attachment.offset > 0) {
+          video.currentTime = attachment.offset;
+          positionRef.current = attachment.offset;
         }
-        if (recoveryTarget) recoveryTarget.current = null;
-        acceptAudio();
-        if (autoPlayRef.current) {
+        if (play) {
           void attemptPlay(video)?.catch(() => {
-            if (recovering && !isDisposed() && video.paused) dispatch({ type: "pause" });
+            if (attachment.recovering && !isDisposed() && video.paused) dispatch({ type: "pause" });
           });
         }
       };
       // Keep the content target authoritative through load(), including
       // pause saves and a second switch before the new source can play.
-      if (rollback || offset > 0) {
+      if (attachment.waitForMedia) {
         video.preload = "auto";
         video.addEventListener("canplay", finish, { once: true, signal: abort.signal });
       } else {
@@ -305,9 +291,8 @@ export function usePlaybackAttach({
     };
   }, [
     activeItemId,
-    rollbackAudio,
     positionRef,
-    recoveryTarget,
+    source,
     playbackSync,
     mode,
     startSeconds,
@@ -322,7 +307,6 @@ export function usePlaybackAttach({
     hlsRef,
     manualLevelRef,
     recoveriesRef,
-    autoPlayRef,
     dispatch,
     setQualityLevels,
     setQualityControllable,

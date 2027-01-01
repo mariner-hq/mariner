@@ -1,3 +1,4 @@
+import type { SourceTransition } from "@/features/player/lib/source-transition";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { components } from "@/types/api";
@@ -27,9 +28,8 @@ interface UsePartyModeParams {
   partyId: string;
   /** A `?party=` for a DIFFERENT item (stale share, forged URL) is dropped. */
   itemId: string;
+  source: SourceTransition;
   videoRef: RefObject<HTMLVideoElement | null>;
-  autoPlayRef: RefObject<boolean>;
-  pendingSeekRef: RefObject<number | null>;
   dispatch: MediaDispatch;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
 }
@@ -67,8 +67,7 @@ export function usePartyMode({
   partyId,
   itemId,
   videoRef,
-  autoPlayRef,
-  pendingSeekRef,
+  source,
   dispatch,
   setStartSeconds,
 }: UsePartyModeParams): PartyModeController {
@@ -114,15 +113,13 @@ export function usePartyMode({
   useEffect(() => {
     if (!active || !session) return;
     // Manifest readiness can lag a pause within the same session.
-    autoPlayRef.current = transport?.playing ?? false;
-    if (appliedSessionRef.current === session.session_id) return;
-    appliedSessionRef.current = session.session_id;
-    pendingSeekRef.current = Math.max(0, (transport?.position_seconds ?? session.session_start_seconds) - session.session_start_seconds);
+    source.arm(transport?.playing ?? false,
+      Math.max(0, (transport?.position_seconds ?? session.session_start_seconds) - session.session_start_seconds));
     setStartSeconds(session.session_start_seconds);
     // Publish the server anchor as the initial position — a paused room is
     // heartbeat-silent, so the scrubber would otherwise sit at 00:00.
     dispatch({ type: "position", position: transport?.position_seconds ?? session.session_start_seconds });
-  }, [active, session, transport, autoPlayRef, pendingSeekRef, setStartSeconds, dispatch]);
+  }, [active, session, transport, source, setStartSeconds, dispatch]);
 
   /* ---- Element application (server → element). Transitions and heartbeats share
      one shape: apply play/pause, then correct the element when the server anchor
