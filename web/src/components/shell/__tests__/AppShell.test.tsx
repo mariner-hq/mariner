@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -10,22 +10,28 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
+import { AuthGuard } from "@/pages/auth/AuthGuard";
 import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { resolveTheme } from "@/features/theming/lib/resolve";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
+import type * as AuthHooks from "@/hooks/use-auth";
+import { client } from "@/lib/client";
+import { assignDocument } from "@/lib/navigation";
 import { authSession } from "@/test/mocks/auth";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { FakeLocalStorage } from "@/test/mocks";
 
-vi.mock("@/hooks/use-auth", () => ({
+vi.mock("@/lib/navigation", () => ({ assignDocument: vi.fn() }));
+vi.mock("@/hooks/use-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof AuthHooks>(),
   useCurrentUser: vi.fn(),
-  useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 function renderAppShell(initialEntry = "/", rail = false) {
   const theme = resolveTheme({ schema: 1, id: "test", name: "Test", tokens: {} });
-  const rootRoute = createRootRoute({ component: Outlet });
+  const rootRoute = createRootRoute({ component: AuthGuard });
+  const playerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/player/$id", component: () => <div>Playback</div> });
   const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: "shell", component: AppShell });
   const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: "/", component: Outlet });
   const adminRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin", component: Outlet });
@@ -44,22 +50,25 @@ function renderAppShell(initialEntry = "/", rail = false) {
   const fallbackRoute = createRoute({ getParentRoute: () => shellRoute, path: "/$", component: Outlet });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
+      playerRoute,
       shellRoute.addChildren([homeRoute, adminRoute, searchRoute, fallbackRoute]),
     ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={rail ? { ...theme, layout: { ...theme.layout, nav: "rail" } } : null}>
         <RouterProvider router={router} />
       </ThemeProvider>
     </QueryClientProvider>,
   );
+  return { ...view, router };
 }
 
 describe("AppShell", () => {
   beforeEach(() => {
+    vi.mocked(assignDocument).mockClear();
     // Rail preference persists to localStorage — reset so a collapse can't
     // leak between tests.
     FakeLocalStorage.reset();
@@ -72,7 +81,48 @@ describe("AppShell", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each([200, 401, 500])("keeps sign-out feedback after leaving the shell (%i)", async (status) => {
+    let finish: () => void = () => { throw new Error("Sign-out did not start"); };
+    const logout = vi.spyOn(client.auth.logout, "post").mockImplementationOnce(() =>
+      new Promise((resolve) => {
+        finish = () => resolve({ response: new Response(null, { status }), data: undefined });
+      }),
+    );
+    const view = renderAppShell();
+    fireEvent.click(await screen.findByRole("button", { name: strings.shell.profile.menuLabel }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.shell.profile.signOut }));
+    await waitFor(() => expect(logout).toHaveBeenCalledOnce());
+    await act(() => view.router.navigate({ to: "/player/$id", params: { id: "item-1" } }));
+    expect(await screen.findByText("Playback")).toBeVisible();
+    expect(screen.queryByRole("button", { name: strings.shell.profile.menuLabel })).toBeNull();
+    expect(assignDocument).not.toHaveBeenCalled();
+    finish();
+    if (status === 500) {
+      expect(await screen.findByRole("alert")).toHaveTextContent(strings.auth.logoutUnconfirmed);
+      expect(assignDocument).not.toHaveBeenCalled();
+      logout.mockResolvedValueOnce({ response: new Response(), data: undefined });
+      fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    }
+    await waitFor(() => expect(assignDocument).toHaveBeenCalledWith(status === 401 ? "/login?reason=expired" : "/login"));
+    expect(assignDocument).toHaveBeenCalledOnce();
+  });
+
+  it("offers a sign-out retry without navigating until the server confirms", async () => {
+    const logout = vi.spyOn(client.auth.logout, "post")
+      .mockResolvedValueOnce({ response: new Response(null, { status: 500 }), error: undefined })
+      .mockResolvedValueOnce({ response: new Response(), data: undefined });
+    renderAppShell();
+    fireEvent.click(await screen.findByRole("button", { name: strings.shell.profile.menuLabel }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.shell.profile.signOut }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(strings.auth.logoutUnconfirmed);
+    expect(assignDocument).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    await waitFor(() => expect(assignDocument).toHaveBeenCalledWith("/login"));
+    expect(logout).toHaveBeenCalledTimes(2);
   });
 
   it("renders the rail navigation and profile", async () => {

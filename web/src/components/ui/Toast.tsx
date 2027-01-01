@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { ToastContext, type ToastAction } from "@/components/ui/use-toast";
 import { strings } from "@/lib/strings";
@@ -7,6 +8,11 @@ interface ToastItem {
   id: number;
   message: string;
   action?: ToastAction;
+}
+
+function subscribeFullscreen(update: () => void) {
+  document.addEventListener("fullscreenchange", update);
+  return () => document.removeEventListener("fullscreenchange", update);
 }
 
 /**
@@ -26,14 +32,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const api = useMemo(() => ({ show }), [show]);
+  // Only descendants of the fullscreen element remain visible. Move the
+  // existing queue with it, preserving each notification's original timeout.
+  const fullscreen = useSyncExternalStore(subscribeFullscreen, () => document.fullscreenElement);
 
-  return (
-    <ToastContext.Provider value={api}>
-      {children}
+  const region = (
+    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 px-4">
       <div
         role="region"
         aria-label={strings.common.notifications}
-        className="pointer-events-none fixed bottom-4 end-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
+        className="ms-auto flex w-80 max-w-full flex-col gap-2"
       >
         {toasts.map((toast) => (
           <div
@@ -57,6 +65,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           </div>
         ))}
       </div>
+    </div>
+  );
+  return (
+    <ToastContext.Provider value={api}>
+      {children}
+      {fullscreen ? createPortal(region, fullscreen) : region}
     </ToastContext.Provider>
   );
 }

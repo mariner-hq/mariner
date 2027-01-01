@@ -29,6 +29,35 @@ pub async fn insert_with_profile(
     kind: ProfileKind,
     avatar_key: Option<String>,
 ) -> Result<(User, Profile), ModelError> {
+    create_account(
+        write_actor,
+        new,
+        profile_display_name,
+        kind,
+        avatar_key,
+        false,
+    )
+    .await
+}
+
+pub async fn insert_first_admin(
+    write_actor: &WriteActorHandle,
+    new: &NewUser,
+) -> Result<User, ModelError> {
+    let name = new.display_name.as_deref().unwrap_or(&new.username);
+    let (user, _) =
+        create_account(write_actor, new, name, ProfileKind::Standard, None, true).await?;
+    Ok(user)
+}
+
+async fn create_account(
+    write_actor: &WriteActorHandle,
+    new: &NewUser,
+    profile_display_name: &str,
+    kind: ProfileKind,
+    avatar_key: Option<String>,
+    first_only: bool,
+) -> Result<(User, Profile), ModelError> {
     let user_id = UserId::new();
     let profile_id = ProfileId::new();
     let profile = NewProfile {
@@ -45,6 +74,7 @@ pub async fn insert_with_profile(
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::CreateUserWithProfile {
+            first_only,
             user: new.clone(),
             profile: profile.clone(),
             profile_id: profile_id.clone(),
@@ -52,7 +82,8 @@ pub async fn insert_with_profile(
         })
         .await
         .map_err(ModelError::from)?;
-    rx.await
+    let rows = rx
+        .await
         .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
         .map_err(|e| {
             if e.is_unique_violation() {
@@ -61,6 +92,10 @@ pub async fn insert_with_profile(
                 ModelError::from(e)
             }
         })?;
+
+    if rows == 0 {
+        return Err(ModelError::RegistrationClosed);
+    }
 
     let user = User {
         id: user_id,

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, duplicateKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
@@ -44,7 +44,7 @@ export function useResolveDuplicates() {
         action: input.action,
         item_ids: input.itemIds,
       });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, input) => {
       // `duplicateKeys.all` prefix-matches `resolved` too.
@@ -66,7 +66,7 @@ export function useUndoDuplicateResolution() {
   return useMutation({
     mutationFn: async (groupKey: string) => {
       const result = await client.admin.duplicates.undo.post({ group_key: groupKey });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: duplicateKeys.all });

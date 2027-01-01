@@ -5,6 +5,58 @@ use crate::write_actor::{WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
+/// Check installation identity before the bootstrap pool can create tables.
+/// Boot runs its own integrity check; snapshots need one before replacement.
+pub fn has_mariner_schema(path: &std::path::Path) -> bool {
+    open_mariner_database(path).is_some()
+}
+
+pub fn valid_snapshot(path: &std::path::Path) -> bool {
+    open_mariner_database(path).is_some_and(|conn| {
+        matches!(conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)),
+            Ok(result) if result == "ok")
+    })
+}
+
+fn open_mariner_database(path: &std::path::Path) -> Option<rusqlite::Connection> {
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return None;
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('users', '_sqlx_migrations')",
+        [], |row| row.get(0),
+    ).ok()?;
+    (tables == 2).then_some(conn)
+}
+
+fn completed((busy, log, checkpointed): (i64, i64, i64)) -> bool {
+    busy == 0 && checkpointed >= log
+}
+
+/// Boot-only checkpoint. Never create or migrate a missing database, and
+/// close the last connection before the caller swaps the file.
+pub fn checkpoint_before_restore(path: &std::path::Path) -> Result<(), ModelError> {
+    let database_error = |e: rusqlite::Error| ModelError::DatabaseError(e.to_string());
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(database_error)?;
+    let status = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(database_error)?;
+    conn.close().map_err(|(_, e)| database_error(e))?;
+    if !completed(status) {
+        return Err(ModelError::DatabaseError(format!(
+            "WAL checkpoint incomplete: {status:?}"
+        )));
+    }
+    Ok(())
+}
+
 /// A cheap liveness probe used by readiness checks.
 pub async fn ping(pool: &SqlitePool) -> Result<(), ModelError> {
     sqlx::query("SELECT 1")
@@ -44,7 +96,7 @@ pub async fn checkpoint_wal(pool: &SqlitePool) -> Result<(), ModelError> {
                 .fetch_one(pool)
                 .await
                 .map_err(ModelError::from)?;
-        if busy == 0 && checkpointed >= log {
+        if completed((busy, log, checkpointed)) {
             return Ok(());
         }
         last = format!("busy={busy}, log={log}, checkpointed={checkpointed}");

@@ -1519,6 +1519,109 @@
         }
       }
     },
+    "/api/v1/admin/setup": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read installation setup completion. Admin only.",
+        "operationId": "setup_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Permanently complete installation setup. Repeated requests preserve the original timestamp.",
+        "operationId": "complete_setup",
+        "responses": {
+          "204": {
+            "description": "Setup complete"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Writer unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/shows/{show_id}/metadata/apply": {
       "post": {
         "tags": [
@@ -2562,6 +2665,40 @@
           },
           "500": {
             "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/auth/registration-status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Discover first-run eligibility without consuming a registration attempt.",
+        "operationId": "registration_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationStatus"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -19892,6 +20029,17 @@
           }
         }
       },
+      "RegistrationStatus": {
+        "type": "object",
+        "required": [
+          "registration_open"
+        ],
+        "properties": {
+          "registration_open": {
+            "type": "boolean"
+          }
+        }
+      },
       "RenameDeviceRequest": {
         "type": "object",
         "properties": {
@@ -20687,6 +20835,21 @@
             "items": {
               "$ref": "#/components/schemas/ReadOnlySettingResponse"
             }
+          }
+        }
+      },
+      "SetupStatus": {
+        "type": "object",
+        "required": [
+          "setup_completed",
+          "has_libraries"
+        ],
+        "properties": {
+          "has_libraries": {
+            "type": "boolean"
+          },
+          "setup_completed": {
+            "type": "boolean"
           }
         }
       },

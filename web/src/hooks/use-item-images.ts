@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { itemKeys } from "@/lib/query-keys";
 
@@ -20,7 +20,7 @@ export function useSelectItemImage() {
   return useMutation({
     mutationFn: async ({ itemId, imageId }: { itemId: string; imageId: string }) => {
       const result = await client.items.images.select.put(itemId, imageId);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, { itemId }) => {
       // Both are explicit though the images key is a child of the detail key, so

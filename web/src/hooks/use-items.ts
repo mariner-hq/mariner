@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
 import { useSseEvents } from "@/hooks/use-event-source";
@@ -146,9 +146,9 @@ export function useToggleFavorite(itemId: string) {
   return useMutation({
     mutationFn: async ({ favorited }: { favorited: boolean }) => {
       if (favorited) {
-        await client.favorites.deleteById.delete(itemId);
+        assertSuccess(await client.favorites.deleteById.delete(itemId));
       } else {
-        await client.favorites.update.put(itemId);
+        assertSuccess(await client.favorites.update.put(itemId));
       }
     },
     onMutate: async ({ favorited }) => {
@@ -157,15 +157,16 @@ export function useToggleFavorite(itemId: string) {
 
       const previous = queryClient.getQueryData<ItemResponse>(itemKeys.detail(itemId));
 
-      queryClient.setQueryData<ItemResponse>(itemKeys.detail(itemId), (old) => {
+      const optimistic = queryClient.setQueryData<ItemResponse>(itemKeys.detail(itemId), (old) => {
         if (!old) return old;
         return { ...old, favorited: !favorited };
       });
 
-      return { previous };
+      return { previous, optimistic };
     },
     onError: (_err, _vars, context) => {
-      if (context?.previous) {
+      // An account change or a newer detail fetch supersedes this snapshot.
+      if (context?.previous && queryClient.getQueryData(itemKeys.detail(itemId)) === context.optimistic) {
         queryClient.setQueryData(itemKeys.detail(itemId), context.previous);
       }
     },

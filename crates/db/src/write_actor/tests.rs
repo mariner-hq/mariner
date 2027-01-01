@@ -182,6 +182,7 @@ async fn create_user_with_profile_is_atomic() {
     let (tx, rx) = oneshot::channel();
     db.handle
         .send_high(WriteCommand::CreateUserWithProfile {
+            first_only: false,
             user: NewUser {
                 username: "ghost".to_owned(),
                 password_hash: "hash".to_owned(),

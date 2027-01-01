@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { subtitleKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
@@ -68,7 +68,7 @@ export function useDeleteSubtitle(itemId: string) {
   return useMutation({
     mutationFn: async (trackId: string) => {
       const result = await client.subtitles.items.subtitles.deleteById.delete(itemId, trackId);
-      if (result.error != null) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: subtitleKeys.list(itemId) });

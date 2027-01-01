@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { artworkResolver } from "@/lib/artwork";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryFilters } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import {
@@ -155,7 +155,7 @@ export function useApplyProviderMetadata() {
       providerId: string;
     }) => {
       const result = await client.admin.metadata.apply.post(itemId, { provider, provider_id: providerId });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: invalidate,
   });
@@ -199,7 +199,7 @@ export function useApplyShowMetadata() {
         provider,
         provider_id: providerId,
       });
-      if (result.error) throw result.error;
+      assertSuccess(result);
       return result.data;
     },
     onSuccess: invalidate,

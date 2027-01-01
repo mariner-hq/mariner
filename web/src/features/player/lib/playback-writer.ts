@@ -23,12 +23,17 @@ export function playbackWriter(
   initial: Snapshot,
   send: (body: Command) => Promise<Snapshot | undefined>,
   changed: () => void,
-  events?: { overflow: () => void; settled: () => void },
+  events?: { overflow: () => void; settled: () => void; failed?: () => void },
 ) {
   let revision = initial.revision;
   let launch = initial.launch_id;
   let exactOnly = false;
   let retired = false;
+  let failureReported = false;
+  function reportFailure() {
+    if (!retired && !failureReported) events?.failed?.();
+    failureReported = true;
+  }
   let renewal: Promise<void> | undefined;
   type Checkpoint = { sample: PositionSample; generation: number };
   let resumedSample: Checkpoint | undefined;
@@ -130,10 +135,13 @@ export function playbackWriter(
         } else {
           fenced = true;
         }
+        if (fenced) reportFailure();
+        else failureReported = false;
         changed();
       }
     } catch {
       // Another tick, keepalive or online event can retry this identity.
+      reportFailure();
     } finally {
       running = undefined;
       if (!renewal && (!uncertain || fenced)) events?.settled();

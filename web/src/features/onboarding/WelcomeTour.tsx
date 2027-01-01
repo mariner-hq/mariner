@@ -12,18 +12,26 @@ import { TOUR_STEPS } from "./lib/tour-steps";
 /**
  * Static illustrations work even before the first library scan.
  */
-export function WelcomeTour() {
-  const tour = useWelcomeTour();
+export function WelcomeTour({ profileId }: { profileId: string }) {
+  const tour = useWelcomeTour(profileId);
+  if (tour.saveError) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-2 text-body-sm text-on-surface">
+        {strings.tour.saveError}
+        <Button size="sm" variant="ghost" onClick={tour.finish}>{strings.error.retry}</Button>
+      </div>
+    );
+  }
   return tour.active ? <TourDialog {...tour} /> : null;
 }
 
 /** Manual Help is local to the current shell and never changes first-run preferences. */
 export function TourReplay({ onClose }: { onClose: () => void }) {
   const steps = useTourSteps();
-  return <TourDialog {...steps} saveError={false} finish={onClose} />;
+  return <TourDialog {...steps} finish={onClose} />;
 }
 
-function TourDialog({ stepIndex, stepCount, saveError, next, back, finish }: Omit<WelcomeTourState, "active">) {
+function TourDialog({ stepIndex, stepCount, next, back, finish }: Omit<WelcomeTourState, "active" | "saveError">) {
   const step = TOUR_STEPS[stepIndex];
 
   // Arrow keys drive the steps; Dialog owns the focus trap and Escape.
@@ -69,7 +77,6 @@ function TourDialog({ stepIndex, stepCount, saveError, next, back, finish }: Omi
         </div>
         <div className="tour-art"><TourIllustration variant={step.key} /></div>
       </div>
-      {saveError && <p role="alert" className="mt-2 text-xs text-error">{strings.tour.saveError}</p>}
       <div className="mt-5 flex items-center justify-between gap-3 border-t chrome-border pt-5">
         <div className="hidden items-center gap-1.5 sm:flex" aria-hidden="true">
           {Array.from({ length: stepCount }, (_, dotIndex) => (

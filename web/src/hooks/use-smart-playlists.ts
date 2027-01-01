@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { smartPlaylistKeys } from "@/lib/query-keys";
@@ -92,7 +92,7 @@ export function useDeleteSmartPlaylist() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      await client.smart_playlists.deleteById.delete(id);
+      assertSuccess(await client.smart_playlists.deleteById.delete(id));
     },
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: smartPlaylistKeys.all });

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { webhookKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
@@ -55,7 +55,7 @@ export function useDeleteWebhook() {
   return useMutation<void, unknown, string>({
     mutationFn: async (id) => {
       const result = await client.webhooks.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: webhookKeys.all });

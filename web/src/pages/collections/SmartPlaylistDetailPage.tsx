@@ -165,6 +165,7 @@ export function SmartPlaylistDetailPage() {
         title={strings.collections.deletePlaylistTitle}
         description={strings.collections.deletePlaylistBody}
       >
+        {deletePlaylist.isError && <p role="alert" className="text-error">{strings.error.generic}</p>}
         <div className="flex justify-end gap-3">
           <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
             {strings.common.cancel}

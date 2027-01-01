@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
@@ -24,7 +24,7 @@ export function useApplyOverride(itemId: string) {
         field_name: input.fieldName,
         value: input.value,
       });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, input) => invalidateOverrideQueries(queryClient, itemId, input.fieldName),
   });
@@ -38,7 +38,7 @@ export function useClearOverride(itemId: string) {
       const result = await client.metadata.items.metadata.delete(itemId, {
         field_name: fieldName,
       });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, fieldName) => invalidateOverrideQueries(queryClient, itemId, fieldName),
   });

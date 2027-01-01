@@ -6,9 +6,10 @@ import { strings } from "@/lib/strings";
 
 vi.mock("@/hooks/use-auth", () => ({
   useRegister: vi.fn(),
+  useRegistrationOpen: vi.fn(),
 }));
 
-import { useRegister } from "@/hooks/use-auth";
+import { useRegister, useRegistrationOpen } from "@/hooks/use-auth";
 
 const registerMock = vi.mocked(useRegister);
 const assignMock = vi.fn();
@@ -17,6 +18,7 @@ let originalLocation: Location;
 describe("RegisterPage", () => {
   beforeEach(() => {
     assignMock.mockReset();
+    vi.mocked(useRegistrationOpen).mockReturnValue({ data: true, isSuccess: true } as never);
     originalLocation = window.location;
     Object.defineProperty(window, "location", { configurable: true, value: { assign: assignMock } });
     registerMock.mockReturnValue({
@@ -28,6 +30,28 @@ describe("RegisterPage", () => {
 
   afterEach(() => {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  });
+
+  it("redirects direct visits on a configured server without showing the form", () => {
+    vi.mocked(useRegistrationOpen).mockReturnValue({ data: false, isSuccess: true } as never);
+    renderWithProvider(<RegisterPage />);
+    expect(assignMock).toHaveBeenCalledWith("/login");
+    expect(screen.queryByLabelText(strings.auth.password)).not.toBeInTheDocument();
+  });
+
+  it("offers retry without guessing eligibility when discovery fails", () => {
+    const refetch = vi.fn();
+    vi.mocked(useRegistrationOpen).mockReturnValue({ isError: true, refetch } as never);
+    renderWithProvider(<RegisterPage />);
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    expect(refetch).toHaveBeenCalledOnce();
+    expect(assignMock).not.toHaveBeenCalled();
+  });
+
+  it("explains an unconfirmed registration after losing the connection", () => {
+    registerMock.mockReturnValue({ error: new TypeError("offline"), isPending: false } as never);
+    renderWithProvider(<RegisterPage />);
+    expect(screen.getByText(strings.auth.registrationUnconfirmed)).toBeInTheDocument();
   });
 
   it("renders the registration form with its title, reassurance, and local-auth note", () => {

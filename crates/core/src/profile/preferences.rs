@@ -95,10 +95,6 @@ pub const HOME_ORDERING_KEY: &str = "home.ordering";
 /// Per-profile interface language override; `""` means match the device/default.
 pub const UI_LANGUAGE_KEY: &str = "interface.language";
 
-/// Hidden account-scoped marker written when the first-run setup wizard exits.
-/// Once set, the wizard route must never open again for that admin.
-pub const SETUP_COMPLETION_KEY: &str = "onboarding.setup_completed";
-
 /// Every preference a profile may store. Order drives UI rendering.
 pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     PreferenceDef {
@@ -166,13 +162,6 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     },
     PreferenceDef {
         key: "onboarding.tour_completed",
-        kind: PreferenceKind::Bool,
-        default_json: "false",
-        section: PreferenceSection::Onboarding,
-        hidden: true,
-    },
-    PreferenceDef {
-        key: SETUP_COMPLETION_KEY,
         kind: PreferenceKind::Bool,
         default_json: "false",
         section: PreferenceSection::Onboarding,
@@ -292,21 +281,10 @@ mod tests {
     }
 
     #[test]
-    fn hidden_onboarding_preferences_are_flagged_and_default_off() {
-        for key in ["onboarding.tour_completed", SETUP_COMPLETION_KEY] {
-            let def = find_preference_def(key).unwrap();
-            assert!(
-                def.hidden,
-                "the {key} preference must not render as a setting"
-            );
-            assert_eq!(default_value(def), json!(false));
-            assert!(
-                PROFILE_PREFERENCES
-                    .iter()
-                    .filter(|d| !d.hidden)
-                    .all(|d| d.key != key)
-            );
-        }
+    fn tour_completion_is_hidden_and_defaults_off() {
+        let def = find_preference_def("onboarding.tour_completed").unwrap();
+        assert!(def.hidden);
+        assert_eq!(default_value(def), json!(false));
     }
 
     #[test]

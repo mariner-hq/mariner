@@ -172,9 +172,30 @@ schema-snapshot comment line; the migration runner reconciles that exact
 comment-only checksum difference on boot so those installations upgrade forward
 instead of failing with `VersionMismatch`. Checked-in synthetic fixtures from
 every released tag are exercised by the scoped upgrade gate. Backup
-restore (`apply_pending_restore`) stages the backup to a sibling temp file and
-atomically renames it over the live database; a failed staged restore leaves
-the existing DB intact and the marker retryable.
+restore (`try_apply_pending_restore`) consumes a one-use request before any
+copy. Scheduling publishes `<database>.restore/pending` beside the live DB
+and arms it only after directory sync, so an unavailable snapshot mount cannot
+hide authorization. Until the commit byte is written, the record retains the
+last confirmed request. Boot consumes the entire record in one rename.
+Each authorization stores the SHA-256 digest of the snapshot at scheduling.
+Boot checks the staged bytes against that digest before touching the live DB.
+An absent or mismatched digest consumes the attempt and requires a fresh request.
+Requests and cleanup receipts must match the directory's ownership UUID.
+Mariner leaves pre-existing unowned directories alone and refuses to schedule
+into them. If a recognizable pending record loses its ownership file, startup
+stops before accepting writes. Move the entire restore directory aside intact
+offline so a fresh request can create a new owned directory after restart.
+Legacy `restore.pending` requests in the backups directory
+are quarantined for explicit reauthorization. With recovery evidence present,
+startup requires a readable Mariner schema before allowing normal migrations,
+so a missing or empty file cannot trigger a fresh installation.
+SQLite checkpoints the live DB before
+the validated sibling copy replaces it atomically. Failed attempts require a
+fresh admin request. Startup stops if the request cannot be disarmed or old
+detached SQLite sidecars have uncertain ownership. The `cleanup_restore` task
+retries cleanup every 30 minutes using consumed request IDs, independently of
+restore authorization. It leaves snapshots and recovery evidence alone.
+Only boot discards interrupted publication files, before accepting requests.
 
 ```mermaid
 erDiagram
@@ -990,6 +1011,7 @@ probe/enrich; it now also shows honest per-phase elapsed.
 - **Unified needs-review health page (2026-08-29, production finding):** the health page's needs-review + fallback + missing-metadata sections are merged into ONE "Needs review" section with **Movies | TV Shows** columns, each with real pagination. New endpoint `GET /api/v1/admin/needs-review?type=movie|tv&page=N&limit=M`: the movie column pages movie-LIBRARY items across all three buckets (each row carries its `bucket` reason: `needs_review`/`fallback`/`missing`, TV-library standalone files never leak in), the TV column pages whole shows (the union's predicate collapses to the missing-metadata predicate) with per-show sub-counts folded into the reason. Standalone TV files (extras) are attributed to their parent show folder via path prefix and surface as per-show `unassigned_extras` badges, info, not review rows or counts; files with no parent show aggregate into `orphan_extras` on the response. `SystemCounts`/`SystemCountsResponse` now expose `needs_review_movies` + `needs_review_shows` (the old `missing_metadata`/`needs_review`/`fallback_items` tiles are gone) and the overview renders those two tiles. The legacy `GET /api/v1/admin/health` report is unchanged.
 - **TV-show enrichment:** a show counts as missing enrichment when it has no poster, any season lacks a `name`, or any present episode has no metadata row / a bare `fallback` / a `needs_review` flag; gaps roll up to the show, so the admin manages TV enrichment at the show level. Season completeness is deliberately `name`-only: providers routinely omit per-season posters, so requiring one would leave a show permanently in the bucket. Show-first enrichment (one show task covering seasons/episodes in bounded chunks) and the cold-scan pipeline (`enrich_library` / the scan orchestrator) are documented in the multiprovider bullet above. The admin `POST /shows/{id}/enrich` trigger enqueues the `enrich` queue kind; the scan path stays on `EnrichmentWorkerPool`.
 - **Profiles:** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating`, the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits display name, avatar, theme, and interface language (`interface.language`, optional per-profile override over device detection and the server default); `kind` and the ceiling are admin-only. **Appearance tables:** `themes(id TEXT PK, manifest_json, created_at, updated_at)` stores uploaded packages (name/description live only inside the validated manifest); `theme_state(id TEXT PK = 'active', active_theme_id, enabled, updated_at)` is the single system default plus the admin kill switch; `profiles.theme_id` is the nullable per-user override. None is a foreign key because built-in theme ids are embedded in the binary, not rows. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, `marker_analysis`, and the appearance pair `themes`/`theme_state`, all shipped tables documented in this bullet and the bullets above/§10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
+- **Installation setup:** Registration eligibility is rechecked under `BEGIN IMMEDIATE` in the same savepoint as account and profile creation. The singleton `installation_state` row stores the first completion timestamp, initially null even on upgrades. The admin setup check returns completion and library presence together; existing libraries suppress automatic onboarding. See the generated API reference for discovery and completion.
 - **Hidden preferences + onboarding tour:** the preference registry supports a `hidden` flag (ADR-076). A hidden preference is stored, validated, and transported so the client can read it, but the settings UI never renders it as a control. The first such key is `onboarding.tour_completed` (Bool, default off), account-scoped (one profile per account) first-run tour state. The tour is a self-contained walkthrough of mock UI (no live-DOM anchoring, no positioning dependency), so it runs on any home state including an empty library; see ADR-076.
 
 ---
@@ -1652,7 +1674,7 @@ flowchart TD
         COMPARE --> CHANGED[to_update Vec]
         COMPARE --> REAPP[reappeared_ids Vec]
         COMPARE --> SKIPPED[files_skipped++]
-        COMPARE --> MISSING[Compute missing = preloaded − seen]
+        COMPARE --> MISSING[Compute missing = preloaded − seen − uncertain]
         NEW --> BATCH[insert_batch<br/>single transaction]
         CHANGED --> BATCH2[update_size_mtime_batch]
         REAPP --> BATCH3[clear_missing_batch]
@@ -1664,6 +1686,16 @@ flowchart TD
     BATCH3 --> REPORT
     BATCH4 --> REPORT
 ```
+
+**Partial scans:** an unreadable root fails before reconciliation. Directory
+and entry errors record partial coverage in the scan report. The walker tracks
+unresolved paths in memory; a fully enumerated child can still prove removals
+when its parent listing was incomplete. Uncertain items keep their missing
+status and episode slots. Imports matching a possible move from an unreadable
+path are deferred until a later scan can establish absence. Coverage uses the
+same path encoding as indexed rows and tracks skipped symlink aliases. The
+persisted episode collision list refreshes only after complete coverage;
+new warnings still appear in the partial scan report.
 
 **Performance characteristics (measured on real hardware):**
 - 6 193 files scanned in 48 ms (127k files/sec) -- cold start

@@ -156,6 +156,10 @@ echo "  OK    backup created ($(basename "$BACKUP_FILE"))"
 
 # Mutate the live database after the backup point; the restore must roll these back.
 create_library "Post Backup Show" "tv" "$WORK/shows" >/dev/null
+curl -fsS -X POST "$BASE/api/v1/backups" -H "$AUTH_HEADER" >/dev/null
+OTHER_BACKUP="$(find "$WORK/backups" -maxdepth 1 -type f -name '*_mariner_backup.db*' \
+  ! -path "$BACKUP_FILE" ! -name '*-wal' ! -name '*-shm' ! -name '*-journal' -print -quit)"
+test -s "$OTHER_BACKUP"
 echo "  OK    post-backup mutation written (second library)"
 
 RESTORE_RESPONSE="$(curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER")"
@@ -164,15 +168,61 @@ RESTART_REQUIRED="$(printf '%s' "$RESTORE_RESPONSE" | json_field restart_require
   echo "ERROR: restore response did not request restart: $RESTORE_RESPONSE" >&2
   exit 1
 }
-[ -f "$WORK/backups/restore.pending" ] || {
-  echo "ERROR: restore.pending marker was not written" >&2
+[ -f "$WORK/mariner.db.restore/pending" ] || {
+  echo "ERROR: local restore marker was not written" >&2
   exit 1
 }
 echo "  OK    restore accepted and marker written"
 
 stop_server
+python3 - "$BINARY" "$CONFIG" "$WORK" <<'PY'
+import os, subprocess, sys
+from pathlib import Path
+binary, config, work = sys.argv[1:]
+state = Path(work) / "mariner.db.restore"
+owner = state / ".mariner-restore-v1"
+pending = state / "pending"
+before = pending.read_bytes()
+held = owner.rename(state / "held")
+env = dict(os.environ, PATH=work + "/bin:" + os.environ["PATH"])
+result = subprocess.run([binary, config], cwd=work, env=env, timeout=10,
+                        capture_output=True, text=True)
+assert result.returncode != 0 and "pending restore has no ownership record" in result.stdout + result.stderr, result
+assert pending.read_bytes() == before and not owner.exists()
+held.rename(owner)
+PY
+echo "  OK    missing ownership blocked startup and preserved the pending request"
+mv "$WORK/backups" "$WORK/offline"
 start_server
-[ ! -e "$WORK/backups/restore.pending" ] || {
+mkdir "$WORK/new"
+create_library "After failed restore" "movie" "$WORK/new" >/dev/null
+stop_server
+if [ -d "$WORK/backups" ]; then
+  mv "$WORK/backups" "$WORK/during-outage"
+fi
+mv "$WORK/offline" "$WORK/backups"
+start_server
+curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
+  python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
+echo "  OK    backup storage returned; newer writes and administrator access survived"
+curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER" >/dev/null
+stop_server
+mv "$BACKUP_FILE" "$WORK/authorized.db"
+cp "$OTHER_BACKUP" "$BACKUP_FILE"
+start_server
+test ! -e "$WORK/mariner.db.restore/pending"
+curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
+  python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
+stop_server
+mv "$WORK/authorized.db" "$BACKUP_FILE"
+start_server
+curl -fsS "$BASE/api/v1/libraries" -H "$AUTH_HEADER" |
+  python3 -c 'import json,sys; assert "After failed restore" in [v["name"] for v in json.load(sys.stdin)]'
+echo "  OK    substituted snapshot rejected; returning the original did not replay the request"
+curl -fsS -X POST "$BASE/api/v1/backups/$BACKUP_ID/restore" -H "$AUTH_HEADER" >/dev/null
+stop_server
+start_server
+[ ! -e "$WORK/mariner.db.restore/pending" ] || {
   echo "ERROR: restore marker was not consumed at boot" >&2
   exit 1
 }
@@ -215,6 +265,9 @@ core_tables = [
 
 conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
 try:
+    assert conn.execute(
+        "SELECT COUNT(*) FROM scheduled_tasks WHERE kind = 'cleanup_restore'"
+    ).fetchone() == (1,), "expected a single seeded restore cleanup task"
     for pragma, expected in (
         ("PRAGMA quick_check", "ok"),
         ("PRAGMA integrity_check", "ok"),
@@ -271,4 +324,39 @@ print(
 )
 PY
 
+mv "$WORK/mariner.db.restore" "$WORK/previous-state"
+mkdir "$WORK/mariner.db.restore"
+for name in request previous pending; do
+  echo "operator data" > "$WORK/mariner.db.restore/$name"
+done
+start_server
+stop_server
+for name in request previous pending; do
+  grep -Fxq "operator data" "$WORK/mariner.db.restore/$name"
+done
+mv "$WORK/mariner.db.restore" "$WORK/operator-files"
+echo "  OK    startup preserved unrelated files in an unowned directory"
+
+# Even after quarantine, neither an absent DB nor an empty placeholder
+# should bootstrap a fresh installation.
+mv "$WORK/mariner.db" "$WORK/recovered.db"
+printf '%s\n' "$BACKUP_FILE" > "$WORK/backups/restore.pending"
+for mode in missing missing empty; do
+  python3 - "$BINARY" "$CONFIG" "$WORK" "$mode" <<'PY'
+import os, subprocess, sys
+binary, config, work, mode = sys.argv[1:]
+db = work + "/mariner.db"
+if mode == "empty":
+    open(db, "xb").close()
+env = dict(os.environ, PATH=work + "/bin:" + os.environ["PATH"])
+result = subprocess.run([binary, config], cwd=work, env=env, timeout=10,
+                        capture_output=True, text=True)
+assert result.returncode != 0 and "live database is missing" in result.stdout + result.stderr, result
+if mode == "empty":
+    assert os.path.getsize(db) == 0, "empty placeholder initialized"
+else:
+    assert not os.path.exists(db), "unexpected new installation"
+PY
+done
+echo "  OK    missing and empty databases blocked fresh setup across three boots"
 echo "  PASS  backup create -> restore verification passed"
