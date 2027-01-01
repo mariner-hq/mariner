@@ -858,6 +858,8 @@ erDiagram
 - **Thresholds:** Solo, offline and party checkpoints read the viewer's
   `playback.save_percent` (0–25, default 5) and `playback.completion_percent`
   (75–99, default 95) together when processed. Both bounds are inclusive.
+  Saves and Home queries compare `position × 100` with `duration × percent`
+  using the registry's whole percentages to avoid rounding at the boundary.
   Below-minimum samples leave history untouched. Changing preferences never
   rewrites progress. Continue Watching uses the current minimum, omits completed
   and missing rows and orders by latest activity. Up Next uses the same minimum
@@ -916,8 +918,10 @@ erDiagram
   snapshot conveys no history information. The web player binds each launch
   to the authenticated account and discovery revision, serializes immutable
   mutations, and stops saving on conflict or lost access. On transport
-  failure it retains the ambiguous command and latest sample in memory;
-  later ticks or reconnect retry the same identity before advancing. An
+  failure it retains the ambiguous command and latest sample in memory.
+  A natural end queues the full content duration. A later pause or teardown
+  cannot replace that sample, and an explicit replay starts a new viewing.
+  Later ticks or reconnect retry the same identity before advancing. An
   online event during a send arms one extra attempt only if the automatic
   retry also fails and the viewer is still active. The
   viewer provider retains up to 16 unsettled items across navigation, drains

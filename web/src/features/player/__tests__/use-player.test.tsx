@@ -1575,6 +1575,42 @@ describe("PlayerProvider", () => {
     }), { keepalive: true });
   });
 
+  it("keeps an anchored HLS end behind a delayed checkpoint through pause and pagehide", async () => {
+    const api = setupApi();
+    const start = snapshot({ ...mockPlaybackState, position_seconds: 2000 }, 1);
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: start });
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const put = api("playback.items.playback_sync.put");
+    put.mockImplementationOnce(async () => {
+      await held;
+      return { data: { ...snapshot({ ...mockPlaybackState, position_seconds: 2300 }, 2), outcome: "applied" }, response: new Response() };
+    }).mockResolvedValueOnce({
+      data: { ...snapshot({ ...mockPlaybackState, position_seconds: 2590, completed: true }, 3), outcome: "applied" },
+      response: new Response(),
+    });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => resultRef.current?.actions.resumeFromPosition(2000));
+    await waitForHls(resultRef);
+    const video = videoEl();
+    fireEvent.play(video);
+    setMediaState(590, 300);
+    fireEvent.pause(video);
+    expect(put).toHaveBeenCalledWith("item-1", expect.objectContaining({ position_seconds: 2300 }), { keepalive: true });
+    fireEvent.play(video);
+    setMediaState(590, 540);
+    fireEvent.ended(video);
+    fireEvent.pause(video);
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(put).toHaveBeenCalledOnce();
+    await act(async () => { release(); });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      intent: "progress", position_seconds: 2590, duration_seconds: 2590, base_revision: 2,
+    }), { keepalive: true });
+  });
+
   it.each(["hls", "remux"])("plays an ended %s window from content zero before saving replay", async (mode) => {
     const api = setupApi();
     if (mode === "remux") {

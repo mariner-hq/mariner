@@ -1,7 +1,10 @@
 //! Playback resume: recorded positions, continue-watching, and TV "next up".
 
 use crate::parental::ContentRestriction;
-use crate::preferences::{COMPLETION_PERCENT, PreferenceDef, SAVE_PERCENT, validate_preference};
+use crate::preferences::{
+    COMPLETION_PERCENT, DEFAULT_COMPLETION, DEFAULT_MINIMUM, PreferenceDef, SAVE_PERCENT,
+    validate_preference,
+};
 use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
@@ -24,16 +27,13 @@ pub use sync::{
     SyncRequest,
 };
 
-/// Default fractions for viewers without overrides.
-pub const COMPLETION_THRESHOLD: f64 = 0.95;
-
-/// Below this fraction of the duration no resume row is created, so a brief
-/// accidental open never clutters continue-watching.
-pub const IGNORE_FLOOR: f64 = 0.05;
+// Preserve the original public fractions for callers outside this service.
+pub const COMPLETION_THRESHOLD: f64 = DEFAULT_COMPLETION as f64 / 100.0;
+pub const IGNORE_FLOOR: f64 = DEFAULT_MINIMUM as f64 / 100.0;
 
 struct Thresholds {
-    minimum: f64,
-    completion: f64,
+    minimum: u8,
+    completion: u8,
 }
 
 impl Thresholds {
@@ -45,16 +45,17 @@ impl Thresholds {
             COMPLETION_PERCENT.key,
         )
         .await?;
-        let percent = |stored: Option<String>, def: &PreferenceDef, fallback: f64| {
+        let percent = |stored: Option<String>, def: &PreferenceDef, fallback: u8| {
             stored
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .filter(|value| validate_preference(def, value).is_ok())
-                .and_then(|value| value.as_f64())
-                .unwrap_or(fallback * 100.0)
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u8::try_from(value).ok())
+                .unwrap_or(fallback)
         };
         Ok(Self {
-            minimum: percent(minimum, &SAVE_PERCENT, IGNORE_FLOOR),
-            completion: percent(completion, &COMPLETION_PERCENT, COMPLETION_THRESHOLD),
+            minimum: percent(minimum, &SAVE_PERCENT, DEFAULT_MINIMUM),
+            completion: percent(completion, &COMPLETION_PERCENT, DEFAULT_COMPLETION),
         })
     }
 }
@@ -313,11 +314,11 @@ impl PlaybackService {
         let position = position_seconds.min(effective_duration);
 
         let thresholds = Thresholds::for_viewer(&self.pool, user_id).await?;
-        if position * 100.0 < thresholds.minimum * effective_duration {
+        if position * 100.0 < f64::from(thresholds.minimum) * effective_duration {
             return Ok(None);
         }
 
-        let completed = position * 100.0 >= thresholds.completion * effective_duration;
+        let completed = position * 100.0 >= f64::from(thresholds.completion) * effective_duration;
         let updated_at = util::now_secs()?;
 
         Ok(Some(UpsertPlaybackState {
@@ -442,7 +443,9 @@ impl PlaybackService {
         let states = playback_state::find_continue_watching(
             &self.pool,
             user_id.clone(),
-            Thresholds::for_viewer(&self.pool, &user_id).await?.minimum / 100.0,
+            playback_state::ProgressFloor::from_percent(
+                Thresholds::for_viewer(&self.pool, &user_id).await?.minimum,
+            ),
             restriction,
         )
         .await?;
@@ -474,7 +477,9 @@ impl PlaybackService {
         is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Vec<UpNextRecommendation>, ServiceError> {
-        let floor = Thresholds::for_viewer(&self.pool, &user_id).await?.minimum / 100.0;
+        let floor = playback_state::ProgressFloor::from_percent(
+            Thresholds::for_viewer(&self.pool, &user_id).await?.minimum,
+        );
         let rows =
             playback_state::find_up_next(&self.pool, user_id.clone(), floor, restriction).await?;
         if rows.is_empty() {
@@ -1968,6 +1973,60 @@ mod tests {
             up_next.is_empty(),
             "only-in-progress history must not populate up next"
         );
+    }
+
+    #[tokio::test]
+    async fn every_profile_minimum_agrees_at_the_boundary_on_both_home_rails() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let profiles = crate::services::ProfileService::new(ctx.pool.clone())
+            .with_write_actor(ctx.handle.clone());
+        let profile = profiles.find_for_user(ctx.user_id.clone()).await.unwrap();
+        let (_, _, season, _) = seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+        let anchor = episode_by_number(&ctx.pool, &season, 1).await;
+        let next = episode_by_number(&ctx.pool, &season, 2).await;
+        save_state(&ctx, &anchor, 960.0, true, ctx.t).await;
+        for minimum in 0..=25 {
+            profiles
+                .set_preference(
+                    profile.id.clone(),
+                    SAVE_PERCENT.key,
+                    serde_json::json!(minimum),
+                )
+                .await
+                .unwrap();
+            let position = f64::from(minimum);
+            let update = service
+                .update_position(
+                    ctx.user_id.clone(),
+                    next.clone(),
+                    position,
+                    100.0,
+                    true,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(update, PositionUpdate::Saved(_)),
+                "minimum {minimum}%"
+            );
+            let watching = service
+                .continue_watching(ctx.user_id.clone(), true, None)
+                .await
+                .unwrap();
+            assert_eq!(watching.len(), 1, "minimum {minimum}%");
+            assert_eq!(watching[0].media_item_id, next);
+            assert_eq!(watching[0].position_seconds, position);
+            assert!(
+                service
+                    .up_next(ctx.user_id.clone(), true, None)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "minimum {minimum}%"
+            );
+        }
     }
 
     #[tokio::test]

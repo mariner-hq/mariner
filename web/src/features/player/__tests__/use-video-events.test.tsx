@@ -117,6 +117,7 @@ describe("useVideoEvents ended handling", () => {
     });
 
     expect(persistPosition).toHaveBeenCalledWith({
+      naturalEnd: true,
       positionSeconds: 100,
       durationSeconds: 100,
     });

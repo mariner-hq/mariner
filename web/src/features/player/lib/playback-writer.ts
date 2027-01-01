@@ -7,6 +7,8 @@ const MAX_BOUNDARIES = 16;
 export interface PositionSample {
   positionSeconds: number;
   durationSeconds: number;
+  /** Local queue metadata only. The server still decides completion. */
+  naturalEnd?: true;
 }
 
 /** One launch owns one revision chain. Only its own acknowledgements may
@@ -225,6 +227,13 @@ export function playbackWriter(
       if (retired || saturated || completed || ((replay || generation > 0 || sample.positionSeconds === 0) && !started) ||
           !Number.isFinite(sample.durationSeconds) || sample.durationSeconds <= 0 ||
           !Number.isFinite(sample.positionSeconds) || sample.positionSeconds < 0) return;
+      // Pause, close and teardown may report an older clock after ended.
+      // Restart moves these tails to the prior generation's boundaries.
+      // A late sample can still retry a failed send without replacing the end.
+      if (pending?.sample.naturalEnd || resumedSample?.sample.naturalEnd) {
+        void retry();
+        return;
+      }
       if (renewal) {
         if (!navigator.onLine) resumedOffline = true;
         resumedSample = { sample, generation };

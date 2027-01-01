@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
+import type { PositionSample } from "@/features/player/lib/playback-writer";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { LiveState } from "@/features/player/lib/player-utils";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
@@ -14,7 +15,7 @@ interface VideoEventsParams {
   /** Only dep that changes with the item — re-wires the listeners per item. */
   activeItemId: string;
   /** Identity-stable (the provider's `savePosition.mutate`), so it never re-wires. */
-  persistPosition: (vars: { positionSeconds: number; durationSeconds: number }) => void;
+  persistPosition: (vars: PositionSample) => void;
   /** Party mode makes the server the single writer; the ended save is suppressed. */
   persistPositionEnabled: boolean;
   onPlaybackStart?: () => void;
@@ -156,6 +157,7 @@ export function useVideoEvents({
       const total = totalDurationRef.current;
       if (persistPositionEnabled && total > 0) {
         persistPosition({
+          naturalEnd: true,
           positionSeconds: total,
           durationSeconds: total,
         });

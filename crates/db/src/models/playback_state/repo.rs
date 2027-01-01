@@ -193,6 +193,24 @@ pub async fn compare_and_set(
     Ok(changed == 1)
 }
 
+/// The SQL predicates compare position × 100 against duration × percent.
+/// Preserve whole profile percentages exactly, including 7 and 14.
+#[derive(Clone, Copy)]
+pub struct ProgressFloor(f64);
+
+impl ProgressFloor {
+    pub fn from_percent(percent: u8) -> Self {
+        Self(f64::from(percent))
+    }
+}
+
+/// Existing repository callers supply a fraction of the duration.
+impl From<f64> for ProgressFloor {
+    fn from(fraction: f64) -> Self {
+        Self(fraction * 100.0)
+    }
+}
+
 /// Continue-watching: in-progress rows at or above the ignore floor, most
 /// recently updated first. The floor comparison is pushed into SQL so the filter
 /// is per-row, and `restriction` covers the item's own rating plus, for an
@@ -200,7 +218,7 @@ pub async fn compare_and_set(
 pub async fn find_continue_watching(
     pool: &SqlitePool,
     user_id: UserId,
-    ignore_floor: f64,
+    ignore_floor: impl Into<ProgressFloor>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<PlaybackState>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -214,7 +232,7 @@ pub async fn find_continue_watching(
     builder.push(" WHERE ps.user_id = ");
     builder.push_bind(user_id);
     builder.push(" AND ps.completed = 0 AND ps.position_seconds * 100 >= ");
-    builder.push_bind(ignore_floor * 100.0);
+    builder.push_bind(ignore_floor.into().0);
     builder.push(" * ps.duration_seconds AND mi.missing_since IS NULL");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "cw_show.content_rating");
@@ -243,7 +261,7 @@ pub async fn find_continue_watching(
 pub async fn find_up_next(
     pool: &SqlitePool,
     user_id: UserId,
-    ignore_floor: f64,
+    ignore_floor: impl Into<ProgressFloor>,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<UpNextEpisode>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -290,7 +308,7 @@ pub async fn find_up_next(
         " WHERE f.rn = 1 \
            AND (nps.id IS NULL OR nps.completed = 1 OR nps.position_seconds * 100 < ",
     );
-    builder.push_bind(ignore_floor * 100.0);
+    builder.push_bind(ignore_floor.into().0);
     builder.push(" * nps.duration_seconds)");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "sh.content_rating");
