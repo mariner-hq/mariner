@@ -40,6 +40,7 @@ export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }
     const observer = new IntersectionObserver((entries) => {
       if (active && entries.some((entry) => entry.isIntersecting)) {
         active = false;
+        before.current = null;
         onLoadMore();
       }
     });

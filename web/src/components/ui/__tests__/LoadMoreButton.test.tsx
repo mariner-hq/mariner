@@ -47,6 +47,28 @@ describe("LoadMoreButton", () => {
     expect(screen.getByRole("button", { name: strings.pagination.loadMore })).toBeInTheDocument();
   });
 
+  it("does not reuse a manual focus request for the next automatic append", async () => {
+    let reveal = () => {};
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        reveal = () => notify([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    const load = vi.fn();
+    const { rerender } = render(<section><LoadMoreButton recovery onLoadMore={load} /></section>);
+    const button = screen.getByRole("button");
+    button.focus();
+    fireEvent.click(button);
+    rerender(<section><LoadMoreButton onLoadMore={load} /></section>);
+    reveal();
+    expect(load).toHaveBeenCalledTimes(2);
+    rerender(<section><button>Tail</button></section>);
+    await Promise.resolve();
+    expect(screen.getByText("Tail")).not.toHaveFocus();
+  });
+
   it("calls onLoadMore on click", () => {
     const onLoadMore = vi.fn();
     render(<LoadMoreButton onLoadMore={onLoadMore} />);
