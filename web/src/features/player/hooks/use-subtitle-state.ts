@@ -51,7 +51,7 @@ export function useSubtitleState(
   }, [activeItemId]);
 
   useEffect(() => {
-    if (subtitleChosenRef.current || subtitle !== null) return;
+    if (subtitleChosenRef.current) return;
     const track = selectSubtitleTrack(
       subtitleTracks ?? [],
       mode,
@@ -59,8 +59,8 @@ export function useSubtitleState(
       preferForced,
       audioLanguage,
     );
-    if (track) setSubtitleState(track.id);
-  }, [subtitleTracks, subtitle, mode, preferredLanguage, preferForced, audioLanguage]);
+    setSubtitleState(track?.id ?? null);
+  }, [activeItemId, subtitleTracks, mode, preferredLanguage, preferForced, audioLanguage]);
 
   const setSubtitle = useCallback((id: string | null) => {
     subtitleChosenRef.current = true;

@@ -308,6 +308,7 @@ export const arStrings: LocaleBundle = {
         "playback.default_volume": "مستوى الصوت الافتراضي",
         "playback.on_finish": "عند انتهاء العنوان",
         "subtitles.default_mode": "وضع الترجمة",
+        "playback.preferred_audio_language": "لغة الصوت المفضلة",
         "subtitles.preferred_language": "لغة الترجمة المفضلة",
         "subtitles.prefer_forced": "تفضيل الترجمات الإجبارية",
         "home.ordering": "ترتيب الشاشة الرئيسية",
@@ -323,6 +324,7 @@ export const arStrings: LocaleBundle = {
         "playback.default_volume": "مستوى الصوت الذي يبدأ به المشغّل.",
         "playback.on_finish": "ما يحدث عند انتهاء فيلم أو الحلقة الأخيرة من مسلسل.",
         "subtitles.default_mode": "متى تُفعَّل الترجمة تلقائيًا.",
+        "playback.preferred_audio_language": "استخدم هذه اللغة عند توفر مسار صوتي رئيسي مطابق.",
         "subtitles.preferred_language": "تُستخدم لاختيار مسار ترجمة عند توفره.",
         "subtitles.prefer_forced": "تفضيل المسارات الإجبارية للحوار بلغة أجنبية.",
         "home.ordering":
@@ -357,6 +359,7 @@ export const arStrings: LocaleBundle = {
       },
     },
     languages: {
+      sourceDefault: "المسار الافتراضي للملف",
       none: "بلا تفضيل",
       en: "الإنجليزية",
       es: "الإسبانية",
@@ -873,6 +876,9 @@ export const arStrings: LocaleBundle = {
     streamError: "فشل التشغيل. تحقق من اتصالك وحاول مرة أخرى.",
     retry: "إعادة المحاولة",
     noSubtitles: "لا ترجمات متاحة لهذا العنوان",
+    commentary: "تعليق",
+    audioDescription: "وصف صوتي",
+    audioSwitchFailed: "تعذر تبديل الصوت. جارٍ تجربة المسار السابق.",
     noAudioTracks: "لا مسارات صوتية بديلة لهذا العنوان",
     chapters: "الفصول",
     chapterNumber: (number: number) => `الفصل ${number}`,

@@ -27,14 +27,14 @@ to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
   `tokio_util::sync::CancellationToken` — tokio-util is transport-neutral
   async plumbing, already a core dependency; a bespoke type would add
   ceremony.
-- **Remux cache is anchor-keyed:** `(item_id, source mtime, size,
-  start_seconds)` → `<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`.
-  Changed source = fresh key; ffmpeg fast-seeks to the anchor and rebases
-  timestamps, so media time 0 IS the resume point.
+- **Remux cache:** `<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>[-a<index>].mp4`.
+  Explicit audio requires mapping even for playable containers; remux compatible
+  codecs, otherwise transcode. Media time zero is the fast-seek anchor.
 - **Stream-then-finalize (WI-5 v2):** first play streams the growing file
   (chunked); the same URL flips to Range serving when the `.done` marker
   appears (player polls HEAD). Stale partials (file, no marker, no job) are
-  deleted and re-run. A re-anchor cancels the in-flight job; closing
+  deleted and re-run. A re-anchor or audio switch cancels only abandoned
+  producers for the same item. Active readers retain their producer; closing
   mid-growth keeps the job (rewatch cache-hit).
 - **`.failed` tombstone → transcode** (no doomed ffmpeg re-spawn per request);
   swept on a ~1 h TTL cadence so transient failures retry.

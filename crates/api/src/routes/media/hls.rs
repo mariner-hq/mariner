@@ -45,6 +45,7 @@ pub fn router() -> Router<crate::AppState> {
 /// and guest start routes.
 #[derive(Debug, Deserialize)]
 pub(crate) struct HlsStartQuery {
+    pub(crate) audio_index: Option<i64>,
     #[serde(default)]
     pub(crate) playback_sync: bool,
     /// Where in the source the transcode should begin, in seconds. Omitted /
@@ -90,6 +91,7 @@ pub(crate) struct HlsEndQuery {
         ("playback_sync" = Option<bool>, Query, description = "After playback-sync transport_read_only discovery, send true on every mint including retries and seeks. Suppresses history writes, not authorization or stream events."),
         ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
         ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running."),
+        ("audio_index" = Option<i64>, Query, description = "Absolute audio track_index from technical-info. Omit for legacy selection."),
         ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead."),
         ("hdr" = Option<bool>, Query, description = "Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default.")
     ),
@@ -97,7 +99,7 @@ pub(crate) struct HlsEndQuery {
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Item not found or file missing"),
-        (status = 422, description = "Item not viewable or source too low-res for any tier"),
+        (status = 422, description = "Item restricted, audio index unavailable for this source revision, or source too low-res for any tier", body = crate::error::ErrorBody),
         (status = 500, description = "Internal server error")
     ),
     tag = "streaming"
@@ -161,6 +163,7 @@ async fn start_hls_session(
                 restriction: restriction.clone(),
             },
             HlsSessionOptions {
+                audio_index: query.audio_index,
                 start_seconds,
                 client_id: query.client_session_id,
                 party_id: None,

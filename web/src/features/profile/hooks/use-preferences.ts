@@ -1,12 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
-import { profileKeys } from "@/lib/query-keys";
+import { itemKeys, profileKeys } from "@/lib/query-keys";
+import type { QueryClient } from "@tanstack/react-query";
 import { refreshPlayback } from "@/lib/playback-cache";
 import type { Preference } from "@/features/profile/lib/preference-model";
 import type { components } from "@/types/api";
 
 type PreferenceAppliedResponse = components["schemas"]["PreferenceAppliedResponse"];
+
+function refreshPreferenceQueries(queryClient: QueryClient, key: string) {
+  if (key === "playback.save_percent") refreshPlayback(queryClient);
+  if (key === "playback.preferred_audio_language") {
+    queryClient.removeQueries({type: "inactive", predicate: ({queryKey}) => itemKeys.isTechnicalInfo(queryKey)});
+    void queryClient.invalidateQueries({predicate: ({queryKey}) => itemKeys.isTechnicalInfo(queryKey)});
+  }
+}
 
 /** Every registered preference with its effective value and source. */
 export function usePreferences() {
@@ -51,7 +60,7 @@ export function useSetPreference() {
     // The PUT response is authoritative — write it into the cache instead of a
     // redundant invalidation GET.
     onSuccess: (applied) => {
-      if (applied.key === "playback.save_percent") refreshPlayback(queryClient);
+      refreshPreferenceQueries(queryClient, applied.key);
       queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
         old?.map((pref) =>
           pref.key === applied.key
@@ -70,7 +79,7 @@ export function useResetPreference() {
   return useMutation<PreferenceAppliedResponse, ApiErrorBody, string>({
     mutationFn: async (key) => assertOk(await client.me.preferences.deleteById.delete(key)),
     onSuccess: (applied) => {
-      if (applied.key === "playback.save_percent") refreshPlayback(queryClient);
+      refreshPreferenceQueries(queryClient, applied.key);
       queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
         old?.map((pref) =>
           pref.key === applied.key

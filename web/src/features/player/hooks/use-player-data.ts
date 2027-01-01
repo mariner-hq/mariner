@@ -32,13 +32,14 @@ export function useHlsSession(
   subtitleTrackId: string | null = null,
   /** Explicit HDR/10-bit request (default false = SDR tone-mapped). */
   hdr = false,
+  audioIndex?: number,
 ) {
   const release = useRef<() => void>(() => {});
   const endSession = useCallback(() => release.current(), []);
   const enabled = Boolean(itemId) && startSeconds !== null && mode === "hls" && !partyMode;
-  useLayoutEffect(() => endSession, [endSession, enabled, itemId, startSeconds, subtitleTrackId, hdr]);
+  useLayoutEffect(() => endSession, [endSession, enabled, itemId, startSeconds, subtitleTrackId, hdr, audioIndex]);
   const query = useQuery({
-    queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr),
+    queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr, audioIndex),
     queryFn: startSeconds === null || partyMode ? skipToken : async ({ signal }) => {
       const reader = claimHlsReader();
       release.current = reader.release;
@@ -52,6 +53,7 @@ export function useHlsSession(
           client_session_id: reader.clientId,
           ...(subtitleTrackId ? { subtitle_track_id: subtitleTrackId } : {}),
           ...(hdr ? { hdr: true } : {}),
+          ...(audioIndex === undefined ? {} : { audio_index: audioIndex }),
         }));
         reader.accept(session.session_id);
         return session;

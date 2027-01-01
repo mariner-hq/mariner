@@ -77,6 +77,10 @@ pub struct MediaAudioTrack {
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
     pub channels: Option<i64>,
+    pub title: Option<String>,
+    pub is_default: bool,
+    pub commentary: bool,
+    pub visual_impaired: bool,
     pub created_at: i64,
 }
 

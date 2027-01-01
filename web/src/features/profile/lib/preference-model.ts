@@ -2,6 +2,7 @@
  *  key to its label/hint/options. Unknown keys still render (raw fallback). */
 
 import { strings } from "@/lib/strings";
+import { languageOptions } from "@/lib/media-codes";
 import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
 import type { components } from "@/types/api";
 
@@ -44,15 +45,13 @@ export function oneOfOptions(tokens: readonly string[] | undefined): PreferenceO
   return (tokens ?? []).map((token) => ({ value: token, label: TOKEN_LABELS[token] ?? token }));
 }
 
-/** Common ISO 639-1 codes with labels from the strings module. */
-const LANGUAGE_CODES = [
-  "en", "es", "fr", "de", "it", "pt", "nl", "pl", "sv", "ru", "ar", "hi", "ja", "ko", "zh",
-] as const;
-
-export const LANGUAGE_OPTIONS: PreferenceOption[] = [
-  { value: "", label: strings.profile.languages.none },
-  ...LANGUAGE_CODES.map((code) => ({ value: code, label: strings.profile.languages[code] })),
-];
+export function mediaLanguageOptions(key: string, value: string): PreferenceOption[] {
+  const { sourceDefault, none } = strings.profile.languages;
+  const label = key === "playback.preferred_audio_language" ? sourceDefault : none;
+  const options = [{ value: "", label }, ...languageOptions];
+  if (!options.some((entry) => entry.value === value)) options.push({ value, label: value });
+  return options;
+}
 
 /** Interface-language choices: "Match my device" plus the shipped locales. */
 export const INTERFACE_LANGUAGE_OPTIONS: PreferenceOption[] = [

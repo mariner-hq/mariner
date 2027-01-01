@@ -5,6 +5,7 @@ import { remuxStreamUrl } from "@/features/player/lib/direct-play";
 type TechnicalSummaryResponse = components["schemas"]["TechnicalSummaryResponse"];
 
 interface RemuxFinalizeParams {
+  audioIndex?: number;
   /** Active while a remux session is in its growing phase. */
   active: boolean;
   itemId: string;
@@ -33,6 +34,7 @@ const MAX_FINALIZE_POLLS = 90;
  *  (`Accept-Ranges: none`) to full Range + real Content-Length once the job's `.done` marker
  *  appears. Reports `wasGrowing` so the provider can tell a real transition from a cache hit. */
 export function useRemuxFinalizePoll({
+  audioIndex,
   active,
   itemId,
   summary,
@@ -49,7 +51,7 @@ export function useRemuxFinalizePoll({
     seenGrowingRef.current = false;
     let polls = 0;
 
-    const url = remuxStreamUrl(itemId, summary, startSeconds);
+    const url = remuxStreamUrl(itemId, summary, startSeconds, audioIndex);
     const controller = new AbortController();
     // Read through a function so TS can't narrow `cancelled` to `false` inside the
     // immediately-invoked async IIFE below (same pattern as use-playback-attach's isDisposed).
@@ -103,5 +105,5 @@ export function useRemuxFinalizePoll({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [active, itemId, summary, startSeconds]);
+  }, [active, itemId, summary, startSeconds, audioIndex]);
 }

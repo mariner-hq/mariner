@@ -56,12 +56,15 @@ pub async fn get_technical_info(
             probe.as_ref(),
         )
         .await?;
-    Ok(Json(
-        TechnicalInfoResponse::from_detail(&detail, auth.is_admin()).with_hdr_output(
+    let mut response = TechnicalInfoResponse::from_detail(&detail, auth.is_admin())
+        .with_hdr_output(
             service.hdr_output_available(),
             service.hdr_output_codec().map(str::to_owned),
-        ),
-    ))
+        );
+    response.preferred_audio_index = service
+        .preferred_audio(auth.profile.id, &detail.audio_tracks)
+        .await?;
+    Ok(Json(response))
 }
 
 #[cfg(test)]
@@ -137,12 +140,17 @@ mod tests {
                         codec: Some("aac".to_owned()),
                         language: Some("eng".to_owned()),
                         channels: Some(6),
+                        title: Some("Director commentary".into()),
+                        is_default: true,
+                        commentary: true,
+                        ..Default::default()
                     },
                     ProbedAudioTrack {
                         track_index: 2,
                         codec: Some("aac".to_owned()),
                         language: Some("fra".to_owned()),
                         channels: Some(2),
+                        ..Default::default()
                     },
                 ],
                 subtitle_tracks: vec![ProbedSubtitleTrack {
@@ -180,6 +188,9 @@ mod tests {
         assert_eq!(body["summary"]["resolution_width"], 1920);
         assert_eq!(body["audio_tracks"].as_array().unwrap().len(), 2);
         assert_eq!(body["audio_tracks"][0]["language"], "eng");
+        assert_eq!(body["audio_tracks"][0]["title"], "Director commentary");
+        assert_eq!(body["audio_tracks"][0]["commentary"], true);
+        assert_eq!(body["preferred_audio_index"], 2);
         assert_eq!(body["subtitle_tracks"].as_array().unwrap().len(), 1);
     }
 

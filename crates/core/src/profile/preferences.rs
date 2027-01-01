@@ -166,6 +166,13 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     SAVE_PERCENT,
     COMPLETION_PERCENT,
     PreferenceDef {
+        key: "playback.preferred_audio_language",
+        kind: PreferenceKind::Language,
+        default_json: "\"\"",
+        section: PreferenceSection::Playback,
+        hidden: false,
+    },
+    PreferenceDef {
         key: "playback.default_volume",
         kind: PreferenceKind::Percent,
         default_json: "70",

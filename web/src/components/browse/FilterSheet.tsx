@@ -5,6 +5,8 @@ import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/constants";
 import { genreLabel } from "@/lib/format";
+import { countryOptions, languageOptions, languageCode } from "@/lib/media-codes";
+import { Select } from "@/components/ui/Select";
 import { strings } from "@/lib/strings";
 import { surfaces } from "@/lib/surfaces";
 import {
@@ -287,14 +289,23 @@ export function FilterSheet({ filters, section, onChange }: FilterSheetProps) {
           {TEXT_FIELDS.map(({ field, operator, label, placeholder }) => (
             <label key={field} className="flex w-full flex-col gap-1 text-label-sm text-on-surface-variant">
               {label}
-              <input
+              {field === "original_language" || field === "country" ? (
+                <Select
+                  aria-label={label}
+                  value={field === "country" ? textValue(clauses, field, operator).toUpperCase() : languageCode(textValue(clauses, field, operator))}
+                  onChange={(event) => setText(field, operator, event.target.value)}
+                  options={field === "country" ? countryOptions : languageOptions}
+                  placeholder={strings.common.none}
+                  className="w-full"
+                />
+              ) : <input
                 type="text"
                 aria-label={label}
                 value={textValue(clauses, field, operator)}
                 placeholder={placeholder}
                 onChange={(event) => setText(field, operator, event.target.value)}
                 className="w-full rounded-md border border-outline-variant bg-surface-container px-2 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant focus:border-accent-sea-glass focus:outline-none"
-              />
+              />}
             </label>
           ))}
         </FilterGroup>

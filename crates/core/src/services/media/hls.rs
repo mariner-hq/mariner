@@ -536,6 +536,7 @@ fn audio_probe_for(
 /// Per-session start options (a parameter object instead of a growing argument list).
 #[derive(Debug, Clone, Default)]
 pub struct HlsSessionOptions {
+    pub audio_index: Option<i64>,
     /// Where the lazy transcode begins; the playlist window starts there, so seeking
     /// before it needs a new session.
     pub start_seconds: f64,
@@ -950,9 +951,17 @@ impl HlsService {
                 other => HlsServiceError::Database(other.to_string()),
             })?;
 
-        let tech_info = technical_info::find_optional_by_media_item_id(pool, item_id.clone())
+        let mut tech_info = technical_info::find_optional_by_media_item_id(pool, item_id.clone())
             .await
             .map_err(|e| HlsServiceError::Database(e.to_string()))?;
+        StreamService::select_audio(
+            pool,
+            &item_id,
+            file_path,
+            &mut tech_info,
+            options.audio_index,
+        )
+        .await?;
 
         let source_height = tech_info
             .as_ref()
@@ -1045,7 +1054,12 @@ impl HlsService {
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
         let audio_mode = hls::audio_mode_for(
-            audio_probe_for(tech_info.as_ref()),
+            match audio_probe_for(tech_info.as_ref()) {
+                hls::HlsAudioProbe::NoAudio if options.audio_index.is_some() => {
+                    hls::HlsAudioProbe::Unknown
+                }
+                probe => probe,
+            },
             &self.audio_passthrough_codecs,
             audio_enc,
         );
@@ -1069,7 +1083,7 @@ impl HlsService {
             ShareScope::Solo
         };
         let make_share_key = |encoder_codec, color: &ColorPlan| {
-            SessionShareKey::new(
+            let mut key = SessionShareKey::new(
                 scope.clone(),
                 item_id.clone(),
                 source,
@@ -1079,7 +1093,9 @@ impl HlsService {
                 encoder_codec,
                 color,
                 options.subtitle_track_id.clone(),
-            )
+            );
+            key.audio_index = options.audio_index;
+            key
         };
         let mut share_key = make_share_key(encoder.codec, &color_plan);
         let owner_key = owner.owner_key();
@@ -1170,6 +1186,7 @@ impl HlsService {
                 audio_mode,
                 effective_start,
                 audio_channels,
+                options.audio_index,
                 burn_in_stream,
                 &color_plan,
             )
@@ -1314,6 +1331,7 @@ impl HlsService {
                     audio_mode,
                     effective_start,
                     audio_channels,
+                    options.audio_index,
                     burn_in_stream,
                     &color_plan,
                 )
@@ -1942,6 +1960,7 @@ impl HlsService {
                     library_id,
                 },
                 HlsSessionOptions {
+                    audio_index: options.audio_index,
                     start_seconds,
                     client_id: options.client_id,
                     party_id: options.party_id,
@@ -2022,6 +2041,7 @@ impl HlsService {
                 None,
                 HlsSessionOwner::Guest { token, library_id },
                 HlsSessionOptions {
+                    audio_index: None,
                     start_seconds,
                     client_id: options.client_id,
                     party_id: None,

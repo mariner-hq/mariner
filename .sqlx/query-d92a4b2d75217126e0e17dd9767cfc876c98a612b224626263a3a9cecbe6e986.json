@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.codec, a.channels FROM media_audio_tracks a JOIN media_probe_state p ON p.media_item_id = a.media_item_id WHERE a.media_item_id = ?1 AND a.track_index = ?2 AND p.state = 'ok' AND p.source_mtime = ?3 AND p.source_size = ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "codec",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "codec"
+          }
+        }
+      },
+      {
+        "name": "channels",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_audio_tracks",
+            "name": "channels"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "d92a4b2d75217126e0e17dd9767cfc876c98a612b224626263a3a9cecbe6e986"
+}

@@ -57,8 +57,7 @@ export function usePlayerSession({
       setResumeOpen(false);
       autoPlayRef.current = true;
       endSessionRef.current();
-      // `0` = start of the anchored window, `null` = no seek — only direct play parks a real position.
-      pendingSeekRef.current = mode === "direct" ? (fromSeconds > 0 ? fromSeconds : null) : 0;
+      pendingSeekRef.current = mode === "remux" ? 0 : mode === "direct" && fromSeconds > 0 ? fromSeconds : null;
       setStartSeconds(Math.max(0, fromSeconds));
     },
     [setResumeOpen, autoPlayRef, endSessionRef, pendingSeekRef, setStartSeconds, mode],

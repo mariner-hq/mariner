@@ -112,13 +112,13 @@ const REMUXABLE_CONTAINERS = ["matroska", "webm", "avi", "flv"];
 
 /** Mirrors `TranscodeService::can_remux`: the container guard plus the
  *  codec-pair check (video-only sources included). */
-export function remuxableCodecs(summary: TechnicalSummary | null): boolean {
+export function remuxableCodecs(summary: TechnicalSummary | null, selectingAudio = false): boolean {
   if (!summary) return false;
   const containerTokens = (summary.container ?? "")
     .split(",")
     .map((t) => t.trim().toLowerCase());
-  if (containerTokens.some((t) => t === "mp4" || t === "mov")) return false;
-  if (!containerTokens.some((t) => REMUXABLE_CONTAINERS.includes(t))) return false;
+  const native = containerTokens.some((t) => t === "mp4" || t === "mov");
+  if (native ? !selectingAudio : !containerTokens.some((t) => REMUXABLE_CONTAINERS.includes(t))) return false;
   const video = summary.video_codec?.toLowerCase();
   const audio = summary.audio_codec?.toLowerCase();
   if (!video) return false;
@@ -133,18 +133,20 @@ export function remuxStreamUrl(
   itemId: string,
   summary: TechnicalSummary | null,
   startSeconds = 0,
+  audioIndex?: number,
 ): string {
   const params = new URLSearchParams({ container: "mp4" });
   if (summary?.video_codec) params.set("video_codec", summary.video_codec);
   if (summary?.audio_codec) params.set("audio_codec", summary.audio_codec);
+  if (audioIndex !== undefined) params.set("audio_index", String(audioIndex));
   if (startSeconds > 0) params.set("start_seconds", String(startSeconds));
   return `/api/v1/items/${itemId}/stream?${params.toString()}`;
 }
 
 /** Whether the browser can play the remux target; an engine that rejects
  *  `hvc1` still goes to HLS. */
-export function canRemuxPlay(video: HTMLVideoElement | null, summary: TechnicalSummary | null): boolean {
-  if (!video || !remuxableCodecs(summary)) return false;
+export function canRemuxPlay(video: HTMLVideoElement | null, summary: TechnicalSummary | null, selectingAudio = false): boolean {
+  if (!video || !remuxableCodecs(summary, selectingAudio)) return false;
   const codecs = [summary?.video_codec, summary?.audio_codec].filter(Boolean) as string[];
   return acceptsAny(video, probesFor("video/mp4", codecs));
 }
@@ -189,11 +191,12 @@ export interface PlaybackExplanation {
 export function explainPlaybackMode(
   video: HTMLVideoElement | null,
   summary: TechnicalSummary | null,
+  selectingAudio = false,
 ): PlaybackExplanation {
   // >8-bit sources never direct-play or remux (see `isHighBitDepth`).
   if (isHighBitDepth(summary)) return { mode: "hls", reason: "high_bit_depth" };
-  if (canDirectPlay(video, summary)) return { mode: "direct", reason: "direct_supported" };
-  if (canRemuxPlay(video, summary)) return { mode: "remux", reason: "remux_container" };
+  if (!selectingAudio && canDirectPlay(video, summary)) return { mode: "direct", reason: "direct_supported" };
+  if ((!selectingAudio || summary?.audio_codec) && canRemuxPlay(video, summary, selectingAudio)) return { mode: "remux", reason: "remux_container" };
   // Not direct-playable: if the container is known, the real gap is codecs.
   return {
     mode: "hls",

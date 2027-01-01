@@ -110,6 +110,8 @@ pub struct PlaybackGrantRequest {
     container: String,
     video_codec: String,
     audio_codec: Option<String>,
+    /// Absolute audio stream index for remux delivery.
+    audio_index: Option<i64>,
     /// Remux anchor. Direct players seek with Range.
     start_seconds: Option<f64>,
 }
@@ -150,6 +152,7 @@ pub async fn issue(
     };
     let start = anchor(mode, input.start_seconds)?;
     let profile = TranscodeProfile {
+        audio_index: input.audio_index,
         container: input.container,
         video_codec: Some(input.video_codec),
         audio_codec: input.audio_codec,

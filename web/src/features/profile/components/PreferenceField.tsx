@@ -5,11 +5,12 @@ import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
 import { cn } from "@/lib/utils";
+import { languageCode } from "@/lib/media-codes";
 import {
   controlForKind,
   INTERFACE_LANGUAGE_KEY,
   INTERFACE_LANGUAGE_OPTIONS,
-  LANGUAGE_OPTIONS,
+  mediaLanguageOptions,
   oneOfOptions,
   preferenceLabel,
   preferenceSuffix,
@@ -203,8 +204,6 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
       );
     }
     case "language": {
-      const options =
-        preference.key === INTERFACE_LANGUAGE_KEY ? INTERFACE_LANGUAGE_OPTIONS : LANGUAGE_OPTIONS;
       if (preference.key === INTERFACE_LANGUAGE_KEY) {
         return (
           <InterfaceLanguageMenu
@@ -216,10 +215,12 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
           />
         );
       }
+      const value = languageCode(asString(preference.value));
+      const options = mediaLanguageOptions(preference.key, value);
       return (
         <Select
           aria-label={label}
-          value={asString(preference.value)}
+          value={value}
           onChange={(event) => onChange(preference.key, event.target.value)}
           options={options}
           disabled={disabled}

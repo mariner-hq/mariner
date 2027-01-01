@@ -81,18 +81,24 @@ impl WriteActor {
             .await?;
 
         for track in &probed.audio_tracks {
-            sqlx::query(
+            let id = MediaAudioTrackId::new();
+            sqlx::query!(
                 "INSERT INTO media_audio_tracks \
-                     (id, media_item_id, track_index, codec, language, channels, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     (id, media_item_id, track_index, codec, language, channels, created_at, \
+                      title, is_default, commentary, visual_impaired) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                id,
+                item_id,
+                track.track_index,
+                track.codec,
+                track.language,
+                track.channels,
+                now,
+                track.title,
+                track.is_default,
+                track.commentary,
+                track.visual_impaired
             )
-            .bind(MediaAudioTrackId::new())
-            .bind(&item_id)
-            .bind(track.track_index)
-            .bind(&track.codec)
-            .bind(&track.language)
-            .bind(track.channels)
-            .bind(now)
             .execute(&mut self.conn)
             .await?;
         }

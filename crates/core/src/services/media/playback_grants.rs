@@ -159,13 +159,21 @@ impl Scope {
             row.max_content_rating.as_deref(),
             row.pin_override_active,
         );
-        let meta = stream
+        let mut meta = stream
             .resolve_metadata(
                 self.item.clone(),
                 restriction.as_ref(),
                 Some((&row.id, row.is_admin)),
             )
             .await?;
+        StreamService::select_audio(
+            &stream.pool(),
+            &self.item,
+            std::path::Path::new(&meta.file_path),
+            &mut meta.tech_info,
+            self.profile.audio_index,
+        )
+        .await?;
         let probe = meta.tech_info.as_ref();
         let supported = match self.mode {
             Delivery::Direct => TranscodeService::can_direct_play(probe, &self.profile),
@@ -309,6 +317,7 @@ mod tests {
             item: ItemId::new(),
             mode: Delivery::Direct,
             profile: TranscodeProfile {
+                audio_index: None,
                 container: "mp4".into(),
                 video_codec: Some("h264".into()),
                 audio_codec: None,

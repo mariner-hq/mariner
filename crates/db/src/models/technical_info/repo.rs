@@ -124,6 +124,29 @@ pub async fn find_for_items_batch(
     Ok(by_item)
 }
 
+/// Only a successful probe of this revision can identify an absolute stream.
+pub async fn selected_audio(
+    pool: &SqlitePool,
+    item: ItemId,
+    index: i64,
+    mtime: i64,
+    size: i64,
+) -> Result<Option<(Option<String>, Option<i64>)>, ModelError> {
+    let row = sqlx::query!(
+        "SELECT a.codec, a.channels FROM media_audio_tracks a \
+         JOIN media_probe_state p ON p.media_item_id = a.media_item_id \
+         WHERE a.media_item_id = ?1 AND a.track_index = ?2 AND p.state = 'ok' \
+           AND p.source_mtime = ?3 AND p.source_size = ?4",
+        item,
+        index,
+        mtime,
+        size
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.codec, r.channels)))
+}
+
 /// Find all probed audio tracks for a media item, ordered by track index.
 pub async fn find_audio_tracks_by_media_item_id(
     pool: &SqlitePool,
@@ -137,6 +160,8 @@ pub async fn find_audio_tracks_by_media_item_id(
                 codec AS \"codec?: String\", \
                 language AS \"language?: String\", \
                 channels AS \"channels?: i64\", \
+                title, is_default AS \"is_default!: bool\", \
+                commentary AS \"commentary!: bool\", visual_impaired AS \"visual_impaired!: bool\", \
                 created_at AS \"created_at!: i64\" \
          FROM media_audio_tracks WHERE media_item_id = ?1 \
          ORDER BY track_index",

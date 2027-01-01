@@ -1,4 +1,5 @@
 import type { components } from "@/types/api";
+import { languageCode } from "@/lib/media-codes";
 
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
@@ -7,8 +8,7 @@ export type SubtitlePreferenceMode = "off" | "always" | "foreign_audio";
 /**
  * Pure resolver. `foreign_audio` picks a track only when the preferred language
  * is set and differs from the audio; `always` prefers that language (forced
- * first when requested), then the container default, then the first servable
- * track. Only servable formats (srt/ass/vtt) count, and a `null` language is a miss.
+ * first when requested), then the container default. Only servable tracks count.
  */
 export function selectSubtitleTrack(
   tracks: SubtitleResponse[],
@@ -22,14 +22,11 @@ export function selectSubtitleTrack(
   const servable = tracks.filter((track) => track.servable);
   if (servable.length === 0) return null;
 
-  const needsSubtitles =
-    mode !== "foreign_audio" || (preferredLanguage !== "" && preferredLanguage !== audioLanguage);
-  if (!needsSubtitles) {
-    return servable.find((track) => track.is_default) ?? null;
-  }
+  const preferred = languageCode(preferredLanguage);
+  if (mode === "foreign_audio" && (!preferred || preferred === languageCode(audioLanguage))) return null;
 
   if (preferredLanguage !== "") {
-    const matches = servable.filter((track) => track.language === preferredLanguage);
+    const matches = servable.filter((track) => languageCode(track.language) === preferred);
     if (matches.length > 0) {
       if (preferForced) {
         return matches.find((track) => track.forced) ?? matches[0];

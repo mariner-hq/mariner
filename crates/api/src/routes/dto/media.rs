@@ -14,6 +14,10 @@ pub use tickets::{AttachmentBytes, DownloadReadinessResponse, DownloadTicketResp
 /// One probed audio stream as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AudioTrackResponse {
+    pub title: Option<String>,
+    pub is_default: bool,
+    pub commentary: bool,
+    pub visual_impaired: bool,
     pub track_index: i64,
     pub codec: Option<String>,
     pub language: Option<String>,
@@ -88,6 +92,8 @@ pub struct TechnicalInfoResponse {
     pub probe_attempts: i64,
     #[schema(required)]
     pub audio_tracks: Vec<AudioTrackResponse>,
+    /// Suggested absolute stream index for this viewer, if any.
+    pub preferred_audio_index: Option<i64>,
     #[schema(required)]
     pub subtitle_tracks: Vec<SubtitleTrackResponse>,
 }
@@ -145,6 +151,7 @@ impl TechnicalInfoResponse {
                 .iter()
                 .map(AudioTrackResponse::from_track)
                 .collect(),
+            preferred_audio_index: None,
             subtitle_tracks: detail
                 .subtitle_tracks
                 .iter()
@@ -188,6 +195,10 @@ impl AudioTrackResponse {
     /// Build an `AudioTrackResponse` from a domain track row.
     pub fn from_track(track: &MediaAudioTrack) -> Self {
         AudioTrackResponse {
+            title: track.title.clone(),
+            commentary: track.commentary,
+            visual_impaired: track.visual_impaired,
+            is_default: track.is_default,
             track_index: track.track_index,
             codec: track.codec.clone(),
             language: track.language.clone(),

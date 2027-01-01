@@ -9,7 +9,7 @@ import { apiErrorMessage, isApiError } from "@/lib/api";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
 import { LIBRARY_TYPES, LIBRARY_TYPE_LABELS, asLibraryType, type LibraryType } from "@/lib/constants";
 import { formatBytes } from "@/lib/format";
-import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
+import { languageOptions } from "@/lib/media-codes";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -158,9 +158,9 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
               className={adminInputClasses}
             >
               <option value="">{strings.admin.libraries.languageDefault}</option>
-              {SUPPORTED_LOCALES.map((locale) => (
-                <option key={locale.code} value={locale.code}>
-                  {locale.nativeName}
+              {languageOptions.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
                 </option>
               ))}
             </select>

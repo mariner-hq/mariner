@@ -2,17 +2,15 @@
 //! **codecs** but not its **container**, copy it into fragmented MP4 with
 //! `-c copy` and cache the result.
 //!
-//! The cache key is `(item_id, mtime, size, start_seconds)`
-//! (`<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`), so a changed
-//! source or a resume-anchored play is a distinct entry; TTL cleanup bounds
-//! the disk cost (~1× the source).
+//! The cache key includes item, source mtime and size, anchor and selected
+//! audio index. Omitting the index preserves existing cache paths.
 //!
 //! A semaphore bounds parallel ffmpeg processes and an in-flight map dedupes
 //! requests for the same target, so two tabs don't remux twice. A job spawns
 //! as a background task and returns a [`GrowingRemux`] handle at once: the
 //! route streams the partial and flips to Range serving when `.done` appears.
-//! A new anchor for the same item cancels the old job; a closed player does
-//! not — it finishes and becomes a rewatch cache hit.
+//! A new anchor or track can reclaim an abandoned job for the same item.
+//! Active readers keep their producer, including readers on other tracks.
 
 use crate::ItemId;
 #[cfg(test)]
@@ -93,6 +91,7 @@ pub struct RemuxService {
 /// flags let the growing stream observe the outcome, and `cancel` lets a
 /// re-anchor kill the job.
 struct InFlightRemux {
+    readers: Arc<()>,
     notify: Arc<Notify>,
     exited: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
@@ -104,6 +103,7 @@ struct InFlightRemux {
 impl InFlightRemux {
     fn new(cancel: CancellationToken) -> Self {
         Self {
+            readers: Arc::new(()),
             notify: Arc::new(Notify::new()),
             exited: Arc::new(AtomicBool::new(false)),
             success: Arc::new(AtomicBool::new(false)),
@@ -162,6 +162,8 @@ pub enum RemuxTarget {
 /// A running remux job, as seen by the route's growing-file stream.
 #[derive(Debug, Clone)]
 pub struct GrowingRemux {
+    // The producer holds one reference. Each response holds another through EOF.
+    _reader: Arc<()>,
     /// The partial path; it may not exist for the first ~100 ms after spawn.
     pub path: PathBuf,
     exited: Arc<AtomicBool>,
@@ -348,9 +350,21 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> PathBuf {
-        self.cache_dir
-            .join(item_id.to_string())
-            .join(format!("{mtime_secs}-{size}-{start_seconds:.3}.mp4"))
+        self.audio_path(item_id, size, mtime_secs, start_seconds, None)
+    }
+
+    pub(crate) fn audio_path(
+        &self,
+        item_id: &ItemId,
+        size: u64,
+        mtime_secs: i64,
+        start_seconds: f64,
+        audio_index: Option<i64>,
+    ) -> PathBuf {
+        let suffix = audio_index.map(|i| format!("-a{i}")).unwrap_or_default();
+        self.cache_dir.join(item_id.to_string()).join(format!(
+            "{mtime_secs}-{size}-{start_seconds:.3}{suffix}.mp4"
+        ))
     }
 
     /// Inverse of [`Self::remux_path`] for the diagnostics view, which needs
@@ -365,6 +379,13 @@ impl RemuxService {
             return None;
         }
         let stem = file.strip_suffix(".mp4")?;
+        let stem = match stem.rsplit_once("-a") {
+            Some((base, index)) => {
+                index.parse::<u64>().ok()?;
+                base
+            }
+            None => stem,
+        };
         let mut fields = stem.splitn(3, '-');
         let mtime_secs = fields.next()?.parse().ok()?;
         let size = fields.next()?.parse().ok()?;
@@ -411,8 +432,9 @@ impl RemuxService {
     /// A handle for an already-running job on `target`, or `None`. The guest
     /// path uses this to SHARE a job, never to spawn one.
     pub async fn in_flight_handle(&self, target: &Path) -> Option<GrowingRemux> {
-        let entry = self.in_flight.lock().await.get(target).cloned()?;
-        Some(growing_handle(target.to_path_buf(), &entry))
+        let map = self.in_flight.lock().await;
+        let entry = map.get(target)?;
+        (!entry.cancel.is_cancelled()).then(|| growing_handle(target.to_path_buf(), entry))
     }
 
     /// Snapshots of every in-flight job for the diagnostics view: one lock pass
@@ -473,6 +495,19 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> Result<RemuxTarget, RemuxError> {
+        self.ensure_audio_remux(item_id, source, size, mtime_secs, start_seconds, None)
+            .await
+    }
+
+    pub(crate) async fn ensure_audio_remux(
+        &self,
+        item_id: &ItemId,
+        source: &Path,
+        size: u64,
+        mtime_secs: i64,
+        start_seconds: f64,
+        audio_index: Option<i64>,
+    ) -> Result<RemuxTarget, RemuxError> {
         // Refuse new work once shutdown began: the coordinator would reject the
         // run task after its entry was claimed.
         if self
@@ -482,7 +517,7 @@ impl RemuxService {
         {
             return Err(RemuxError::ShuttingDown);
         }
-        let target = self.remux_path(item_id, size, mtime_secs, start_seconds);
+        let target = self.audio_path(item_id, size, mtime_secs, start_seconds, audio_index);
 
         if self.is_complete(&target).await {
             return Ok(RemuxTarget::Complete { path: target });
@@ -507,12 +542,26 @@ impl RemuxService {
             .await
             .map_err(|_| RemuxError::Busy)?;
 
-        // A job is already running for this exact target — share it.
-        let existing = self.in_flight.lock().await.get(&target).cloned();
-        if let Some(entry) = existing {
-            return Ok(RemuxTarget::Growing {
-                handle: growing_handle(target, &entry),
-            });
+        // Register readers under the same lock as reclamation. A rapid
+        // switch back must wait for the cancelled writer to unlink its file.
+        let settling = {
+            let map = self.in_flight.lock().await;
+            match map.get(&target) {
+                Some(entry) if entry.cancel.is_cancelled() => {
+                    Some(Arc::clone(&entry.notify).notified_owned())
+                }
+                Some(entry) => {
+                    return Ok(RemuxTarget::Growing {
+                        handle: growing_handle(target, entry),
+                    });
+                }
+                None => None,
+            }
+        };
+        if let Some(done) = settling {
+            tokio::time::timeout_at(deadline, done)
+                .await
+                .map_err(|_| RemuxError::Busy)?;
         }
 
         // The previous owner can finish while we wait for the startup lock.
@@ -530,6 +579,13 @@ impl RemuxService {
             let _ = tokio::fs::remove_file(Self::failed_marker_for(&target)).await;
         }
 
+        // Reclaim before acquiring so a single-slot server can switch tracks.
+        let prefix = self.cache_dir.join(item_id.to_string());
+        for (path, entry) in self.in_flight.lock().await.iter() {
+            if path.starts_with(&prefix) && Arc::strong_count(&entry.readers) == 1 {
+                entry.cancel.cancel();
+            }
+        }
         let permit = tokio::time::timeout_at(deadline, self.semaphore.clone().acquire_owned())
             .await
             .map_err(|_| RemuxError::Busy)?
@@ -548,7 +604,7 @@ impl RemuxService {
         let source = source.to_path_buf();
         let task = async move {
             service
-                .run_remux(source, target, start_seconds, owner, permit)
+                .run_remux(source, target, start_seconds, audio_index, owner, permit)
                 .await;
         };
         match &self.shutdown {
@@ -562,17 +618,7 @@ impl RemuxService {
             }
         }
 
-        let prefix = self.cache_dir.join(item_id.to_string());
-        let cancels: Vec<_> = map
-            .iter()
-            .filter(|(path, _)| path.starts_with(&prefix))
-            .map(|(_, entry)| entry.cancel.clone())
-            .collect();
         map.insert(key, entry);
-        drop(map);
-        for cancel in cancels {
-            cancel.cancel();
-        }
         Ok(RemuxTarget::Growing { handle })
     }
 
@@ -583,6 +629,7 @@ impl RemuxService {
         source: PathBuf,
         target: PathBuf,
         start_seconds: f64,
+        audio_index: Option<i64>,
         entry: Arc<InFlightRemux>,
         permit: tokio::sync::OwnedSemaphorePermit,
     ) {
@@ -608,7 +655,13 @@ impl RemuxService {
         }
         let result = self
             .runner
-            .remux(&source, &target, start_seconds, entry.cancel.clone())
+            .remux_audio(
+                &source,
+                &target,
+                start_seconds,
+                audio_index,
+                entry.cancel.clone(),
+            )
             .await;
         self.settle_remux_run(&target, &entry, result.map_err(RemuxError::from))
             .await;
@@ -830,6 +883,7 @@ async fn file_exists(path: &Path) -> bool {
 /// A [`GrowingRemux`] handle for a running job.
 fn growing_handle(target: PathBuf, entry: &InFlightRemux) -> GrowingRemux {
     GrowingRemux {
+        _reader: Arc::clone(&entry.readers),
         path: target,
         exited: entry.exited.clone(),
         success: entry.success.clone(),
@@ -911,6 +965,17 @@ mod tests {
 
     #[async_trait]
     impl RemuxRunner for GatedRemuxRunner {
+        async fn remux_audio(
+            &self,
+            input: &Path,
+            output: &Path,
+            start: f64,
+            _: Option<i64>,
+            cancel: CancellationToken,
+        ) -> Result<(), RemuxRunError> {
+            self.remux(input, output, start, cancel).await
+        }
+
         async fn remux(
             &self,
             _input: &Path,
@@ -1050,6 +1115,25 @@ mod tests {
         };
         settle(&second_handle).await;
         assert_eq!(runner.call_count(), 2, "a changed source must re-remux");
+    }
+
+    #[test]
+    fn audio_tracks_have_distinct_cache_and_failure_markers() {
+        let service = RemuxService::new("cache".into(), 1, 3600);
+        let id = ItemId::new();
+        let a = service.audio_path(&id, 100, 1, 42.0, Some(1));
+        let b = service.audio_path(&id, 100, 1, 42.0, Some(4));
+        assert_ne!(a, service.remux_path(&id, 100, 1, 42.0));
+        assert_ne!(
+            RemuxService::done_marker_for(&a),
+            RemuxService::done_marker_for(&b)
+        );
+        assert_eq!(
+            RemuxService::remux_key_from_path(service.cache_dir(), &b)
+                .unwrap()
+                .start_seconds,
+            42.0
+        );
     }
 
     #[tokio::test]
@@ -1193,7 +1277,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn re_anchor_cancels_the_previous_job_for_the_item() {
+    async fn re_anchor_reclaims_only_abandoned_jobs_and_preserves_other_tracks() {
         let cache = tempfile::tempdir().expect("cache tempdir");
         let (started_tx, mut started_rx) = tokio::sync::mpsc::channel(8);
         let runner = Arc::new(GatedRemuxRunner {
@@ -1204,7 +1288,7 @@ mod tests {
 
         // Anchor 1 starts and blocks (growing).
         let first = service
-            .ensure_remuxed(&item_id(), &source, 12, 1, 100.0)
+            .ensure_audio_remux(&item_id(), &source, 12, 1, 100.0, Some(1))
             .await
             .expect("first ensure");
         let RemuxTarget::Growing { handle: h1 } = first else {
@@ -1212,9 +1296,21 @@ mod tests {
         };
         started_rx.recv().await.expect("first job started");
 
-        // A new anchor for the same item cancels the first job (re-anchor).
+        let RemuxTarget::Growing { handle: other } = service
+            .ensure_audio_remux(&item_id(), &source, 12, 1, 100.0, Some(7))
+            .await
+            .unwrap()
+        else {
+            panic!("second reader must grow")
+        };
+        started_rx.recv().await.unwrap();
+        let first_job = service.in_flight.lock().await[&h1.path].clone();
+        assert!(!first_job.cancel.is_cancelled());
+        drop(h1);
+
+        // A seek can now reclaim the first track's slot, leaving track 7 alive.
         let second = service
-            .ensure_remuxed(&item_id(), &source, 12, 1, 500.0)
+            .ensure_audio_remux(&item_id(), &source, 12, 1, 500.0, Some(1))
             .await
             .expect("second ensure");
         let RemuxTarget::Growing { handle: h2 } = second else {
@@ -1223,20 +1319,22 @@ mod tests {
         started_rx.recv().await.expect("second job started");
 
         // The first job exits CANCELLED and its partial is removed.
-        settle(&h1).await;
-        assert!(!h1.succeeded(), "cancelled job must not succeed");
+        assert!(first_job.cancel.is_cancelled());
+        assert!(first_job.exited.load(Ordering::Acquire));
         assert!(
-            !file_exists(&service.remux_path(&item_id(), 12, 1, 100.0)).await,
+            !file_exists(&service.audio_path(&item_id(), 12, 1, 100.0, Some(1))).await,
             "cancelled job's partial must be removed"
         );
 
         // The second job is still growing — release it and it completes.
         runner.release.notify_waiters();
+        settle(&other).await;
+        assert!(other.succeeded());
         settle(&h2).await;
         assert!(h2.succeeded(), "second job must complete");
         assert!(
             service
-                .is_complete(&service.remux_path(&item_id(), 12, 1, 500.0))
+                .is_complete(&service.audio_path(&item_id(), 12, 1, 500.0, Some(1)))
                 .await
         );
     }

@@ -164,6 +164,7 @@ pub(crate) struct SessionShareKey {
     pub(crate) start_ms: i64,
     pub(crate) ladder: LadderKey,
     pub(crate) audio: AudioKey,
+    pub(crate) audio_index: Option<i64>,
     pub(crate) output_codec: CodecKey,
     pub(crate) color: ColorKey,
     /// The embedded bitmap subtitle track burned into the video, if any. A
@@ -192,6 +193,7 @@ impl SessionShareKey {
             start_ms: quantize_start_seconds(start_seconds),
             ladder: LadderKey::from_tiers(tiers),
             audio: AudioKey::from(audio),
+            audio_index: None,
             output_codec: CodecKey::from(output_codec),
             color: ColorKey::from(color),
             subtitle_track,
@@ -427,6 +429,9 @@ mod tests {
         let mut changed_audio = base.clone();
         changed_audio.audio = AudioKey::Passthrough;
         assert_ne!(base, changed_audio);
+        let mut alternate = base.clone();
+        alternate.audio_index = Some(2);
+        assert_ne!(base, alternate);
 
         let mut changed_codec = base.clone();
         changed_codec.output_codec = CodecKey::Hevc;

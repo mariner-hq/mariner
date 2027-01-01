@@ -149,6 +149,18 @@ describe("SettingsPage", () => {
     }
   });
 
+  it("keeps the selected country when changing the metadata language", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(apiOk({ key: "enrichment.metadata_language", value: "fr-CA", source: "db", restart_required: true }));
+    renderSettings();
+    const card = await screen.findByRole("region", { name: CARD_ENRICHMENT });
+    const label = strings.settings.settings.metadataLanguage;
+    fireEvent.change(within(card).getByLabelText(`${label}: ${strings.browse.filterCountry}`), { target: { value: "CA" } });
+    fireEvent.change(within(card).getByLabelText(label), { target: { value: "fr" } });
+    fireEvent.click(within(card).getByRole("button", { name: strings.settings.save }));
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("enrichment.metadata_language", { value: "fr-CA" }));
+  });
+
   it("edits the runtime default interface language from the Server card", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(

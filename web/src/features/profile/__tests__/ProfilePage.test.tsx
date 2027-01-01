@@ -40,6 +40,7 @@ const prefDelete = mocks("me.preferences.deleteById.delete");
 const PREFS = {
   preferences: [
     { key: "interface.language", value: "", source: "default", kind: "language", section: "interface" },
+    { key: "playback.preferred_audio_language", value: "", source: "default", kind: "language", section: "playback" },
     { key: "playback.autoplay_next", value: true, source: "default", kind: "bool", section: "playback" },
     { key: "playback.next_up_wait", value: 10, source: "default", kind: "int", section: "playback", min: 0, max: 30 },
     { key: "playback.save_percent", value: 5, source: "default", kind: "int", section: "playback", min: 0, max: 25 },
@@ -284,6 +285,16 @@ describe("ProfilePage", () => {
     expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
     expect(screen.getByText(strings.profile.kinds.kid)).toBeInTheDocument();
     expect(screen.getByText(strings.profile.managed.kindNote)).toBeInTheDocument();
+  });
+
+  it("offers source default and saves the audio language independently of UI locales", async () => {
+    const key = "playback.preferred_audio_language";
+    prefPut.mockResolvedValue(apiOk({ key, value: "ja", source: "profile", applied: true }));
+    renderWithProvider(<ProfilePage />);
+    const select = await screen.findByRole("combobox", { name: strings.profile.preferences.labels[key] });
+    expect(select).toHaveDisplayValue(strings.profile.languages.sourceDefault);
+    fireEvent.change(select, { target: { value: "ja" } });
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith(key, { value: "ja" }));
   });
 
   it("offers Match my device and the shipped locale names for interface language", async () => {

@@ -18,9 +18,7 @@ export interface SubtitleTrackOption {
   hearingImpaired: boolean;
 }
 
-/** A selectable audio track. The HLS ladder muxes a single shared audio stream
- *  into every rendition, so the list is empty today; the tab stays for the day
- *  the master playlist carries audio renditions. */
+/** A selectable source stream, identified by its absolute probe index. */
 export interface AudioTrackOption {
   id: string;
   label: string;

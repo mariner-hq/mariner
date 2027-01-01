@@ -74,6 +74,7 @@ pub fn all() -> Vec<Scenario> {
 /// The MP4/H.264/AAC profile every fake transcode targets.
 pub(crate) fn mp4_profile() -> TranscodeProfile {
     TranscodeProfile {
+        audio_index: None,
         container: "mp4".to_owned(),
         video_codec: Some("h264".to_owned()),
         audio_codec: Some("aac".to_owned()),

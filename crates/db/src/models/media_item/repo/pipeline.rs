@@ -131,7 +131,9 @@ pub async fn count_probe_needing_by_library_id(
          LEFT JOIN media_probe_state ps ON ps.media_item_id = mi.id \
          WHERE mi.library_id = ?1 \
            AND mi.missing_since IS NULL \
-           AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime) \
+           AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime \
+                OR ps.media_item_id IS NULL OR ps.probe_version != ?2 \
+                OR ps.source_mtime != mi.mtime OR ps.source_size != mi.size OR ps.state = 'failed') \
            AND ( \
              ps.media_item_id IS NULL \
              OR ps.state != 'failed' \
@@ -187,7 +189,9 @@ pub async fn find_probe_needing_page_by_library_id(
          LEFT JOIN media_probe_state ps ON ps.media_item_id = mi.id \
          WHERE mi.library_id = ?1 \
            AND mi.missing_since IS NULL \
-           AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime) \
+           AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime \
+                OR ps.media_item_id IS NULL OR ps.probe_version != ?2 \
+                OR ps.source_mtime != mi.mtime OR ps.source_size != mi.size OR ps.state = 'failed') \
            AND ( \
              ps.media_item_id IS NULL \
              OR ps.state != 'failed' \

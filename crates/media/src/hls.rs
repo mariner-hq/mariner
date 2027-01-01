@@ -351,6 +351,7 @@ pub async fn start_hls_transcode(
         audio,
         start_seconds,
         audio_channels,
+        None,
         burn_in,
         &crate::color::ColorPlan::LegacySdr,
     )
@@ -367,6 +368,7 @@ pub async fn start_hls_transcode_with_color(
     audio: HlsAudioMode,
     start_seconds: f64,
     audio_channels: Option<i64>,
+    audio_index: Option<i64>,
     burn_in: Option<HlsBurnIn>,
     color: &crate::color::ColorPlan,
 ) -> Result<HlsTranscodeHandle, HlsError> {
@@ -395,6 +397,7 @@ pub async fn start_hls_transcode_with_color(
         audio,
         start_seconds,
         audio_channels,
+        audio_index,
         &filter_complex,
         color,
     )
@@ -547,6 +550,7 @@ fn build_hls_command(
         audio,
         start_seconds,
         audio_channels,
+        None,
         filter_complex,
         &crate::color::ColorPlan::LegacySdr,
     )
@@ -561,6 +565,7 @@ fn build_hls_command_with_color(
     audio: HlsAudioMode,
     start_seconds: f64,
     audio_channels: Option<i64>,
+    audio_index: Option<i64>,
     filter_complex: &str,
     color: &crate::color::ColorPlan,
 ) -> std::process::Command {
@@ -626,7 +631,8 @@ fn build_hls_command_with_color(
         if !matches!(audio, HlsAudioMode::NoAudio) {
             // Defensive optional map; the real stream map below still omits audio
             // for probed video-only sources so ffmpeg never receives an `a:i`.
-            cmd.arg("-map").arg("0:a:0?");
+            cmd.arg("-map")
+                .arg(audio_index.map_or_else(|| "0:a:0?".to_owned(), |i| format!("0:{i}")));
             // Passthrough copies the source bitstream per variant; the re-encode path
             // keeps its encoder and 128k bitrate (meaningless for copy, so omitted).
             match audio {
@@ -1530,7 +1536,7 @@ mod tests {
         let output_dir = tmp.path().join("hls_output");
         tokio::fs::create_dir_all(&output_dir).await.unwrap();
 
-        // Generate a minimal h264 + ac3 (5.1) source.
+        // Put AAC first so accidentally mapping the primary track fails the check.
         let gen_status = tokio::process::Command::new("ffmpeg")
             .args([
                 "-f",
@@ -1541,9 +1547,17 @@ mod tests {
                 "lavfi",
                 "-i",
                 "sine=frequency=440:duration=2",
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-map",
+                "1:a",
                 "-c:v",
                 "libx264",
-                "-c:a",
+                "-c:a:0",
+                "aac",
+                "-c:a:1",
                 "ac3",
                 "-ac",
                 "6",
@@ -1566,7 +1580,7 @@ mod tests {
 
         let tiers = active_tiers(720);
         let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
-        let mut handle = start_hls_transcode(
+        let mut handle = start_hls_transcode_with_color(
             &input,
             &output_dir,
             &tier_owned,
@@ -1574,7 +1588,9 @@ mod tests {
             HlsAudioMode::Passthrough,
             0.0,
             None,
+            Some(2),
             None,
+            &crate::color::ColorPlan::LegacySdr,
         )
         .await
         .expect("HLS transcode should start");
@@ -1640,6 +1656,30 @@ mod tests {
         .collect();
 
         assert!(!args.iter().any(|a| a == "-ss"), "no -ss at start 0");
+    }
+
+    #[test]
+    fn maps_the_selected_absolute_audio_stream_in_every_rendition() {
+        let command = build_hls_command_with_color(
+            Path::new("source.mkv"),
+            Path::new("cache"),
+            &RENDITION_LADDER[..2],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            12.0,
+            Some(2),
+            Some(7),
+            "",
+            &crate::color::ColorPlan::LegacySdr,
+        );
+        let args = command.get_args().collect::<Vec<_>>();
+        assert_eq!(
+            args.windows(2)
+                .filter(|pair| pair[0] == "-map" && pair[1] == "0:7")
+                .count(),
+            2
+        );
+        assert!(!args.iter().any(|arg| *arg == "0:a:0?"));
     }
 
     #[test]
@@ -2973,6 +3013,7 @@ mod tests {
             HlsAudioMode::Reencode("aac"),
             0.0,
             None,
+            None,
             &graph,
             &color,
         )
@@ -3024,6 +3065,7 @@ mod tests {
             &enc,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             None,
             &graph,
             &color,

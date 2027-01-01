@@ -46,6 +46,7 @@ export const itemKeys = {
   search: (query: string) => ["search", query] as const,
   searchAll: ["search"] as const,
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
+  isTechnicalInfo: (key: readonly unknown[]) => key[0] === "items" && key[2] === "technical-info",
   images: (id: string) => ["items", id, "images"] as const,
   metadata: (id: string) => ["items", id, "metadata"] as const,
 };
@@ -143,6 +144,7 @@ export const playerKeys = {
     startSeconds: number | null,
     subtitleTrackId: string | null = null,
     hdr = false,
+    audioIndex?: number,
   ) =>
     [
       "player",
@@ -151,6 +153,7 @@ export const playerKeys = {
       startSeconds ?? "pending",
       subtitleTrackId ?? "none",
       hdr ? "hdr" : "sdr",
+      ...(audioIndex === undefined ? [] : [audioIndex]),
     ] as const,
   subtitles: (itemId: string) => ["player", itemId, "subtitles"] as const,
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,

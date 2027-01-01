@@ -844,6 +844,18 @@ async fn company_and_network_filters_match_their_sources() {
     )
     .await
     .expect("insert metadata");
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["original_language", "original_country"],
+            vec![SqlValue::text("FRE-ca"), SqlValue::text("ca")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(item.id.to_string())],
+        )
+        .await
+        .expect("seed legacy origin codes");
     let company = test_support::seed_company(&db.handle, "A24 Films").await;
     test_support::seed_media_item_company(&db.handle, &item.id, &company.id).await;
 
@@ -882,6 +894,18 @@ async fn company_and_network_filters_match_their_sources() {
     .await;
     assert_eq!(company_hits.len(), 1);
     assert_eq!(company_hits[0].id(), item.id.to_string());
+    for (field, code) in [
+        (FilterField::OriginalLanguage, "fra"),
+        (FilterField::Country, "CA"),
+    ] {
+        let hits = run(
+            &db,
+            FilterNode::clause(field, FilterOperator::Eq, FilterValue::Text(code.into())),
+        )
+        .await;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id(), item.id.to_string());
+    }
 
     // No show carries a network, so a network filter matches nothing.
     let network_hits = run(

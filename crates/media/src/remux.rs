@@ -67,6 +67,22 @@ pub trait RemuxRunner: Send + Sync {
         start_seconds: f64,
         cancel: CancellationToken,
     ) -> Result<(), RemuxRunError>;
+
+    async fn remux_audio(
+        &self,
+        input: &Path,
+        output: &Path,
+        start_seconds: f64,
+        audio_index: Option<i64>,
+        cancel: CancellationToken,
+    ) -> Result<(), RemuxRunError> {
+        if audio_index.is_some() {
+            return Err(RemuxRunError::SpawnError(
+                "runner cannot select audio".into(),
+            ));
+        }
+        self.remux(input, output, start_seconds, cancel).await
+    }
 }
 
 /// Default [`RemuxRunner`]: resolves ffmpeg from `PATH`.
@@ -137,6 +153,18 @@ impl RemuxRunner for FfmpegRemuxRunner {
         start_seconds: f64,
         cancel: CancellationToken,
     ) -> Result<(), RemuxRunError> {
+        self.remux_audio(input, output, start_seconds, None, cancel)
+            .await
+    }
+
+    async fn remux_audio(
+        &self,
+        input: &Path,
+        output: &Path,
+        start_seconds: f64,
+        audio_index: Option<i64>,
+        cancel: CancellationToken,
+    ) -> Result<(), RemuxRunError> {
         let mut cmd = tokio::process::Command::new(&self.executable);
         cmd.arg("-hide_banner")
             .arg("-nostdin")
@@ -153,15 +181,13 @@ impl RemuxRunner for FfmpegRemuxRunner {
             // Anchor a relative dash-prefixed path so ffmpeg cannot parse it as an
             // option (same hardening as the transcode command).
             .arg(anchored_input(input))
-            // First video + first audio only: the capability decision is made on
-            // the primary streams, and a secondary stream the MP4 muxer cannot
-            // carry would fail the whole remux. `?` makes the audio map optional
+            // An explicit choice must exist. `?` makes the default map optional
             // for video-only sources. Subtitles are dropped deliberately — the
             // player loads those from the ORIGINAL file via the subtitle API.
             .arg("-map")
             .arg("0:v:0")
             .arg("-map")
-            .arg("0:a:0?")
+            .arg(audio_index.map_or_else(|| "0:a:0?".to_owned(), |i| format!("0:{i}")))
             // Stream copy, no re-encode. The flags make the file playable while it
             // is still growing (empty_moov at the front) and align fragment
             // boundaries with keyframes.

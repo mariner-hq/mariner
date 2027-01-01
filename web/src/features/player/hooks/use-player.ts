@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import type { components } from "@/types/api";
 import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
 import type { Chapter } from "@/features/player/lib/chapters";
+import type { AudioTrackOption } from "@/features/player/lib/settings-options";
 import type { PartyMember, PartySeat } from "@/features/party/lib/party-types";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -47,6 +48,8 @@ export interface PlayerContextValue {
   item: ItemResponse | null;
   season: components["schemas"]["SeasonDetailResponse"] | null;
   subtitleTracks: SubtitleResponse[];
+  audioTracks: AudioTrackOption[];
+  activeAudio: string | null;
   trickplay: TrickplayManifestResponse | null;
   /** Precedence-ordered per kind (manual > detection > embedded); `null` while
    *  loading or when markers are unavailable/disabled. */
@@ -137,6 +140,7 @@ export interface PlayerContextValue {
     openChat: () => void;
     closeChat: () => void;
     setSubtitle: (id: string | null) => void;
+    setAudio: (id: string) => void;
     /** Explicit party-only clear of the room's shared burned-in bitmap track. */
     clearPartyBurn: () => void;
     setSubtitleOffset: (seconds: number) => void;

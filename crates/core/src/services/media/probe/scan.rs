@@ -70,7 +70,7 @@ impl ProbeService {
         self.scan_candidate_count_at(library_id, now).await
     }
 
-    async fn probe_candidates_page(
+    pub(super) async fn probe_candidates_page(
         &self,
         library_id: &LibraryId,
         after: Option<(&str, &str)>,

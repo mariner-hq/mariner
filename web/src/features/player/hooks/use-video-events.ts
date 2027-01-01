@@ -83,7 +83,7 @@ export function useVideoEvents({
       dispatch({ type: "play" });
     };
     const onPause = () => {
-      if (recoveryTarget?.current != null && modeRef.current === "hls") return;
+      if (recoveryTarget?.current != null && (modeRef.current === "hls" || pendingSeekRef.current !== null)) return;
       dispatch({ type: "pause" });
     };
     const onTimeUpdate = () => {
@@ -134,6 +134,7 @@ export function useVideoEvents({
       if (modeRef.current === "direct" || modeRef.current === "remux") {
         if (pendingSeekRef.current != null) {
           video.currentTime = pendingSeekRef.current;
+          positionRef.current = pendingSeekRef.current;
           if (recoveryTarget) recoveryTarget.current = null;
           pendingSeekRef.current = null;
         }
@@ -152,6 +153,7 @@ export function useVideoEvents({
       dispatch({ type: "volume", volume: Math.round(video.volume * 100), muted: video.muted });
     };
     const onEnded = () => {
+      if (recoveryTarget?.current != null) return;
       dispatch({ type: "ended" });
       // Save the end position so the server marks the item completed.
       const total = totalDurationRef.current;

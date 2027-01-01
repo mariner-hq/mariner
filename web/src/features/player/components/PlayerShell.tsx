@@ -21,15 +21,8 @@ import { avatarUrl } from "@/features/profile/lib/avatar-art";
 import { displayLanguage } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
-import type { AudioTrackOption } from "@/features/player/lib/settings-options";
 import { useCurrentUser } from "@/hooks/use-auth";
 
-/** The HLS ladder muxes one shared audio stream — no alternate tracks.
- *  Module-level so the memoized SettingsPanel sees a stable array identity. */
-const NO_AUDIO_TRACKS: AudioTrackOption[] = [];
-
-/** Stable no-op; a fresh arrow each render would defeat SettingsPanel's memo. */
-const NOOP = () => {};
 
 /**
  * Full-bleed player chrome over the provider-owned video stage. The root is
@@ -44,6 +37,8 @@ export const PlayerShell = memo(function PlayerShell() {
     season,
     hlsError,
     subtitleTracks,
+    activeAudio,
+    audioTracks,
     trickplay,
     chapters,
     nextUp,
@@ -80,6 +75,7 @@ export const PlayerShell = memo(function PlayerShell() {
     openChat,
     closeChat,
     setSubtitle,
+    setAudio,
     clearPartyBurn,
     setSubtitleOffset,
     setSubtitleStyle,
@@ -415,9 +411,9 @@ export const PlayerShell = memo(function PlayerShell() {
         hdrKind={hdrKind}
         onHdrChange={setHdrEnabled}
         explanation={state.playback}
-        audioTracks={NO_AUDIO_TRACKS}
-        activeAudio={null}
-        onAudioChange={NOOP}
+        audioTracks={audioTracks}
+        activeAudio={activeAudio}
+        onAudioChange={setAudio}
         subtitleTracks={subtitleOptions}
         activeSubtitle={state.subtitle}
         onSubtitleChange={setSubtitle}

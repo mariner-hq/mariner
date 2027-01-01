@@ -475,6 +475,7 @@ pub(crate) async fn guest_hls_session(
             item_id,
             token.clone(),
             HlsSessionOptions {
+                audio_index: None,
                 start_seconds,
                 client_id: query.client_session_id,
                 party_id: None,
