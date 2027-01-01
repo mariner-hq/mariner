@@ -1,3 +1,4 @@
+import { assertSuccess } from "@/lib/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import { itemKeys, libraryKeys } from "@/lib/query-keys";
@@ -9,7 +10,7 @@ export function useRemoveItem(listKey: readonly unknown[]) {
   return useMutation({
     mutationFn: async (id: string) => {
       const result = await client.items.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: listKey });

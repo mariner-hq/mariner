@@ -297,6 +297,17 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
 });
 
 describe("useToggleFavorite", () => {
+  it("rolls back a resolved 403 without waiting for a refetch", async () => {
+    const { queryClient, wrapper } = sharedClient();
+    const item = makeItem({ id: "item-1", favorited: false });
+    queryClient.setQueryData(itemKeys.detail(item.id), item);
+    const denied = { code: "forbidden", message: "Denied" };
+    favoritePutMock.mockResolvedValue({ response: new Response(null, { status: 403 }), error: denied });
+    const { result } = renderHook(() => useToggleFavorite(item.id), { wrapper });
+    await expect(result.current.mutateAsync({ favorited: false })).rejects.toEqual(denied);
+    expect(queryClient.getQueryData(itemKeys.detail(item.id))).toEqual(item);
+  });
+
   it("calls PUT /favorites/{itemId} when toggling to favorited", async () => {
     favoritePutMock.mockResolvedValue(apiOk(undefined));
 

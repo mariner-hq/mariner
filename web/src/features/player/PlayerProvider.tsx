@@ -67,7 +67,7 @@ const PARTY_BURN_PENDING_TIMEOUT_MS = 5_000;
  * media time + the session's EFFECTIVE start (the server clamps near-end
  * anchors); direct play's offset is always 0.
  */
-export function PlayerProvider({ children, viewerId }: { children: ReactNode; viewerId: string }) {
+export function PlayerProvider({ children, viewerId, notice }: { children: ReactNode; viewerId: string; notice?: ReactNode }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [activeItemId, setActiveItemId] = useState("");
@@ -1319,6 +1319,10 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
       ? (subtitleTracks?.find((track) => track.forced && track.servable)?.id ?? null)
       : null;
 
+  // Fullscreen only displays descendants of the stage. Keep notices outside
+  // the compact transports so they never cover the mini-player controls.
+  const noticeInStage = activeItemId.length > 0 && !isMini && !musicQueue;
+
   /* Stage: video + chrome (page mode) or the mini card, rendered at the auth-guard
      level so it survives navigation. `poke` lives here because the chrome root is
      pointer-transparent. */
@@ -1372,8 +1376,10 @@ export function PlayerProvider({ children, viewerId }: { children: ReactNode; vi
                 {isMini ? <MiniPlayer /> : <PlayerShell />}
               </>
             )}
+            {noticeInStage && notice}
           </div>
         )}
+        {!noticeInStage && notice}
         {/* Confirm-before-leave, shared by the chrome exits and the mini-player close. */}
         <ConfirmDialog
           open={partyLeaveOpen}

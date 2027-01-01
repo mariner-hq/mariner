@@ -28,5 +28,7 @@ describe("DonatePage", () => {
     renderDonatePage();
 
     expect(await screen.findByRole("heading", { name: strings.support.title })).toBeInTheDocument();
+    expect(screen.getByText(strings.support.star)).toBeVisible();
+    expect(screen.getByText(strings.support.sponsor)).toBeVisible();
   });
 });

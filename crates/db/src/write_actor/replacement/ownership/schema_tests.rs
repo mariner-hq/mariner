@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // Exclude only known unrelated tables, never an open-ended naming pattern:
 // polymorphic owners need not have an FK or a conventional owner column.
 const OUTSIDE: &str = "_sqlx_migrations activity_feed app_settings backups collections devices
-    duplicate_resolutions job_runs jobs libraries profile_preferences profiles scheduled_tasks
+    duplicate_resolutions installation_state job_runs jobs libraries profile_preferences profiles scheduled_tasks
     sessions smart_playlists task_runs theme_state themes user_libraries users webhook_configs";
 
 // Table-valued PRAGMAs inspect the migrated test DB, including generated fields

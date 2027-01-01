@@ -1,7 +1,7 @@
 import { PAGE_SIZE } from "@/lib/list-page";
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { sessionKeys } from "@/lib/query-keys";
@@ -27,7 +27,7 @@ export function useRevokeSession() {
   return useMutation({
     mutationFn: async (id: string) => {
       const result = await client.sessions.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
@@ -41,7 +41,7 @@ export function useRevokeAllSessions() {
   return useMutation({
     mutationFn: async () => {
       const result = await client.sessions.list.delete();
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sessionKeys.all });

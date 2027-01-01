@@ -15,5 +15,5 @@ export interface FolderDraft {
 export type FolderCreateState =
   | { status: "pending" }
   | { status: "creating" }
-  | { status: "created"; libraryId: string }
+  | { status: "created"; libraryId: string; name: string }
   | { status: "error"; message: string };

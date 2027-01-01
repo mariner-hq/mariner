@@ -9,7 +9,7 @@ use crate::services::access;
 use crate::services::browse::{PaginatedItemsResult, enrich_item_summaries};
 use crate::{LibraryId, SeasonId, ShowId, UserId};
 use mariner_db::models::error::ModelError;
-use mariner_db::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
+use mariner_db::models::media_item::{self, FindByShowIdPaginated};
 use mariner_db::models::person::{self, AggregatedCast, AggregatedCrew};
 use mariner_db::models::trailer::{self, Trailer};
 use mariner_db::models::tv_season::{self, TvSeason};
@@ -67,6 +67,12 @@ pub struct SeasonDetail {
 #[derive(Clone)]
 pub struct ShowService {
     pool: SqlitePool,
+}
+
+pub struct SeasonPage {
+    pub offset: i64,
+    pub limit: i64,
+    pub presentable_only: bool,
 }
 
 impl ShowService {
@@ -295,6 +301,33 @@ impl ShowService {
         viewer: Option<UserId>,
         is_admin: bool,
     ) -> Result<PaginatedItemsResult, ServiceError> {
+        self.list_season_page(
+            season_id,
+            SeasonPage {
+                offset,
+                limit,
+                presentable_only: false,
+            },
+            restriction,
+            viewer,
+            is_admin,
+        )
+        .await
+    }
+
+    pub async fn list_season_page(
+        &self,
+        season_id: SeasonId,
+        page: SeasonPage,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
+        is_admin: bool,
+    ) -> Result<PaginatedItemsResult, ServiceError> {
+        let SeasonPage {
+            offset,
+            limit,
+            presentable_only,
+        } = page;
         let season = tv_season::find_by_id(&self.pool, season_id.clone()).await?;
         let show = tv_show::find_by_id(&self.pool, season.show_id.clone()).await?;
         if let Some(viewer) = &viewer
@@ -302,18 +335,13 @@ impl ShowService {
         {
             return Err(ModelError::TvSeasonNotFound(season_id.to_string()).into());
         }
-        let total =
-            media_item::count_by_season_id(&self.pool, season_id.clone(), restriction).await?;
-        let items = media_item::find_by_season_id_paginated(
-            &self.pool,
-            &FindBySeasonIdPaginated {
-                season_id,
-                offset,
-                limit,
-            },
+        let listing = media_item::SeasonItems {
+            season_id: &season_id,
             restriction,
-        )
-        .await?;
+            presentable_only,
+        };
+        let total = listing.count(&self.pool).await?;
+        let items = listing.page(&self.pool, offset, limit).await?;
         let items = enrich_item_summaries(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,

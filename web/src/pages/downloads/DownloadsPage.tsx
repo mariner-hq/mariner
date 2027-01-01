@@ -182,7 +182,7 @@ export function DownloadsPage({ page = 1 }: { page?: number }) {
       )}
 
       <PageLinks to="/downloads" page={page} hasMore={data?.has_more ?? false} />
-      {(deleteDownload.isError || cancelDownload.isError || retryDownload.isError) && (
+      {(cancelDownload.isError || retryDownload.isError) && (
         <p role="alert" className="mt-4 text-label-md text-error">
           {strings.downloads.actionFailed}
         </p>
@@ -198,10 +198,12 @@ export function DownloadsPage({ page = 1 }: { page?: number }) {
         confirmLabel={strings.downloads.delete}
         busyLabel={strings.downloads.deleting}
         busy={deleteDownload.isPending}
+        error={deleteDownload.isError && deleteDownload.variables === deleteTarget?.id}
+        errorMessage={strings.downloads.deleteFailed}
         onConfirm={() => {
           if (deleteTarget) {
             deleteDownload.mutate(deleteTarget.id, {
-              onSettled: () => setDeleteTarget(null),
+              onSuccess: () => setDeleteTarget(null),
             });
           }
         }}

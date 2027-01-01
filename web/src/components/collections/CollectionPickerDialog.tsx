@@ -25,10 +25,13 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
   const create = useCreateCollection();
   const [newName, setNewName] = useState("");
 
-  // A stale name must not reappear; the mutations invalidate the contains
-  // query on success, so the toggle list refetches its membership state.
-  const pending = add.isPending || remove.isPending;
-  const creating = create.isPending || add.isPending;
+  const pending = create.isPending || add.isPending || remove.isPending;
+
+  function clearFailures() {
+    if (create.isError) create.reset();
+    if (add.isError) add.reset();
+    if (remove.isError) remove.reset();
+  }
 
   const targetPayload = (collectionId: string) => ({
     collectionId,
@@ -38,13 +41,14 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
 
   async function createAndAdd() {
     const name = newName.trim();
-    if (!name || creating) return;
+    if (!name || pending) return;
+    clearFailures();
     try {
       const created = await create.mutateAsync(name);
-      await add.mutateAsync(targetPayload(created.id));
       setNewName("");
+      await add.mutateAsync(targetPayload(created.id));
     } catch {
-      // create.isError renders nothing inline — the create button re-enables.
+      // Creation and membership have separate outcomes; retry membership from the list.
     }
   }
 
@@ -82,6 +86,7 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
                   size="sm"
                   disabled={pending}
                   onClick={() => {
+                    clearFailures();
                     if (contains) {
                       remove.mutate(targetPayload(collection.id));
                     } else {
@@ -97,10 +102,14 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
         )}
       </div>
 
+      {(create.isError || add.isError || remove.isError) && (
+        <p role="alert" className="text-error">{strings.error.generic}</p>
+      )}
       <div className="mt-4 flex gap-2 border-t border-outline-variant/30 pt-4">
         <input
           type="text"
           value={newName}
+          disabled={pending}
           onChange={(event) => setNewName(event.target.value)}
           placeholder={strings.collections.namePlaceholder}
           aria-label={strings.collections.nameLabel}
@@ -111,7 +120,7 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
           // h-form-control matches FIELD_INPUT_CLASSES' natural height (py-2.5 + line-height + border).
           className="h-form-control"
           onClick={() => void createAndAdd()}
-          disabled={!newName.trim() || creating}
+          disabled={!newName.trim() || pending}
         >
           {strings.collections.createCollectionAction}
         </Button>

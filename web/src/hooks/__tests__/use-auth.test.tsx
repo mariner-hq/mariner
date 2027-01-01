@@ -88,6 +88,7 @@ describe("useCurrentUser", () => {
 
   it("surfaces a 401 as an error instead of retrying", async () => {
     meGetMock.mockResolvedValue({
+      response: new Response(null, { status: 401 }),
       data: undefined,
       error: { code: "unauthorized", message: "no session" },
     });
@@ -115,10 +116,30 @@ describe("useLogin", () => {
 });
 
 describe("useLogout", () => {
+  it.each([403, 500, 0])("keeps viewer data on unconfirmed sign-out (%i)", async (status) => {
+    const cache = new QueryClient();
+    cache.setQueryData(authKeys.me, USER);
+    cache.setQueryData(homeKeys.feed, ["private"]);
+    if (status) logoutPostMock.mockResolvedValue({ response: new Response(null, { status }) });
+    else logoutPostMock.mockRejectedValue(new TypeError("offline"));
+    const onSignedOut = vi.fn();
+    const { result } = renderHook(() => useLogout(onSignedOut), {
+      wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+    });
+    await expect(result.current.mutateAsync()).rejects.toThrow();
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(cache.getQueryData(authKeys.me)).toEqual(USER);
+    expect(cache.getQueryData(homeKeys.feed)).toEqual(["private"]);
+    logoutPostMock.mockResolvedValue({ response: new Response(null, { status: 401 }) });
+    await expect(result.current.mutateAsync()).resolves.toBe("expired");
+    expect(onSignedOut).toHaveBeenCalledWith("expired");
+    expect(cache.getQueryData(homeKeys.feed)).toBeUndefined();
+  });
+
   it("posts the logout endpoint", async () => {
     logoutPostMock.mockResolvedValue({ data: undefined, error: undefined });
 
-    const { result } = renderHook(() => useLogout(), { wrapper });
+    const { result } = renderHook(() => useLogout(vi.fn()), { wrapper });
     act(() => result.current.mutate());
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -140,34 +161,31 @@ describe("useRegister", () => {
 });
 
 describe("useRegistrationOpen", () => {
-  it("probes with an invalid payload and resolves false when registration is closed (403)", async () => {
-    registerPostMock.mockResolvedValue({
-      data: undefined,
-      error: { code: "forbidden", message: "registration is closed" },
-    });
-
-    const { result } = renderHook(() => useRegistrationOpen(), { wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toBe(false);
-    expect(registerPostMock).toHaveBeenCalledWith({ username: "probe", password: "x" });
+  const status = mocks("auth.registration_status.get");
+  it("checks eligibility again after losing the registration response", async () => {
+    status.mockResolvedValueOnce({ data: { registration_open: true } })
+      .mockResolvedValueOnce({ data: { registration_open: false } });
+    registerPostMock.mockRejectedValueOnce(new TypeError("connection lost"));
+    const { result } = renderHook(() => ({ discovery: useRegistrationOpen(), registration: useRegister() }), { wrapper });
+    await waitFor(() => expect(result.current.discovery.data).toBe(true));
+    act(() => result.current.registration.mutate({ username: "admin", password: "password" }));
+    await waitFor(() => expect(result.current.discovery.data).toBe(false));
+    expect(registerPostMock).toHaveBeenCalledOnce();
   });
 
-  it("resolves true when registration is still open (422 validation error)", async () => {
-    registerPostMock.mockResolvedValue({
-      data: undefined,
-      error: { code: "unprocessable_entity", message: "password: password must be at least 8 characters" },
-    });
-
+  it.each([true, false])("reads eligibility (%s) without submitting credentials", async (open) => {
+    status.mockResolvedValue({ data: { registration_open: open } });
     const { result } = renderHook(() => useRegistrationOpen(), { wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toBe(true);
+    await waitFor(() => expect(result.current.data).toBe(open));
+    expect(registerPostMock).not.toHaveBeenCalled();
   });
 
-  it("resolves closed when the server is unreachable, so login still renders", async () => {
-    registerPostMock.mockRejectedValue(new TypeError("network down"));
-
+  it("keeps outages distinct from closed and retries after recovery", async () => {
+    status.mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue({ data: { registration_open: true } });
     const { result } = renderHook(() => useRegistrationOpen(), { wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toBe(false);
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
+    await act(async () => { await result.current.refetch(); });
+    await waitFor(() => expect(result.current.data).toBe(true));
   });
 });

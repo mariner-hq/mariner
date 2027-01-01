@@ -28,10 +28,10 @@ export interface UseWizardFoldersResult {
   changeType: (path: string, type: LibraryType) => void;
   changeLanguage: (path: string, language: string) => void;
   removeFolder: (path: string) => void;
-  /** Create a library per not-yet-created folder, then report the created ids and
+  /** Create a library per not-yet-created folder, then report all created libraries and
    *  whether every row resolved to "created" (failed rows stay visible with their
    *  message; retry skips created ones). The caller advances only when all succeed. */
-  createPendingLibraries: () => Promise<{ createdIds: string[]; allCreated: boolean }>;
+  createPendingLibraries: () => Promise<Pick<LibraryResponse, "id" | "name">[] | undefined>;
 }
 
 /** Wizard step-2 folder state: the seeded working list, per-row state, batch create. */
@@ -76,11 +76,8 @@ export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFo
     setFolders((current) => current.filter((draft) => draft.path !== path));
   }
 
-  async function createPendingLibraries(): Promise<{ createdIds: string[]; allCreated: boolean }> {
+  async function createPendingLibraries() {
     const pending = folders.filter((draft) => states[draft.path]?.status !== "created");
-    if (pending.length === 0) {
-      return { createdIds: [], allCreated: true };
-    }
     setCreating(true);
     setStates((current) => {
       const next = { ...current };
@@ -114,14 +111,19 @@ export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFo
     const nextStates: Partial<Record<string, FolderCreateState>> = { ...states };
     results.forEach((result) => {
       nextStates[result.path] = result.ok
-        ? { status: "created", libraryId: result.library.id }
+        ? { status: "created", libraryId: result.library.id, name: result.library.name }
         : { status: "error", message: result.message };
     });
     setStates(nextStates);
     setCreating(false);
-    const createdIds = results.filter((result) => result.ok).map((result) => result.library.id);
-    const allCreated = folders.every((draft) => nextStates[draft.path]?.status === "created");
-    return { createdIds, allCreated };
+    // A retry only posts failed rows, but scans must include earlier successes too.
+    const created = [];
+    for (const draft of folders) {
+      const state = nextStates[draft.path];
+      if (state?.status !== "created") return;
+      created.push({ id: state.libraryId, name: state.name });
+    }
+    return created;
   }
 
   return { folders, states, creating, addFolder, changeType, changeLanguage, removeFolder, createPendingLibraries };

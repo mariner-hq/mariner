@@ -1,7 +1,7 @@
 import { snapshot } from "./playback-snapshot";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { AlbumPage } from "@/features/music/AlbumPage";
 import { ArtistPage } from "@/features/music/ArtistPage";
 import { apiOk } from "@/test/api";
@@ -159,7 +159,8 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
     },
     error: undefined,
   });
-  api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.next_up.get").mockResolvedValue({ response: new Response(null, { status: 204 }) });
+  api("playback.items.previous_episode.get").mockResolvedValue({ response: new Response(null, { status: 204 }) });
   api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
@@ -399,6 +400,181 @@ describe("PlayerPage", () => {
         "2564",
       ),
     );
+  });
+
+  it("keeps the movie transport free of episode controls and lookups", async () => {
+    const api = setupMocks({ item: { season_id: null, episode_number: null } });
+    renderPlayerPage();
+    await screen.findByRole("button", { name: strings.player.settings });
+    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+    expect(api("playback.items.previous_episode.get")).not.toHaveBeenCalled();
+    for (const name of [strings.player.previousEpisode, strings.player.nextEpisode, strings.player.episodes]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    [strings.player.previousEpisode, "previous"],
+    [strings.player.nextEpisode, "next"],
+  ])("opens %s through the normal player route before ended", async (name, id) => {
+    const api = setupMocks();
+    api("playback.items.previous_episode.get").mockResolvedValue(apiOk(mockItem({ id: "previous" })));
+    api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next" })));
+    renderPlayerPage();
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "false"));
+    fireEvent.click(button);
+    await waitFor(() => expect(api("items.getById.get")).toHaveBeenCalledWith(id));
+  });
+
+  it.each([
+    [strings.player.previousEpisode, "playback.items.previous_episode.get"],
+    [strings.player.nextEpisode, "playback.items.next_up.get"],
+  ] as const)("retries a failed %s lookup without navigating or mistaking it for a boundary", async (label, path) => {
+    const api = setupMocks();
+    const lookup = api(path);
+    let release = () => {};
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    lookup.mockRejectedValueOnce(new Error("offline")).mockImplementationOnce(async () => {
+      await pending;
+      return apiOk(mockItem({ id: "resolved" }));
+    });
+    renderPlayerPage();
+    const retry = await screen.findByRole("button", { name: strings.player.retryEpisode(label) });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toHaveAttribute("aria-busy", "true"));
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).not.toBeDisabled();
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    await act(async () => { release(); });
+    await waitFor(() => expect(retry).toHaveAttribute("aria-busy", "false"));
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: label })).toHaveFocus();
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(api("items.getById.get")).toHaveBeenCalledOnce();
+  });
+
+  it("saves the outgoing position and honours the next resume choice while that save is pending", async () => {
+    const api = setupMocks();
+    const destination = mockItem({ id: "item-2", title: "Next episode", episode_number: 5 });
+    api("items.getById.get").mockResolvedValueOnce(apiOk(mockItem())).mockResolvedValue(apiOk(destination));
+    api("playback.items.next_up.get").mockResolvedValueOnce(apiOk(destination));
+    const saved = { media_item_id: "item-2", position_seconds: 754, duration_seconds: 2590, completed: false, updated_at: 1 };
+    api("playback.items.playback_sync.post")
+      .mockResolvedValueOnce(apiOk(snapshot()))
+      .mockResolvedValueOnce(apiOk(snapshot(saved)));
+    const write = api("playback.items.playback_sync.put");
+    let acknowledge: () => void = () => {};
+    write.mockReturnValue(new Promise(resolve => {
+      acknowledge = () => resolve(apiOk({
+        ...snapshot({ ...saved, media_item_id: "item-1", position_seconds: 425 }), outcome: "applied",
+      }));
+    }));
+    renderPlayerPage();
+    await waitFor(() => expect(hlsMockRef.current?.attachMedia).toHaveBeenCalled());
+    const video = videoEl();
+    Object.defineProperty(video, "duration", { value: 2590, configurable: true });
+    video.currentTime = 425;
+    fireEvent.durationChange(video);
+    fireEvent.timeUpdate(video);
+    fireEvent.play(video);
+    fireEvent.click(await screen.findByRole("button", { name: strings.player.nextEpisode }));
+    const resume = await screen.findByRole("button", { name: strings.player.resumeFrom("12:34") });
+    expect(write).toHaveBeenCalledWith("item-1", expect.objectContaining({
+      intent: "progress", position_seconds: 425, duration_seconds: 2590,
+    }), { keepalive: true });
+    expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith(
+      "sess-1", expect.anything(), { keepalive: true },
+    );
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledOnce();
+    fireEvent.click(resume);
+    await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+      "item-2", expect.objectContaining({ start_seconds: 754 }),
+    ));
+    await act(async () => { acknowledge(); });
+    await waitFor(() => expect(screen.getByRole("heading", { name: /S3E5/ })).toBeVisible());
+    expect(write).not.toHaveBeenCalledWith("item-2", expect.anything(), expect.anything());
+  });
+
+  it("does not mint or save for a skipped episode when launch discovery finishes late", async () => {
+    const api = setupMocks();
+    const middle = mockItem({ id: "middle", episode_number: 5 });
+    const last = mockItem({ id: "last", episode_number: 6 });
+    api("items.getById.get").mockResolvedValueOnce(apiOk(mockItem()))
+      .mockResolvedValueOnce(apiOk(middle)).mockResolvedValueOnce(apiOk(last));
+    api("playback.items.next_up.get").mockResolvedValueOnce(apiOk(middle)).mockResolvedValueOnce(apiOk(last));
+    let release = () => {};
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const discover = api("playback.items.playback_sync.post");
+    discover.mockResolvedValueOnce(apiOk(snapshot())).mockImplementationOnce(async () => {
+      await delayed;
+      return apiOk(snapshot({ media_item_id: "middle", position_seconds: 900, duration_seconds: 2590, completed: false, updated_at: 1 }));
+    });
+    renderPlayerPage();
+    await waitFor(() => expect(hlsMockRef.current?.attachMedia).toHaveBeenCalled());
+    const next = () => screen.getByRole("button", { name: strings.player.nextEpisode });
+    fireEvent.click(next());
+    await waitFor(() => expect(discover).toHaveBeenCalledWith("middle"));
+    await waitFor(() => expect(next()).toHaveAttribute("aria-busy", "false"));
+    fireEvent.click(next());
+    const mint = api("streaming.items.hls.get");
+    await waitFor(() => expect(mint).toHaveBeenCalledWith("last", expect.anything()));
+    await act(async () => { release(); });
+    expect(mint).not.toHaveBeenCalledWith("middle", expect.anything());
+    expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalledWith("middle", expect.anything(), expect.anything());
+    expect(screen.queryByText(strings.player.resumeTitle)).toBeNull();
+    expect(screen.getByRole("heading", { name: /S3E6/ })).toBeVisible();
+  });
+
+  it("keeps both directions available when season metadata fails and retries only the browser", async () => {
+    const api = setupMocks();
+    const season = api("shows.seasons.getById.get");
+    season.mockRejectedValueOnce(new Error("offline"));
+    api("playback.items.previous_episode.get").mockResolvedValue(apiOk(mockItem({ id: "previous" })));
+    api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next", season_id: null })));
+    api("shows.seasons.get").mockResolvedValue(apiOk([]));
+    api("shows.seasons.items.get").mockResolvedValue(apiOk({ offset: 0, items: [], total: 0 }));
+    renderPlayerPage();
+    const retry = await screen.findByRole("button", { name: strings.player.retryEpisode(strings.player.episodes) });
+    for (const name of [strings.player.previousEpisode, strings.player.nextEpisode]) {
+      expect(screen.getByRole("button", { name })).toBeEnabled();
+    }
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toHaveAttribute("aria-busy", "false"));
+    expect(retry).toHaveAccessibleName(strings.player.episodes);
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("dialog", { name: strings.player.episodes })).toBeVisible();
+    expect(api("playback.items.previous_episode.get")).toHaveBeenCalledOnce();
+    expect(api("playback.items.next_up.get")).toHaveBeenCalledOnce();
+  });
+
+  it("hands an open episode drawer over to Next Up at media end", async () => {
+    const api = setupMocks();
+    api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "next" })));
+    api("shows.seasons.get").mockResolvedValue(apiOk([]));
+    api("shows.seasons.items.get").mockResolvedValue(apiOk({ offset: 0, items: [], total: 0 }));
+    renderPlayerPage();
+    const trigger = await screen.findByRole("button", { name: strings.player.episodes });
+    await waitFor(() => expect(trigger).toHaveAttribute("aria-busy", "false"));
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("dialog", { name: strings.player.episodes })).toHaveFocus();
+    fireEvent(videoEl(), new Event("ended"));
+    const card = await screen.findByRole("dialog", { name: strings.player.upNext });
+    expect(card).toHaveFocus();
+    expect(trigger.closest("[inert]")).not.toBeNull();
+    expect(screen.queryByRole("dialog", { name: strings.player.episodes })).toBeNull();
+    fireEvent.keyDown(card, { key: "Tab" });
+    const close = within(card).getByRole("button", { name: strings.player.close });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(card).not.toBeInTheDocument();
+    expect(trigger.closest("[inert]")).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 
   it("shows the next-up card on ended and plays the next episode on choice", async () => {

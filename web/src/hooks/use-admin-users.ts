@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk, type ApiErrorBody } from "@/lib/api";
+import { assertSuccess, assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminUserKeys, authKeys } from "@/lib/query-keys";
 import { useSseEvents } from "@/hooks/use-event-source";
@@ -70,7 +70,7 @@ export function useSetUserLibraries() {
   return useMutation<void, ApiErrorBody, { id: string; libraryIds: string[] }>({
     mutationFn: async ({ id, libraryIds }) => {
       const result = await client.users.libraries.put(id, { library_ids: libraryIds });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, { id }) => {
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.settings(id) });
@@ -83,7 +83,7 @@ export function useDeleteUser() {
   return useMutation<void, ApiErrorBody, string>({
     mutationFn: async (id) => {
       const result = await client.users.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });

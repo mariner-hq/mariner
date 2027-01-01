@@ -1,5 +1,8 @@
 import { snapshot } from "./playback-snapshot";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { authSession } from "@/test/mocks/auth";
+import { authKeys } from "@/lib/query-keys";
 import { useEffect, useRef } from "react";
 import {
   createMemoryHistory,
@@ -13,6 +16,10 @@ import { describe, expect, it, vi, afterEach, beforeEach, type MockInstance } fr
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
+import { AuthGuard } from "@/pages/auth/AuthGuard";
+import { PlayerPage } from "@/features/player/PlayerPage";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
+import { ToastProvider } from "@/components/ui/Toast";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { strings } from "@/lib/strings";
 import { usePlayer, usePlayerPosition, type PlayerContextValue, type PlayerPositionContextValue } from "@/features/player/hooks/use-player";
@@ -219,7 +226,7 @@ function renderPlayer(itemId: string, viewerId = "viewer") {
     routeTree: rootRoute.addChildren([harnessRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  const utils = renderWithProvider(<RouterProvider router={router} />);
+  const utils = renderWithProvider(<ToastProvider><RouterProvider router={router} /></ToastProvider>);
   return { resultRef, split, unmount: utils.unmount };
 }
 
@@ -285,7 +292,7 @@ function setupApi() {
   });
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
-  api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.next_up.get").mockResolvedValue({ response: new Response(null, { status: 204 }) });
   api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
@@ -321,6 +328,49 @@ describe("PlayerProvider", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the active HLS stage through session recovery and tears it down on 401", async () => {
+    const api = setupApi();
+    const me = api("auth.me.get");
+    me.mockResolvedValue(apiOk(authSession({ id: "viewer" }).data));
+    const root = createRootRoute({ component: Outlet });
+    const guard = createRoute({ getParentRoute: () => root, id: "auth-guard", component: AuthGuard });
+    const player = createRoute({ getParentRoute: () => guard, path: "/player/$id", component: PlayerPage });
+    const login = createRoute({ getParentRoute: () => root, path: "/login", component: () => null });
+    const router = createRouter({
+      routeTree: root.addChildren([guard.addChildren([player]), login]),
+      history: createMemoryHistory({ initialEntries: ["/player/item-1"] }),
+    });
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    render(
+      <QueryClientProvider client={cache}>
+        <ThemeProvider><RouterProvider router={router} /></ThemeProvider>
+      </QueryClientProvider>,
+    );
+    const stage = await screen.findByTestId("player-stage");
+    const video = videoEl();
+    await waitFor(() => expect(hlsMockRef.current?.attachMedia).toHaveBeenCalledWith(video));
+    const hls = hlsMockRef.current;
+    setMediaState(2590, 42);
+    me.mockResolvedValueOnce({ response: new Response(null, { status: 503 }) });
+    await act(() => cache.invalidateQueries({ queryKey: authKeys.me }));
+    const retry = await within(stage).findByRole("button", { name: strings.error.retry });
+    expect(videoEl()).toBe(video);
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(videoEl()).toBe(video);
+    expect(video.currentTime).toBe(42);
+    expect(hlsMockRef.current).toBe(hls);
+    expect(hls?.destroy).not.toHaveBeenCalled();
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledOnce();
+
+    me.mockResolvedValue({ response: new Response(null, { status: 401 }) });
+    await act(() => cache.invalidateQueries({ queryKey: authKeys.me }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(router.state.location.search).toMatchObject({ reason: "expired", redirect: "/player/item-1" });
+    expect(video).not.toBeInTheDocument();
+    expect(hls?.destroy).toHaveBeenCalled();
+  });
+
   it("fetches item, HLS session, subtitles, trickplay, next-up and playback state on mount", async () => {
     const api = setupApi();
     api("subtitles.items.subtitles.get").mockResolvedValue({ data: [mockSubtitle()], error: undefined });
@@ -343,7 +393,7 @@ describe("PlayerProvider", () => {
     );
     expect(api("subtitles.items.subtitles.get")).toHaveBeenCalledWith("item-1");
     expect(api("items.trickplay.get")).toHaveBeenCalledWith("item-1");
-    expect(api("playback.items.next_up.get")).toHaveBeenCalledWith("item-1");
+    expect(api("playback.items.next_up.get")).toHaveBeenCalledWith("item-1", { signal: expect.any(AbortSignal) });
     expect(api("playback.items.playback_sync.post")).toHaveBeenCalledWith("item-1");
     expect(resultRef.current?.sessionStart).toBe(0);
     expect(resultRef.current?.subtitleTracks).toHaveLength(1);
@@ -1358,6 +1408,30 @@ describe("PlayerProvider", () => {
     act(() => { window.dispatchEvent(new Event("pagehide")); });
     expect(api("playback.items.playback_sync.put")).not.toHaveBeenCalled();
     expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+  });
+
+  it("shows failed progress saves inside fullscreen and keeps one warning on exit", async () => {
+    const api = setupApi();
+    api("playback.items.playback_sync.put").mockResolvedValue({ response: new Response(null, { status: 503 }) });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    const stage = screen.getByTestId("player-stage");
+    const original = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    try {
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, value: stage });
+      fireEvent(document, new Event("fullscreenchange"));
+      fireEvent.play(videoEl());
+      setMediaState(120, 42);
+      fireEvent.pause(videoEl());
+      expect(await within(stage).findByText(strings.player.syncFailed)).toBeVisible();
+      expect(screen.getAllByText(strings.player.syncFailed)).toHaveLength(1);
+    } finally {
+      if (original) Object.defineProperty(document, "fullscreenElement", original);
+      else Reflect.deleteProperty(document, "fullscreenElement");
+      fireEvent(document, new Event("fullscreenchange"));
+    }
+    expect(within(stage).queryByText(strings.player.syncFailed)).toBeNull();
+    expect(screen.getAllByText(strings.player.syncFailed)).toHaveLength(1);
   });
 
   it("requires manual discovery retry before mint and binds late pagehide to the original viewer", async () => {

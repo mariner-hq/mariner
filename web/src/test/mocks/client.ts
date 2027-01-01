@@ -18,6 +18,7 @@ export function createClientMockShape() {
       login: { post: apiFn() },
       logout: { post: apiFn() },
       register: { post: apiFn() },
+      registration_status: { get: apiFn() },
     },
     jobs: {
       admin: {
@@ -79,6 +80,7 @@ export function createClientMockShape() {
       related: { get: apiFn() },
       getById: { get: apiFn() },
       seasons: {
+        get: apiFn(),
         getById: { get: apiFn() },
         items: { get: apiFn() },
       },
@@ -131,8 +133,10 @@ export function createClientMockShape() {
     },
     playback: {
       continue_watching: { get: apiFn() },
+      playback_sync: { snapshots: { post: apiFn() } },
       items: {
         next_up: { get: apiFn() },
+        previous_episode: { get: apiFn() },
         playback_sync: { get: apiFn(), post: apiFn(), put: apiFn() },
         playback_state: {
           get: apiFn(),
@@ -222,6 +226,7 @@ export function createClientMockShape() {
       restore: { post: apiFn() },
     },
     admin: {
+      setup: { get: apiFn(), put: apiFn() },
       duplicates: {
         get: apiFn(),
         resolve: { post: apiFn() },

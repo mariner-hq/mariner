@@ -33,7 +33,7 @@ export function usePlayerShortcuts(handlers: PlayerShortcutHandlers, active: boo
     const onKeyDown = (event: KeyboardEvent) => {
       if (!activeRef.current) return;
       const target = event.target;
-      if (target instanceof HTMLElement && target.closest("input, textarea, select, button, a, [role='slider']")) {
+      if (target instanceof Element && target.closest("input, textarea, select, button, a, [role='slider'], [role='dialog']")) {
         return;
       }
       const h = handlersRef.current;

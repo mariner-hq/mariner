@@ -124,6 +124,7 @@ export function CollectionDetailPage() {
         />
       </div>
 
+      {removeFromCollection.isError && <p role="alert" className="text-error">{strings.error.generic}</p>}
       {itemsError && (
         <ErrorState
           className="mt-6"
@@ -181,6 +182,7 @@ export function CollectionDetailPage() {
         title={strings.collections.deleteCollectionTitle}
         description={strings.collections.deleteCollectionBody}
       >
+        {deleteCollection.isError && <p role="alert" className="text-error">{strings.error.generic}</p>}
         <div className="flex justify-end gap-3">
           <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
             {strings.common.cancel}

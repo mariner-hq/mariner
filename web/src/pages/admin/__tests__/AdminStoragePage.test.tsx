@@ -203,6 +203,11 @@ describe("AdminStoragePage", () => {
       }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("download not found");
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("download not found");
+    downloadsDeleteMock.mockResolvedValue({ response: new Response(null, { status: 204 }) });
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.admin.storageReal.deleteDownload }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(downloadsDeleteMock).toHaveBeenLastCalledWith(DOWNLOADS[0]?.id);
   });
 });

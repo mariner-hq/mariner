@@ -1,3 +1,4 @@
+import { assertSuccess } from "@/lib/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import { healthKeys, itemKeys } from "@/lib/query-keys";
@@ -10,7 +11,7 @@ export function useEnrichItem() {
   return useMutation({
     mutationFn: async (id: string) => {
       const result = await client.enrichment.items.enrich.post(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: healthKeys.all });

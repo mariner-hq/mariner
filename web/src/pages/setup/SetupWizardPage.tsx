@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { WavePattern } from "@/components/WavePattern";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
-import { usePreferences, useSetPreference } from "@/features/profile/hooks/use-preferences";
-import { SETUP_COMPLETION_KEY } from "@/lib/onboarding";
+import { useSetupStatus, useCompleteSetup } from "@/hooks/use-setup";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { FoldersStep } from "./components/FoldersStep";
@@ -26,15 +25,73 @@ const TOTAL_STEPS = 4;
 export function SetupWizardPage() {
   const navigate = useNavigate();
   const { data: currentUser, isLoading: sessionLoading } = useCurrentUser();
-  const [step, setStep] = useState(1);
-  const { data: detectedFolders = [] } = useDetectedFolders();
-  const { data: libraries = [], isLoading: librariesLoading } = useLibraries();
-  const preferences = usePreferences();
-  const setPreference = useSetPreference();
-  const setupCompleted =
-    preferences.data?.find((preference) => preference.key === SETUP_COMPLETION_KEY)?.value === true;
-  const preferencesPending = currentUser?.is_admin === true && preferences.isLoading;
+  useEffect(() => {
+    if (!sessionLoading && !currentUser?.is_admin) {
+      void navigate({ to: currentUser ? "/" : "/login" });
+    }
+  }, [sessionLoading, currentUser, navigate]);
 
+  return currentUser?.is_admin ? <AdminSetup /> : null;
+}
+
+function AdminSetup() {
+  const navigate = useNavigate();
+  const setup = useSetupStatus();
+  const [step, setStep] = useState(1);
+  const { mutate, isIdle, isPending, isError, isSuccess } = useCompleteSetup();
+  const autoStarted = useRef(false);
+  const entering = step === 1 && isIdle;
+  const completed = entering && setup.data?.setup_completed === true;
+  const configured = step === 1 && setup.isSuccess && !setup.data.setup_completed && setup.data.has_libraries;
+
+  useEffect(() => {
+    if (isSuccess) void navigate({ to: "/" });
+    else if (completed) void navigate({ to: "/admin/libraries" });
+    else if (configured && !setup.isFetching && !autoStarted.current) {
+      autoStarted.current = true;
+      mutate();
+    }
+  }, [completed, configured, mutate, navigate, setup.isFetching, isSuccess]);
+
+  if (isSuccess || completed) return null;
+  if (entering && (setup.isError || setup.isPaused)) {
+    return (
+      <div role="alert" className="p-6 text-center">
+        <p>{strings.setup.statusError}</p>
+        <Button onClick={() => void setup.refetch()}>{strings.error.retry}</Button>
+      </div>
+    );
+  }
+  if (entering && (!setup.isSuccess || setup.isFetching)) {
+    return <p role="status">{strings.auth.loading}</p>;
+  }
+
+  return (
+    <>
+      {isError && (
+        <div role="alert" className="p-4 text-center text-error">
+          <p>{strings.setup.completionError}</p>
+          <Button onClick={() => mutate()}>{strings.error.retry}</Button>
+        </div>
+      )}
+      {configured ? (isPending && <p role="status">{strings.auth.loading}</p>) : (
+        <WizardSteps step={step} setStep={setStep}
+          saving={isPending} completeSetup={() => mutate()} />
+      )}
+    </>
+  );
+}
+
+interface WizardStepsProps {
+  step: number;
+  setStep: (step: number) => void;
+  saving: boolean;
+  completeSetup: () => void;
+}
+
+function WizardSteps({ step, setStep, saving, completeSetup }: WizardStepsProps) {
+  const { data: libraries = [] } = useLibraries();
+  const { data: detectedFolders = [] } = useDetectedFolders();
   const {
     folders,
     states,
@@ -64,50 +121,7 @@ export function SetupWizardPage() {
     changeTvmaze,
     saveKeys,
   } = useWizardProviders();
-  const { scanState, startFailureMessages, cancelling, addScans, cancelScans } = useWizardScan(libraries);
-
-  // The wizard is the zero-libraries on-ramp: a standard user goes home, and an admin
-  // whose libraries exist or whose first setup already completed never enters it again.
-  // The `step === 1` guard keeps the gate entry-only, since the wizard creates libraries
-  // mid-flow and writes the completion marker while advancing.
-  useEffect(() => {
-    if (sessionLoading || librariesLoading) return;
-    if (currentUser && !currentUser.is_admin) {
-      void navigate({ to: "/" });
-    } else if (preferencesPending) {
-      return;
-    } else if (step === 1 && setupCompleted) {
-      void navigate({ to: "/admin/libraries" });
-    } else if (libraries.length > 0 && step === 1) {
-      void navigate({ to: "/" });
-    }
-  }, [
-    sessionLoading,
-    librariesLoading,
-    currentUser,
-    preferencesPending,
-    libraries,
-    step,
-    setupCompleted,
-    navigate,
-  ]);
-
-  // Hold null while queries resolve so the wizard chrome can't flash before the redirect.
-  if (sessionLoading || librariesLoading || preferencesPending) return null;
-
-  // Mirrors the redirect effect: non-admin, completed setup, or first run already done.
-  if (currentUser && !currentUser.is_admin) return null;
-  if (step === 1 && (setupCompleted || libraries.length > 0)) return null;
-
-  async function completeSetup(destination: "/" | "/admin/libraries" = "/") {
-    try {
-      await setPreference.mutateAsync({ key: SETUP_COMPLETION_KEY, value: true });
-    } catch {
-      // Leave the wizard even if the marker write failed; revisiting /setup is
-      // still guarded by the library check and no in-app CTA links there.
-    }
-    void navigate({ to: destination });
-  }
+  const { scanState, startFailures, cancelling, cancelError, addScans, cancelScans } = useWizardScan(libraries);
 
   /** Save entered provider keys (validated server-side), then advance only when every save succeeded. */
   async function handleProvidersContinue() {
@@ -116,15 +130,15 @@ export function SetupWizardPage() {
 
   /** Create a library per folder, then advance to the scan step only when every row resolved; failed rows stay visible with their server message. */
   async function handleContinue() {
-    const { createdIds, allCreated } = await createPendingLibraries();
-    if (!allCreated) return;
+    const created = await createPendingLibraries();
+    if (!created) return;
     setStep(4);
-    addScans(createdIds);
+    addScans(created);
   }
 
   /** Cancel only libraries that are still scanning; nothing-left-to-cancel means the run is over, so go home. */
   function handleCancelScans() {
-    if (!cancelScans()) void completeSetup("/");
+    if (!cancelScans()) completeSetup();
   }
 
   /** On the providers step, skip advances to folders; everywhere else it exits the wizard. */
@@ -134,22 +148,22 @@ export function SetupWizardPage() {
       setStep(3);
       return;
     }
-    void completeSetup("/");
+    completeSetup();
   }
 
   return (
-    <div className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center overflow-hidden p-gutter-mobile">
+    <div inert={saving} aria-busy={saving} className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center overflow-hidden p-gutter-mobile">
       <div className="pointer-events-none absolute inset-0 opacity-5">
         <WavePattern fill className="h-full w-full text-on-surface" />
       </div>
 
-      <div className="welcome-canvas relative z-10 w-full max-w-2xl rounded-2xl border chrome-border p-8 shadow-2xl md:p-12">
+      <div className="welcome-canvas relative z-10 w-full max-w-2xl rounded-2xl border chrome-border p-5 sm:p-8 shadow-2xl md:p-12">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
             <MarinerMark size={28} aria-hidden="true" />
             {strings.setup.brand}
           </span>
-          <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
+          <span aria-live="polite" className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
         </div>
 
         <div className="mt-4 flex gap-1.5">
@@ -163,7 +177,7 @@ export function SetupWizardPage() {
 
         {step === 1 && (
           <div className="mt-10 text-center">
-            <MarinerMark className="mx-auto h-50 w-50" aria-hidden="true" />
+            <MarinerMark className="mx-auto size-32 sm:size-50" aria-hidden="true" />
             <h1 className="browse-title mt-6 text-on-surface">{strings.setup.getStarted}</h1>
             <p className="mx-auto mt-3 max-w-sm text-body-md text-on-surface-variant">{strings.setup.welcomeBody}</p>
             <Button variant="accent" className="mt-8" onClick={() => setStep(2)}>
@@ -213,21 +227,25 @@ export function SetupWizardPage() {
         {step === 4 && (
           <ScanStep
             state={scanState}
-            startFailures={startFailureMessages}
+            startFailures={startFailures}
             cancelling={cancelling}
+            cancelError={cancelError}
             onCancel={handleCancelScans}
-            onContinue={() => void completeSetup("/")}
+            onContinue={completeSetup}
           />
         )}
 
         <button
           type="button"
           onClick={handleSkip}
-          disabled={step === 2 && (providersSaving || tvmazeSaving)}
-          className="mt-6 w-full text-center text-label-md text-on-surface-variant/60 transition-colors hover:text-on-surface-variant disabled:opacity-50"
+          disabled={creating || (step === 2 && (providersSaving || tvmazeSaving))}
+          className="mt-6 w-full text-center text-label-md text-on-surface-variant transition-colors hover:text-on-surface-variant disabled:opacity-50"
         >
-          {strings.setup.skipForNow}
+          {step === 2 ? strings.setup.skipStep : strings.setup.skipSetup}
         </button>
+        {step < 4 && step !== 2 && (
+          <p className="mt-1 text-center text-body-sm text-on-surface-variant">{strings.setup.skipHint}</p>
+        )}
       </div>
     </div>
   );

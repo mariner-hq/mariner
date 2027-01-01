@@ -34,7 +34,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 import { SetupWizardPage } from "../SetupWizardPage";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
-import { SETUP_COMPLETION_KEY } from "@/lib/onboarding";
 import { apiOk } from "@/test/api";
 
 const mocks = createClientMocks(clientRef.current!);
@@ -59,12 +58,8 @@ beforeEach(async () => {
     apiOk({ editable: [], read_only: [] }),
   );
   mocks("settings.providers.validate.post").mockReset();
-  mocks("me.preferences.get").mockReset();
-  mocks("me.preferences.get").mockResolvedValue(apiOk({ preferences: [] }));
-  mocks("me.preferences.update.put").mockReset();
-  mocks("me.preferences.update.put").mockResolvedValue(
-    apiOk({ key: SETUP_COMPLETION_KEY, value: true, source: "profile", applied: true }),
-  );
+  mocks("admin.setup.get").mockReset().mockResolvedValue(apiOk({ setup_completed: false, has_libraries: false }));
+  mocks("admin.setup.put").mockReset().mockResolvedValue({ response: new Response(null, { status: 204 }) });
   navigateMock.mockReset();
 
   // A fresh server: the first-run gate only opens while no libraries exist.
@@ -123,26 +118,34 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(strings.setup.providers.tmdbCredentialType)).toBeInTheDocument();
   });
 
-  it("lets a sessionless visitor through (register → wizard hop)", async () => {
+  it("redirects a sessionless visitor before requesting setup data", async () => {
     const { useCurrentUser } = await import("@/hooks/use-auth");
-    vi.mocked(useCurrentUser).mockReturnValueOnce(noSession() as never);
-    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
-
+    vi.mocked(useCurrentUser).mockReturnValue(noSession() as never);
     view = renderWithProvider(<SetupWizardPage />);
-    expect(await screen.findByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/login" }));
+    expect(mocks("admin.setup.get")).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current step on a failed completion and lets the admin retry", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("admin.setup.put").mockRejectedValueOnce(new Error("offline"));
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToFolders();
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipSetup }));
+    expect(await screen.findByText(strings.setup.completionError)).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.step(3, 4))).toBeInTheDocument();
+    expect(navigateMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
   });
 
   it("skips the wizard, marks setup complete, and goes home (P15.1)", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
 
     view = renderWithProvider(<SetupWizardPage />);
-    fireEvent.click(await screen.findByRole("button", { name: strings.setup.skipForNow }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.setup.skipSetup }));
 
-    await waitFor(() =>
-      expect(mocks("me.preferences.update.put")).toHaveBeenCalledWith(SETUP_COMPLETION_KEY, {
-        value: true,
-      }),
-    );
+    await waitFor(() => expect(mocks("admin.setup.put")).toHaveBeenCalledOnce());
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
   });
 
@@ -151,7 +154,7 @@ describe("SetupWizardPage", () => {
 
     view = renderWithProvider(<SetupWizardPage />);
     await goToProviders();
-    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipForNow }));
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipStep }));
 
     expect(await screen.findByRole("heading", { name: strings.setup.addFolders })).toBeInTheDocument();
     expect(screen.getByText(strings.setup.step(3, 4))).toBeInTheDocument();
@@ -280,7 +283,7 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(strings.setup.providers.sourceFile)).toBeInTheDocument();
     expect(screen.getByText(strings.providers.storedUnverified)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipForNow }));
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipStep }));
     expect(await screen.findByRole("heading", { name: strings.setup.addFolders })).toBeInTheDocument();
     expect(mocks("settings.update.put")).not.toHaveBeenCalled();
   });
@@ -301,7 +304,7 @@ describe("SetupWizardPage", () => {
     const input = screen.getByLabelText(strings.setup.providers.tmdbKeyLabel);
     expect(input).toBeDisabled();
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeDisabled();
-    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeEnabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipStep })).toBeEnabled();
 
     await act(async () => {
       resolveSettings?.(
@@ -358,7 +361,7 @@ describe("SetupWizardPage", () => {
     );
     expect(screen.getByLabelText(strings.setup.providers.tmdbKeyLabel)).toBeDisabled();
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeDisabled();
-    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeEnabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipStep })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
     expect(await screen.findByText(strings.setup.providers.sourceEnv)).toBeInTheDocument();
@@ -475,7 +478,7 @@ describe("SetupWizardPage", () => {
       expect(mocks("settings.update.put")).toHaveBeenCalledWith("providers.tvmaze.enabled", { value: true }),
     );
     expect(screen.getByRole("button", { name: strings.setup.providers.saving })).toBeDisabled();
-    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipStep })).toBeDisabled();
 
     await act(async () => {
       resolveSave?.(
@@ -485,29 +488,26 @@ describe("SetupWizardPage", () => {
     });
   });
 
-  it("redirects a completed admin away from the wizard to the admin dashboard", async () => {
-    mocks("me.preferences.get").mockResolvedValue(
-      apiOk({
-        preferences: [
-          {
-            key: SETUP_COMPLETION_KEY,
-            value: true,
-            source: "profile",
-            kind: "bool",
-            section: "onboarding",
-            hidden: true,
-          },
-        ],
-      }),
-    );
+  it("waits for confirmed setup and library status after an outage", async () => {
+    mocks("admin.setup.get").mockRejectedValueOnce(new Error("offline"));
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    view = renderWithProvider(<SetupWizardPage />);
+    expect(await screen.findByText(strings.setup.statusError)).toBeInTheDocument();
+    expect(screen.queryByText(strings.setup.brand)).not.toBeInTheDocument();
+    expect(mocks("libraries.list.get")).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    expect(await screen.findByText(strings.setup.brand)).toBeInTheDocument();
+  });
 
+  it("redirects a completed admin away from the wizard to the admin dashboard", async () => {
+    mocks("admin.setup.get").mockResolvedValue(apiOk({ setup_completed: true, has_libraries: false }));
     view = renderWithProvider(<SetupWizardPage />);
 
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin/libraries" }));
   });
 
   it("redirects home when libraries already exist — first run is over", async () => {
-    mocks("libraries.list.get").mockResolvedValue(apiOk([LIBRARY]));
+    mocks("admin.setup.get").mockResolvedValue(apiOk({ setup_completed: false, has_libraries: true }));
 
     view = renderWithProvider(<SetupWizardPage />);
 
@@ -864,6 +864,30 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(strings.scan.bgMetadataComplete(10, 10, 0))).toBeInTheDocument();
   });
 
+  it("scans both libraries after a partial creation retry and identifies identical failures", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([
+      makeDetectedFolder(),
+      makeDetectedFolder({ path: "/media/tv", type: "tv" }),
+    ]));
+    mocks("libraries.list.post")
+      .mockResolvedValueOnce(apiOk(LIBRARY))
+      .mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
+      .mockResolvedValueOnce(apiOk(makeLibrary({ id: "lib-2", name: "tv", type: "tv", path: "/media/tv" })));
+    mocks("libraries.scan.post").mockResolvedValue({ response: new Response(null, { status: 503 }) });
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToFolders();
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    const message = strings.setup.scanStartFailed(strings.error.generic);
+    await waitFor(() => expect(screen.getAllByText(message)).toHaveLength(2));
+    expect(screen.getByText("movies")).toBeVisible();
+    expect(screen.getByText("tv")).toBeVisible();
+    expect(mocks("libraries.list.post")).toHaveBeenCalledTimes(3);
+    expect(mocks("libraries.scan.post")).toHaveBeenCalledWith("lib-1");
+    expect(mocks("libraries.scan.post")).toHaveBeenCalledWith("lib-2");
+  });
+
   it("aggregates two libraries into one bar and waits for both to finish", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(
       apiOk([
@@ -904,11 +928,13 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(`${strings.setup.phaseComplete} · 142 items found`)).toBeInTheDocument();
   });
 
-  it("cancels the running scans", async () => {
+  it("allows retry when scan cancellation returns an empty 500", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
     mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
     mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
-    mocks("libraries.scan.cancel.post").mockResolvedValue(apiOk(undefined));
+    mocks("libraries.scan.cancel.post")
+      .mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
+      .mockResolvedValue(apiOk(undefined));
 
     view = renderWithProvider(<SetupWizardPage />);
     await goToScan();
@@ -916,7 +942,9 @@ describe("SetupWizardPage", () => {
     emitScan("scan.started", { library_id: "lib-1" });
     fireEvent.click(screen.getByRole("button", { name: strings.setup.cancelScan }));
 
-    await waitFor(() => expect(mocks("libraries.scan.cancel.post")).toHaveBeenCalledWith("lib-1"));
+    expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.cancelScan }));
+    await waitFor(() => expect(mocks("libraries.scan.cancel.post")).toHaveBeenNthCalledWith(2, "lib-1"));
   });
 
   it("continues home once the scan completes", async () => {

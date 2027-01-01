@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePreferences, useSetPreference } from "@/features/profile/hooks/use-preferences";
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { assertOk } from "@/lib/api";
+import { client } from "@/lib/client";
+import { profileKeys } from "@/lib/query-keys";
+import { usePreferences } from "@/features/profile/hooks/use-preferences";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { TOUR_STEPS } from "../lib/tour-steps";
 
@@ -7,7 +11,7 @@ export interface WelcomeTourState {
   active: boolean;
   stepIndex: number;
   stepCount: number;
-  /** The completion write failed; the overlay stays open. */
+  /** Report save failures outside the dismissed dialog. */
   saveError: boolean;
   next: () => void;
   back: () => void;
@@ -27,40 +31,37 @@ export function useTourSteps() {
   return { stepIndex, stepCount: TOUR_STEPS.length, next, back, reset };
 }
 
-/**
- * First-run tour state: opens once preferences load and the account has not
- * completed it. Completion is written optimistically; a failed write rolls back
- * and reopens the overlay instead of losing the flag.
- */
-export function useWelcomeTour(): WelcomeTourState {
-  const { data: preferences, isLoading, isError } = usePreferences();
-  const setPreference = useSetPreference();
+/** Keep dismissal across Home remounts for this profile until the session cache clears. */
+export function useWelcomeTour(profileId: string): WelcomeTourState {
+  const { data: preferences, isError } = usePreferences();
+  const cache = useQueryClient();
+  const mutationKey = profileKeys.tourDismissal(profileId);
+  const attempts = useMutationState({
+    filters: { mutationKey, exact: true },
+    select: (mutation) => mutation.state.status,
+  });
+  const { mutate } = useMutation({
+    mutationKey,
+    gcTime: Infinity,
+    networkMode: "always",
+    retry: false,
+    mutationFn: async () => {
+      assertOk(await client.me.preferences.update.put(
+        TOUR_COMPLETION_KEY, { value: true }, { signal: AbortSignal.timeout(5000) },
+      ));
+    },
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: profileKeys.preferences }); },
+  });
+  const saveError = attempts.at(-1) === "error";
   const { reset, ...steps } = useTourSteps();
-
-  const completed =
-    preferences?.find((preference) => preference.key === TOUR_COMPLETION_KEY)?.value === true;
-  const active = !isLoading && !isError && preferences !== undefined && !completed;
-
-  // Restart from the first step whenever the tour (re)opens — the hook stays
-  // mounted on Home, so a replay would resume on the last step. Skipped on an
-  // error rollback so the user keeps their place.
+  const active = attempts.length === 0 && !isError &&
+    preferences?.find((preference) => preference.key === TOUR_COMPLETION_KEY)?.value === false;
   const wasActive = useRef(false);
   useEffect(() => {
-    if (active && !wasActive.current && !setPreference.isError) {
-      reset();
-    }
+    if (active && !wasActive.current) reset();
     wasActive.current = active;
-  }, [active, setPreference.isError, reset]);
+  }, [active, reset]);
 
-  const { mutate } = setPreference;
-  const finish = useCallback(() => {
-    mutate({ key: TOUR_COMPLETION_KEY, value: true });
-  }, [mutate]);
-
-  return {
-    active,
-    ...steps,
-    saveError: setPreference.isError,
-    finish,
-  };
+  const finish = useCallback(() => mutate(), [mutate]);
+  return { active, ...steps, saveError, finish };
 }

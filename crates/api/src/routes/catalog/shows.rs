@@ -16,6 +16,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::ModelError;
 use mariner_core::parental::ContentRestriction;
+use mariner_core::services::show::SeasonPage;
 use mariner_core::services::{EnrichmentService, ServiceError, ShowService};
 use mariner_core::{LibraryId, SeasonId, ShowId};
 use serde::Deserialize;
@@ -291,6 +292,14 @@ pub async fn get_season(
     )))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SeasonItemsQuery {
+    offset: Option<i64>,
+    limit: Option<i64>,
+    #[serde(default)]
+    presentable_only: bool,
+}
+
 /// List a season's episodes, paginated as summary cards, ordered by episode
 /// number.
 #[utoipa::path(
@@ -300,6 +309,7 @@ pub async fn get_season(
         ("id" = String, Path, description = "Season id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+        ("presentable_only" = Option<bool>, Query, description = "Require a usable metadata title or title override before pagination (default: false)"),
     ),
     responses(
         (status = 200, description = "Paginated episode summaries with effective metadata", body = PaginatedItemsResponse),
@@ -313,19 +323,25 @@ pub async fn get_season_items(
     State(service): State<ShowService>,
     auth: AuthUser,
     Path(id): Path<String>,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<SeasonItemsQuery>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
-    let (offset, limit) = clamp_pagination(params);
+    let (offset, limit) = clamp_pagination(PaginationParams {
+        offset: params.offset,
+        limit: params.limit,
+    });
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
     let result = service
-        .list_season_items(
+        .list_season_page(
             SeasonId::parse_str(&id)?,
-            offset,
-            limit,
+            SeasonPage {
+                offset,
+                limit,
+                presentable_only: params.presentable_only,
+            },
             restriction.as_ref(),
             Some(auth.id()),
             auth.is_admin(),
@@ -644,6 +660,67 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["id"], episode_id.to_string());
+    }
+
+    #[tokio::test]
+    async fn season_listing_filters_titles_before_pagination_only_when_requested() {
+        use mariner_core::test_support::{
+            SeedMediaItemOptions, seed_enriched_tv_show, seed_library, seed_media_item_with,
+            seed_media_metadata, seed_metadata_override, seed_tv_season,
+        };
+        let (state, token, db) = authenticated_test_state().await;
+        let h = &db.handle;
+        let lib = seed_library(h, "TV", LibraryType::Tv, "").await;
+        let show = seed_enriched_tv_show(h, &lib.id, "Series", None).await;
+        let season = seed_tv_season(h, &show.id, 1).await;
+        for n in 1..=4 {
+            let item = seed_media_item_with(
+                h,
+                &lib.id,
+                &format!("/tv/e{n}.mkv"),
+                SeedMediaItemOptions {
+                    season_id: Some(season.id.clone()),
+                    episode_number: Some(n),
+                    ..Default::default()
+                },
+            )
+            .await;
+            match n {
+                2 => {
+                    seed_media_metadata(h, &item.id, "  ").await;
+                }
+                3 => {
+                    seed_media_metadata(h, &item.id, "Pilot").await;
+                }
+                4 => {
+                    seed_metadata_override(h, &item.id, "title", "Finale").await;
+                }
+                _ => {}
+            }
+        }
+        let app = router().with_state(state);
+        for (query, total, number) in [
+            ("limit=1", 4, 1),
+            ("presentable_only=true&limit=1", 2, 3),
+            ("presentable_only=true&limit=1&offset=1", 2, 4),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/v1/seasons/{}/items?{query}", season.id))
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = body_json(response).await;
+            assert_eq!(body["total"], total);
+            assert_eq!(body["items"].as_array().unwrap().len(), 1);
+            assert_eq!(body["items"][0]["episode_number"], number);
+        }
     }
 
     #[tokio::test]

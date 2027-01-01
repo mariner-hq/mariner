@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk, type ApiErrorBody } from "@/lib/api";
+import { assertSuccess, assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { shareTokenKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
@@ -31,7 +31,7 @@ export function useRevokeShareToken() {
   return useMutation<void, ApiErrorBody, string>({
     mutationFn: async (token) => {
       const result = await client.share_tokens.deleteById.delete(token);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: shareTokenKeys.all });
@@ -46,7 +46,7 @@ export function useDeleteShareToken() {
   return useMutation<void, ApiErrorBody, string>({
     mutationFn: async (token) => {
       const result = await client.share_tokens.purge.delete(token);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: shareTokenKeys.all });

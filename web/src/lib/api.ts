@@ -85,6 +85,14 @@ export function isApiError(error: unknown): error is ApiErrorBody {
   );
 }
 
+/** Empty bodies can leave both data and error undefined, even on failure. */
+export function assertSuccess(result: { error?: unknown; response?: Response }): void {
+  if (isApiError(result.error)) throw result.error;
+  if (result.error != null || result.response?.ok === false) {
+    throw new ApiError("request_failed", strings.error.generic);
+  }
+}
+
 /**
  * Unwrap an openapi-fetch result. `{ data?: T; error?: E }` is mutual-exclusion at runtime but not in
  * the type system, so this narrows without a non-null assertion.
@@ -92,7 +100,7 @@ export function isApiError(error: unknown): error is ApiErrorBody {
 export function assertOk<T>(
   result: { data?: T; error?: ApiErrorBody; response?: Response },
 ): T {
-  if (result.error) throw result.error;
+  assertSuccess(result);
   if (result.data === undefined) {
     // 204 is success with intentionally no body (every DELETE) — not a client-side error.
     if (result.response?.status === 204) return undefined as T;

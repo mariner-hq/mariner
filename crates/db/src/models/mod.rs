@@ -18,6 +18,7 @@ pub mod duplicate_resolution;
 pub mod error;
 pub mod favorite;
 pub mod genre;
+pub mod installation;
 pub mod job;
 pub mod library;
 pub mod marker_analysis;

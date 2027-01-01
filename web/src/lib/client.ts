@@ -63,6 +63,12 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/sessions", { ...init }),
     },
+    setup: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/admin/setup", { ...init }),
+      put: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.PUT("/api/v1/admin/setup", { ...init }),
+    },
     shows: {
       metadata: {
         apply: {
@@ -112,6 +118,10 @@ export const client = {
     register: {
       post: (body: components["schemas"]["RegisterRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/auth/register", { body, ...init }),
+    },
+    registration_status: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/auth/registration-status", { ...init }),
     },
   },
   backups: {
@@ -641,6 +651,10 @@ export const client = {
           api.PUT("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, body, ...init }),
         post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/items/{id}/playback-sync", { params: { path: { id } }, ...init }),
+      },
+      previous_episode: {
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/items/{id}/previous-episode", { params: { path: { id } }, ...init }),
       },
     },
     playback_sync: {

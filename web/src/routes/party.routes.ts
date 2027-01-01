@@ -1,4 +1,5 @@
-import { createRoute } from "@tanstack/react-router";
+import { createRoute, redirect } from "@tanstack/react-router";
+import { surfaces } from "@/lib/surfaces";
 import { lazyPage } from "@/lib/lazy";
 import { authGuardRoute, shellRoute } from "./layout.routes";
 
@@ -18,5 +19,8 @@ export const partyRoute = createRoute({
 export const remoteRoute = createRoute({
   getParentRoute: () => authGuardRoute,
   path: "/remote",
+  beforeLoad: () => {
+    if (!surfaces.remote) throw redirect({ to: "/", replace: true });
+  },
   component: RemotePage,
 });

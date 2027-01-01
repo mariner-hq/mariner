@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ExternalLink as ExternalLinkIcon } from "lucide-react";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
+import { SupportLinks } from "@/components/SupportLinks";
 import { WavePattern } from "@/components/WavePattern";
 import { strings } from "@/lib/strings";
 
@@ -113,8 +114,19 @@ export function AboutPage() {
                 <p className="mt-3 text-body-md text-on-surface-variant">
                   {strings.about.mariner.license}
                 </p>
+                <Link to="/changelog" className="mt-3 inline-block text-accent-sea-glass hover:underline">
+                  {strings.changelog.title}
+                </Link>
               </div>
             </div>
+          </section>
+
+          <section className="rounded-xl border border-outline-variant/30 bg-surface-container-high p-6">
+            <h2 className="text-headline-sm font-headline-sm">
+              <Link to="/donate" className="text-accent-sea-glass hover:underline">{strings.support.title}</Link>
+            </h2>
+            <p className="mt-2 text-body-md text-on-surface-variant">{strings.support.body}</p>
+            <SupportLinks />
           </section>
 
           <section className="rounded-xl border border-outline-variant/30 bg-surface-container-high p-6">

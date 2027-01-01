@@ -8,9 +8,11 @@ export function listingKey(key: readonly unknown[], visit?: string) {
   return visit ? [...key, { visit }] : key;
 }
 
+export const setupKeys = { status: ["installation", "setup"] as const };
+
 export const authKeys = {
   me: ["auth", "me"] as const,
-  /** First-run probe: true while no account exists yet. */
+  /** Registration status: true while no account exists yet. */
   registrationOpen: ["auth", "registration-open"] as const,
 };
 
@@ -153,7 +155,12 @@ export const playerKeys = {
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
   markers: (itemId: string) => ["player", itemId, "markers"] as const,
   nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,
-  isNextUp: (key: readonly unknown[]) => key[0] === "player" && key[2] === "next-up",
+  previous: (itemId: string) => ["player", itemId, "previous-episode"] as const,
+  seasons: (showId: string) => ["shows", showId, "player-seasons"] as const,
+  episodes: (seasonId: string) => ["seasons", seasonId, "player-episodes"] as const,
+  episodeProgress: (ids: string[]) => ["player", "episode-progress", ids] as const,
+  isEpisodeNeighbour: (key: readonly unknown[]) =>
+    key[0] === "player" && (key[2] === "next-up" || key[2] === "previous-episode"),
   playbackLaunch: (itemId: string, viewerId: string, launch: number) => ["player", itemId, "launch", viewerId, launch] as const,
 };
 
@@ -227,6 +234,7 @@ export const userStatsKeys = {
 
 /** The profile record itself rides `authKeys.me`; these keys cover preferences, devices, and stats. */
 export const profileKeys = {
+  tourDismissal: (profileId: string) => ["profile", "tour-dismissal", profileId] as const,
   all: ["profile"] as const,
   preferences: ["profile", "preferences"] as const,
   sessions: ["profile", "sessions"] as const,
@@ -254,7 +262,7 @@ export const shareTokenKeys = {
 };
 
 export const metaKeys = {
-  roadmap: ["roadmap"] as const,
+  changelog: ["changelog"] as const,
 };
 
 export const guestKeys = {

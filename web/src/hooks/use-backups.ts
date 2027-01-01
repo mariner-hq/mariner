@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { backupKeys } from "@/lib/query-keys";
@@ -41,7 +41,7 @@ export function useDeleteBackup() {
   return useMutation<void, unknown, string>({
     mutationFn: async (id) => {
       const result = await client.backups.deleteById.delete(id);
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: backupKeys.all });

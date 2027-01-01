@@ -168,6 +168,10 @@ impl UserService {
         Ok(())
     }
 
+    pub async fn registration_open(&self) -> Result<bool, ServiceError> {
+        Ok(user::count(&self.pool).await? == 0)
+    }
+
     /// Register the first admin; only succeeds while no users exist. Later
     /// accounts go through [`Self::create_user`].
     pub async fn register_first_admin(
@@ -176,8 +180,7 @@ impl UserService {
         password: &str,
         display_name: Option<&str>,
     ) -> Result<User, ServiceError> {
-        let count = user::count(&self.pool).await?;
-        if count > 0 {
+        if !self.registration_open().await? {
             return Err(ServiceError::Repository(ModelError::RegistrationClosed));
         }
 
@@ -188,7 +191,7 @@ impl UserService {
         let now = util::now_secs()?;
         let password_hash = Self::hash_password(password).await?;
 
-        let user = user::insert(
+        let user = user::insert_first_admin(
             self.wa()?,
             &NewUser {
                 username: username.to_owned(),
@@ -713,6 +716,53 @@ mod tests {
         assert!(
             user.password_hash.starts_with("$argon2id$"),
             "password should be hashed with Argon2id"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_registration_creates_one_admin_and_profile() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let (a, b) = tokio::join!(
+            svc.register_first_admin("first", "password", None),
+            svc.register_first_admin("second", "password", None)
+        );
+        let (winner, loser) = if a.is_ok() { (a, b) } else { (b, a) };
+        assert!(winner.unwrap().is_admin);
+        assert!(matches!(
+            loser,
+            Err(ServiceError::Repository(ModelError::RegistrationClosed))
+        ));
+        assert_eq!(user::count(&db.pool).await.unwrap(), 1);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profiles")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_profile_insert_keeps_registration_open() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profiles BEGIN SELECT RAISE(ABORT, 'test failure'); END").execute(&db.pool).await.unwrap();
+        assert!(
+            svc.register_first_admin("first", "password", None)
+                .await
+                .is_err()
+        );
+        assert!(svc.registration_open().await.unwrap());
+        sqlx::query("DROP TRIGGER reject_profile")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert!(
+            svc.register_first_admin("first", "password", None)
+                .await
+                .unwrap()
+                .is_admin
         );
     }
 

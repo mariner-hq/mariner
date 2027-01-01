@@ -172,11 +172,6 @@ export function AdminStoragePage({ page = 1 }: { page?: number }) {
           </Table>
         )}
         <PageLinks to="/admin/storage" page={page} hasMore={downloadPage?.has_more ?? false} />
-        {deleteError && (
-          <p role="alert" className="mt-2 text-sm text-error">
-            {deleteError}
-          </p>
-        )}
       </section>
 
       <ConfirmDialog
@@ -197,7 +192,7 @@ export function AdminStoragePage({ page = 1 }: { page?: number }) {
           deleteDownload.mutate(deleteTarget.id, {
             onError: (err) =>
               setDeleteError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
-            onSettled: () => setDeleteTarget(null),
+            onSuccess: () => setDeleteTarget(null),
           });
         }}
       />

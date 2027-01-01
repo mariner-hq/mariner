@@ -811,9 +811,14 @@ pub enum WriteCommand {
         entries: Vec<(String, i64, String)>,
         reply: oneshot::Sender<Result<ScaffoldMap, WriteError>>,
     },
+    CompleteSetup {
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     /// Account and profile share one savepoint, so the "every account has
     /// exactly one profile" invariant can never be half-applied.
     CreateUserWithProfile {
+        first_only: bool,
         user: NewUser,
         profile: NewProfile,
         profile_id: ProfileId,
@@ -1847,13 +1852,24 @@ impl WriteActor {
                 .execute_scaffold_tv_hierarchy(library_id, entries)
                 .await
                 .map(CommandOutcome::Scaffold),
+            WriteCommand::CompleteSetup { now, .. } => {
+                let now = *now;
+                let result = sqlx::query!(
+                    "UPDATE installation_state SET setup_completed_at = ? WHERE id = 'server' AND setup_completed_at IS NULL",
+                    now
+                )
+                .execute(&mut self.conn)
+                .await?;
+                Ok(CommandOutcome::Rows(result.rows_affected()))
+            }
             WriteCommand::CreateUserWithProfile {
+                first_only,
                 user,
                 profile,
                 profile_id,
                 ..
             } => self
-                .execute_create_user_with_profile(user, profile, profile_id)
+                .execute_create_user_with_profile(user, profile, profile_id, *first_only)
                 .await
                 .map(CommandOutcome::Rows),
             WriteCommand::UpdateUserWithProfile {
@@ -2089,6 +2105,7 @@ impl WriteActor {
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
             | WriteCommand::ResolveDuplicates { reply, .. }
+            | WriteCommand::CompleteSetup { reply, .. }
             | WriteCommand::CreateUserWithProfile { reply, .. }
             | WriteCommand::UpdateUserWithProfile { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }

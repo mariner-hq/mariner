@@ -173,6 +173,8 @@ pub struct ScannerService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
     events: EventBus,
+    #[cfg(test)]
+    fault: Option<walker::WalkFault>,
 }
 
 impl ScannerService {
@@ -183,6 +185,8 @@ impl ScannerService {
             pool,
             write_actor: None,
             events: EventBus::new(),
+            #[cfg(test)]
+            fault: None,
         }
     }
 
@@ -192,6 +196,8 @@ impl ScannerService {
             pool,
             write_actor: None,
             events,
+            #[cfg(test)]
+            fault: None,
         }
     }
 
@@ -319,7 +325,8 @@ impl ScannerService {
         // ── Phase 1: walk the filesystem, collect file metadata ─────────────
 
         let mut scanned_files: Vec<walker::ScannedFile> = Vec::with_capacity(estimated_capacity);
-        let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
+        let mut coverage = walker::Coverage::default();
+        coverage.seen.reserve(estimated_capacity);
 
         let mut files_found = 0u64;
         let progress_library_id = library.id.clone();
@@ -328,7 +335,9 @@ impl ScannerService {
             root: root_path,
             extensions,
             scanned_files: &mut scanned_files,
-            seen: &mut seen,
+            coverage: &mut coverage,
+            #[cfg(test)]
+            fault: self.fault.as_ref(),
             report: &mut report,
             // TV libraries keep the show/season shape: a non-season dir below a show
             // (Featurettes, Deleted Scenes, …) is not descended, so no fake show is scaffolded.
@@ -344,11 +353,54 @@ impl ScannerService {
                 }
             })),
         })
-        .await;
+        .await?;
 
         if cancel.load(Ordering::Relaxed) {
             return Err(ScanError::Cancelled);
         }
+
+        // A different traversal order may discover a file via a second name
+        // for its directory. Keep the indexed spelling even if the file changed.
+        let aliases = coverage.indexed_aliases(preloaded.keys());
+        let mut unresolved_alias = false;
+        if !aliases.is_empty() {
+            scanned_files.retain_mut(|file| {
+                let Some(paths) = aliases.get(&file.db_path) else {
+                    return true;
+                };
+                if paths.len() != 1
+                    || coverage.is_partial()
+                    || preloaded.contains_key(&file.db_path)
+                {
+                    unresolved_alias = true;
+                    defer_import(&mut report, file);
+                    return false;
+                }
+                file.db_path.clone_from(paths[0]);
+                coverage.seen.insert(file.db_path.to_owned());
+                true
+            });
+        }
+        // Protect uncertain rows from every absence-based decision, including
+        // freeing TV slots. Keep their fingerprints separate: matching new
+        // files must wait until a subsequent walk can confirm a move.
+        let mut uncertain_ids = HashSet::new();
+        let mut uncertain_sizes = HashSet::new();
+        let mut protected = HashSet::new();
+        for row in preloaded
+            .values()
+            .filter(|row| coverage.uncertain(&row.path))
+        {
+            protected.insert(row.path.as_str());
+            if let (Some(dev), Some(ino)) = (row.device_id, row.inode) {
+                uncertain_ids.insert((dev, ino, row.size));
+            }
+            if row.missing_since.is_none() {
+                uncertain_sizes.insert((row.size, row.mtime));
+            }
+        }
+        let complete = !coverage.is_partial() && !unresolved_alias && protected.is_empty();
+        let absent = |path: &str| !coverage.seen.contains(path) && !protected.contains(path);
 
         // Deterministic order makes same-scan collisions choose the lower path.
         scanned_files.sort_by(|a, b| a.db_path.cmp(&b.db_path));
@@ -386,7 +438,7 @@ impl ScannerService {
         let mut occupied: HashMap<(SeasonId, i64), (ItemId, String)> = HashMap::new();
         for pre in preloaded.values() {
             if pre.missing_since.is_none()
-                && seen.contains(&pre.path)
+                && !absent(&pre.path)
                 && let (Some(sid), Some(ep)) = (&pre.season_id, pre.episode_number)
             {
                 occupied.insert((sid.clone(), ep), (pre.id.clone(), pre.path.clone()));
@@ -507,7 +559,7 @@ impl ScannerService {
         // Candidates for relinking: current-library rows no longer seen on disk.
         let current_missing: Vec<RelinkCandidate> = preloaded
             .values()
-            .filter(|p| !seen.contains(&p.path))
+            .filter(|p| absent(&p.path))
             .map(|p| RelinkCandidate {
                 id: p.id.clone(),
                 library_id: library.id.clone(),
@@ -540,12 +592,16 @@ impl ScannerService {
         let mut relink_updates: Vec<RelinkMediaItem> = Vec::new();
         let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(new_files.len());
 
-        for sf in new_files {
+        'new_file: for sf in new_files {
             let parsed_binding = parsed_tv.get(&sf.db_path).cloned().unwrap_or((None, None));
             let mut candidate: Option<RelinkCandidate> = None;
             let mut ambiguous = false;
 
             if let (Some(dev), Some(ino)) = (sf.device_id, sf.inode) {
+                if uncertain_ids.contains(&(dev, ino, sf.size)) {
+                    defer_import(&mut report, sf);
+                    continue;
+                }
                 let mut cands: Vec<RelinkCandidate> = Vec::new();
                 for c in current_missing.iter().chain(cross_missing.iter()) {
                     if used_relink_ids.contains(&c.id)
@@ -567,7 +623,8 @@ impl ScannerService {
                                         sf.db_path, c.path
                                     ),
                                 });
-                                continue;
+                                defer_import(&mut report, sf);
+                                continue 'new_file;
                             }
                         }
                     }
@@ -589,6 +646,10 @@ impl ScannerService {
             }
 
             if candidate.is_none() && !ambiguous {
+                if uncertain_sizes.contains(&(sf.size, sf.mtime)) {
+                    defer_import(&mut report, sf);
+                    continue;
+                }
                 let mut cands: Vec<RelinkCandidate> = current_missing
                     .iter()
                     .filter(|c| {
@@ -732,7 +793,7 @@ impl ScannerService {
         // `missing_since IS NOT NULL`, then relink clears it again.
         let mut missing_ids: Vec<ItemId> = preloaded
             .values()
-            .filter(|p| !seen.contains(&p.path) && p.missing_since.is_none())
+            .filter(|p| absent(&p.path) && p.missing_since.is_none())
             .map(|p| p.id.clone())
             .collect();
         missing_ids.sort_by_key(|id| id.to_string());
@@ -818,13 +879,18 @@ impl ScannerService {
                 }
             }
         }
-        mariner_db::models::media_item::replace_scan_collisions(
-            wa,
-            library.id.clone(),
-            &collisions,
-        )
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        // This replaces the entire library's warning list. A partial walk
+        // cannot prove that a previous conflict disappeared. New observations
+        // still reach the scan report; refresh the list on the next full walk.
+        if complete {
+            mariner_db::models::media_item::replace_scan_collisions(
+                wa,
+                library.id.clone(),
+                &collisions,
+            )
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        }
 
         // Publish after the fact; subscribers react to the finished scan without
         // the scanner knowing them.
@@ -837,6 +903,15 @@ impl ScannerService {
 
         Ok(report)
     }
+}
+
+fn defer_import(report: &mut ScanReport, file: &walker::ScannedFile) {
+    report.files_skipped += 1;
+    report.issues.push(ScanIssue {
+        path: file.db_path.clone(),
+        message: "partial scan: import deferred until the possible original path can be checked"
+            .into(),
+    });
 }
 
 #[cfg(test)]
@@ -1220,6 +1295,167 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn partial_walk_protects_history_and_moves_but_reconciles_healthy_children() {
+        use mariner_db::models::playback_state::{self, CompletionUpdate, UpsertPlaybackState};
+        for entry_error in [false, true] {
+            let db = test_support::test_db().await;
+            let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+            let dir = TempDir::new().unwrap();
+            let root = dir.path();
+            let bad = root.join("Movies");
+            let good = root.join("Movies 2");
+            fs::create_dir(&bad).unwrap();
+            fs::create_dir(&good).unwrap();
+            let original = bad.join("file.mkv");
+            let moved = good.join("moved.mkv");
+            let removed = good.join("gone.mkv");
+            let staying = bad.join("stays.mkv");
+            touch_with_size(&original, 11);
+            touch_with_size(&removed, 22);
+            touch_with_size(&staying, 33);
+            let mut scanner =
+                ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+            scanner.scan_library(&lib, root).await.unwrap();
+            let before = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+            let id = before[original.to_str().unwrap()].id.clone();
+            let viewer = test_support::seed_user(&db.handle, "viewer", false).await;
+            playback_state::upsert(
+                &db.pool,
+                &db.handle,
+                &UpsertPlaybackState {
+                    user_id: viewer.id.clone(),
+                    media_item_id: id.clone(),
+                    position_seconds: 100.0,
+                    duration_seconds: 100.0,
+                    completion: CompletionUpdate::Set(true),
+                    updated_at: test_support::now_secs(),
+                },
+            )
+            .await
+            .unwrap();
+            let history = test_support::seed_playback_state(
+                &db.handle, &db.pool, &viewer.id, &id, 45.0, 100.0,
+            )
+            .await;
+            assert_eq!(history.play_count, 1);
+            fs::rename(&original, &moved).unwrap();
+            fs::remove_file(&removed).unwrap();
+            touch_with_size(&good.join("new.mkv"), 44);
+            scanner.fault = Some(if entry_error {
+                walker::WalkFault::Entry(bad)
+            } else {
+                walker::WalkFault::Directory(bad)
+            });
+            let partial = scanner.scan_library(&lib, root).await.unwrap();
+            assert!(
+                partial
+                    .issues
+                    .iter()
+                    .any(|issue| issue.message.contains("partial scan"))
+            );
+            assert_eq!(partial.files_marked_missing, 1);
+            assert_eq!(partial.files_relinked, 0);
+            assert_eq!(partial.files_inserted, 1);
+            let during = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+            assert!(during[removed.to_str().unwrap()].missing_since.is_some());
+            assert!(!during.contains_key(moved.to_str().unwrap()));
+            for path in [&original, &staying] {
+                let key = path.to_str().unwrap();
+                assert_eq!(during[key].id, before[key].id);
+                assert!(during[key].missing_since.is_none());
+            }
+            scanner.fault = None;
+            let recovered = scanner.scan_library(&lib, root).await.unwrap();
+            assert_eq!(recovered.files_relinked, 1);
+            assert_eq!(recovered.files_inserted, 0);
+            let after = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+            assert_eq!(after.len(), 4);
+            assert_eq!(after[moved.to_str().unwrap()].id, id);
+            assert_eq!(
+                after[staying.to_str().unwrap()].id,
+                before[staying.to_str().unwrap()].id
+            );
+            assert_eq!(
+                playback_state::find_by_user_and_item(&db.pool, viewer.id, id)
+                    .await
+                    .unwrap(),
+                Some(history)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_walk_defers_weak_match_and_keeps_episode_slot_occupied() {
+        let db = test_support::test_db().await;
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().unwrap();
+        let season = dir.path().join("Show/Season 01");
+        fs::create_dir_all(&season).unwrap();
+        let episode = season.join("Show.S01E01.mkv");
+        touch(&episode);
+        let mut scanner = ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let old = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        let original = &old[episode.to_str().unwrap()];
+        let replacement = dir.path().join("Show/Show.S01E01.1080p.mkv");
+        touch_with_size(&replacement, 87);
+        let copy = dir.path().join("Show/Show.S01E02.mkv");
+        fs::copy(&episode, &copy).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&copy)
+            .unwrap()
+            .set_modified(fs::metadata(&episode).unwrap().modified().unwrap())
+            .unwrap();
+        scanner.fault = Some(walker::WalkFault::Directory(season));
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(partial.files_inserted, 0);
+        assert_eq!(partial.files_marked_missing, 0);
+        assert!(
+            partial
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains("import deferred"))
+        );
+        assert!(
+            partial
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains("episode collision"))
+        );
+        let during = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        assert_eq!(during.len(), 1);
+        let protected = &during[episode.to_str().unwrap()];
+        assert_eq!(protected.id, original.id);
+        assert_eq!(protected.season_id, original.season_id);
+        assert_eq!(protected.episode_number, Some(1));
+        scanner.fault = None;
+        let recovered = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(recovered.files_inserted, 1);
+        assert_eq!(recovered.files_relinked, 0);
+    }
+
+    #[tokio::test]
+    async fn failed_root_open_never_marks_existing_files_missing() {
+        let db = test_support::test_db().await;
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("example.mkv");
+        touch(&path);
+        let mut scanner = ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        fs::remove_file(&path).unwrap();
+        scanner.fault = Some(walker::WalkFault::Directory(dir.path().to_owned()));
+        assert!(matches!(
+            scanner.scan_library(&lib, dir.path()).await,
+            Err(ScanError::FsError(_))
+        ));
+        scanner.fault = None;
+        let empty = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(empty.files_marked_missing, 1);
+    }
+
+    #[tokio::test]
     async fn unreadable_directory_does_not_abort_scan() {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -1464,6 +1700,72 @@ mod tests {
             matches!(&err, ScanError::InvalidLibraryPath { .. }),
             "expected InvalidLibraryPath, got: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn unreadable_non_utf8_folder_protects_the_persisted_path_and_ambiguous_alias() {
+        use std::os::unix::ffi::OsStrExt;
+        let db = test_support::test_db().await;
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().unwrap();
+        let native = dir.path().join(std::ffi::OsStr::from_bytes(b"movie-\xff"));
+        let alias = dir.path().join("movie-\u{fffd}");
+        fs::create_dir(&native).unwrap();
+        let movie = native.join("film.mkv");
+        touch(&movie);
+        let mut scanner = ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let before = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        let key = movie.to_string_lossy();
+        scanner.fault = Some(walker::WalkFault::Directory(native));
+        fs::create_dir(&alias).unwrap();
+        touch_with_size(&alias.join("film.mkv"), 100);
+        let report = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(report.files_marked_missing, 0);
+        assert_eq!(report.files_updated, 0);
+        assert_eq!(report.files_inserted, 0);
+        fs::remove_dir_all(alias).unwrap();
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(partial.files_marked_missing, 0);
+        scanner.fault = None;
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let after = preload_scan_data(&db.pool, lib.id).await.unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(before[key.as_ref()].id, after[key.as_ref()].id);
+    }
+
+    #[tokio::test]
+    async fn failed_symlink_open_does_not_hide_a_readable_alias_or_steal_identity() {
+        let db = test_support::test_db().await;
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().unwrap();
+        let target = TempDir::new().unwrap();
+        touch(&target.path().join("movie.mkv"));
+        let original = dir.path().join("original");
+        symlink(target.path(), &original).unwrap();
+        let mut scanner = ScannerService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        scanner.scan_library(&lib, dir.path()).await.unwrap();
+        let before = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        // Either traversal order must preserve the indexed spelling.
+        let other = dir.path().join("nested");
+        fs::create_dir(&other).unwrap();
+        symlink(target.path(), other.join("second")).unwrap();
+        scanner.fault = Some(walker::WalkFault::Directory(original.clone()));
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(partial.files_found, 1);
+        assert_eq!(partial.files_marked_missing, 0);
+        assert_eq!(partial.files_relinked, 0);
+        assert_eq!(partial.files_inserted, 0);
+        let after = preload_scan_data(&db.pool, lib.id.clone()).await.unwrap();
+        let key = original.join("movie.mkv");
+        assert_eq!(
+            after[key.to_str().unwrap()].id,
+            before[key.to_str().unwrap()].id
+        );
+        scanner.fault = None;
+        fs::remove_file(target.path().join("movie.mkv")).unwrap();
+        let removed = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert_eq!(removed.files_marked_missing, 1);
     }
 
     #[tokio::test]
@@ -1797,8 +2099,16 @@ mod tests {
         assert_eq!(collisions[0].season_number, Some(1));
         assert_eq!(collisions[0].episode_number, 1);
 
-        // Removing the loser clears the persisted collision on the next scan.
+        // A missing warning is only meaningful after complete coverage.
         fs::remove_file(&loser).expect("remove loser");
+        let mut scanner = ScannerService::new(pool.clone()).with_write_actor(db.handle.clone());
+        scanner.fault = Some(walker::WalkFault::Directory(season));
+        let partial = scanner.scan_library(&lib, dir.path()).await.unwrap();
+        assert!(!partial.issues.is_empty());
+        let (retained, _) = mariner_db::models::media_item::scan_collisions(&pool, 10)
+            .await
+            .unwrap();
+        assert_eq!(retained, 1);
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())

@@ -1,12 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext } from "react";
 import type { components } from "@/types/api";
 import { client } from "@/lib/client";
-import { assertOk, isApiError, type ApiErrorBody } from "@/lib/api";
+import { assertOk, assertSuccess, isApiError, type ApiErrorBody } from "@/lib/api";
 import { authKeys } from "@/lib/query-keys";
 
 type UserResponse = components["schemas"]["UserResponse"];
 type LoginRequest = components["schemas"]["LoginRequest"];
 type RegisterRequest = components["schemas"]["RegisterRequest"];
+
+export class SessionRequired extends Error {
+  constructor(readonly expired: boolean) {
+    super("Session required");
+  }
+}
 
 /** The authenticated user from the session cookie; 401 when logged out, which is what AuthGuard redirects on. */
 export function useCurrentUser() {
@@ -14,9 +21,18 @@ export function useCurrentUser() {
   return useQuery({
     queryKey: authKeys.me,
     queryFn: async ({ signal }) => {
-      const current = assertOk(await client.auth.me.get());
+      const result = await client.auth.me.get();
       signal.throwIfAborted();
       const previous = cache.getQueryData<UserResponse>(authKeys.me);
+      if (result.response?.status === 401) {
+        // A later outage must never revive a previously rejected viewer.
+        if (previous) {
+          cache.setQueryData(authKeys.me, null);
+          cache.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== authKeys.me[0] });
+        }
+        throw new SessionRequired(Boolean(previous));
+      }
+      const current = assertOk(result);
       if (previous && previous.id !== current.id) {
         // A cookie change in another tab can bypass this tab's logout.
         // Discard viewer-scoped results before the new player's first render.
@@ -26,6 +42,8 @@ export function useCurrentUser() {
     },
     // 401 (no session) is expected, not transient — never retry it.
     retry: false,
+    networkMode: "always",
+    refetchOnReconnect: true,
   });
 }
 
@@ -40,15 +58,23 @@ export function useLogin() {
   });
 }
 
-export function useLogout() {
+export const SignOutContext = createContext<(() => void) | null>(null);
+
+export function useLogout(onSignedOut: (outcome: "expired" | "signed-out") => void) {
   const queryClient = useQueryClient();
-  return useMutation<void, ApiErrorBody>({
+  return useMutation<"expired" | "signed-out", unknown, void>({
+    networkMode: "always",
     mutationFn: async () => {
-      await client.auth.logout.post();
+      const result = await client.auth.logout.post();
+      if (result.response?.status === 401) return "expired";
+      assertSuccess(result);
+      return "signed-out";
     },
-    onSuccess: () => {
+    onSuccess: (outcome) => {
       queryClient.setQueryData(authKeys.me, null);
       queryClient.clear();
+      // Mutation-level callbacks survive navigation away from the initiating shell.
+      onSignedOut(outcome);
     },
   });
 }
@@ -56,8 +82,19 @@ export function useLogout() {
 /** First-run admin registration: succeeds only while no users exist. */
 export function useRegister() {
   const queryClient = useQueryClient();
-  return useMutation<UserResponse, ApiErrorBody, RegisterRequest>({
+  return useMutation<UserResponse, unknown, RegisterRequest>({
+    networkMode: "always",
+    retry: false,
     mutationFn: async (body) => assertOk(await client.auth.register.post(body)).user,
+    onError: async (error) => {
+      if (!isApiError(error) || error.code === "no_data") {
+        // The account may have committed before the response was lost.
+        await queryClient.invalidateQueries({ queryKey: authKeys.registrationOpen });
+      } else if (error.code === "forbidden") {
+        await queryClient.cancelQueries({ queryKey: authKeys.registrationOpen });
+        queryClient.setQueryData(authKeys.registrationOpen, false);
+      }
+    },
     onSuccess: () => {
       // The session cookie is set; refresh /auth/me so the guard lets us in.
       void queryClient.invalidateQueries({ queryKey: authKeys.me });
@@ -67,25 +104,18 @@ export function useRegister() {
   });
 }
 
-/** First-run detection: the backend exposes no "zero users" signal, so probe /auth/register with an
- *  invalid payload — 422 means registration is still open and 403 means it closed. The user-count
- *  check runs before password validation, so the probe can never create an account. Network errors
- *  resolve to "closed" so the login form still renders when the server is unreachable. */
+/** Share a fresh result between login and registration. The write remains authoritative. */
 export function useRegistrationOpen() {
   return useQuery({
     queryKey: authKeys.registrationOpen,
-    queryFn: async () => {
-      try {
-        assertOk(await client.auth.register.post({ username: "probe", password: "x" }));
-        // 201 is unreachable (short passwords are rejected before insert), but success would mean open.
-        return true;
-      } catch (error) {
-        return isApiError(error) && error.code === "unprocessable_entity";
-      }
+    queryFn: async ({ signal }) => {
+      const request = await client.auth.registration_status.get({
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      });
+      return assertOk(request).registration_open;
     },
-    // A closed server answers every probe with 403 — don't re-POST on every login visit or
-    // window focus. The register mutation flips the cache itself, and the queryFn resolves a
-    // boolean on every path, so there is nothing to retry.
-    staleTime: 5 * 60 * 1000,
+    networkMode: "always",
+    staleTime: 15_000,
+    retry: false,
   });
 }

@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { artworkResolver } from "@/lib/artwork";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryFilters } from "@tanstack/react-query";
-import { assertOk } from "@/lib/api";
+import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import {
@@ -32,8 +32,8 @@ function useInvalidateMatch() {
       void queryClient.invalidateQueries(filters);
     };
     queryClient.setQueryData<number>(artworkRevisionKey, (old) => (old ?? 0) + 1);
-    // A previous episode may have cached either this episode or no successor.
-    refresh({ predicate: ({ queryKey }) => playerKeys.isNextUp(queryKey) });
+    // Either neighbour may have cached this episode or a sequence boundary.
+    refresh({ predicate: ({ queryKey }) => playerKeys.isEpisodeNeighbour(queryKey) });
     for (const queryKey of [
       healthKeys.all, browseKeys.all, homeKeys.feed, itemKeys.all, itemKeys.searchAll,
       itemKeys.continueWatching, showKeys.all, showKeys.seasonsAll, personKeys.all,
@@ -155,7 +155,7 @@ export function useApplyProviderMetadata() {
       providerId: string;
     }) => {
       const result = await client.admin.metadata.apply.post(itemId, { provider, provider_id: providerId });
-      if (result.error) throw result.error;
+      assertSuccess(result);
     },
     onSuccess: invalidate,
   });
@@ -199,7 +199,7 @@ export function useApplyShowMetadata() {
         provider,
         provider_id: providerId,
       });
-      if (result.error) throw result.error;
+      assertSuccess(result);
       return result.data;
     },
     onSuccess: invalidate,

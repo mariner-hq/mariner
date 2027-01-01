@@ -35,6 +35,27 @@ beforeEach(() => {
 });
 
 describe("CollectionPickerDialog", () => {
+  it("preserves the draft after failed creation and reports a separate membership failure", async () => {
+    listPostMock.mockResolvedValueOnce({ response: new Response(null, { status: 500 }) })
+      .mockResolvedValueOnce(apiOk({ id: "col-new" }));
+    itemsPostMock.mockResolvedValue({ response: new Response(null, { status: 403 }) });
+    renderWithProvider(
+      <CollectionPickerDialog open onOpenChange={() => {}} targetKind="item" targetId="item-1" />,
+    );
+    const input = await screen.findByLabelText(strings.collections.nameLabel);
+    fireEvent.change(input, { target: { value: "Fresh" } });
+    const create = screen.getByRole("button", { name: strings.collections.createCollectionAction });
+    fireEvent.click(create);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(input).toHaveValue("Fresh");
+    expect(itemsPostMock).not.toHaveBeenCalled();
+    fireEvent.click(create);
+    await waitFor(() => expect(itemsPostMock).toHaveBeenCalledOnce());
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(input).toHaveValue("");
+    expect(create).toBeDisabled();
+  });
+
   it("lists collections with membership state and toggles via the API", async () => {
     itemsPostMock.mockResolvedValue(apiOk(undefined));
     itemsDeleteMock.mockResolvedValue(apiOk(undefined));

@@ -988,9 +988,23 @@ async fn next_up_suppresses_restricted_episode() {
     )
     .await;
 
+    let e3 = mariner_core::test_support::seed_media_item_with(
+        &db.handle,
+        &lib.id,
+        "/tv/show/s01e03.mkv",
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            season_id: Some(season.id),
+            episode_number: Some(3),
+            ..Default::default()
+        },
+    )
+    .await;
+
     for (item_id, title, rating) in [
         (e1.id.clone(), "S01E01", Some("PG")),
         (e2.id.clone(), "S01E02", Some("R")),
+        (e3.id.clone(), "S01E03", Some("PG")),
     ] {
         mariner_core::test_support::insert_media_metadata(
             &db.handle,
@@ -1009,7 +1023,18 @@ async fn next_up_suppresses_restricted_episode() {
 
     let app = app(state);
 
-    // The restricted next episode is suppressed → 204, as if the show had ended.
+    // Neither direction reveals or jumps over the restricted episode.
+    let previous = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/v1/items/{}/previous-episode", e3.id),
+            &kid_token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(previous.status(), StatusCode::NO_CONTENT);
+
     let res = app
         .clone()
         .oneshot(request(

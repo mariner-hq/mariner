@@ -66,8 +66,8 @@ user_libraries(user_id,library_id)
 - `themes` — the slug `id` is the external package identity
   (`mariner-dark`, `kid`, …), like `app_settings`; never a bearer token and
   never filesystem-derived.
-- `theme_state` — singleton pointer (`id = 'active'`), the same shape as
-  `app_settings`.
+- `theme_state` and `installation_state` — singleton records keyed by
+  `id = 'active'` and `id = 'server'`, respectively.
 
 ## Enforcement
 

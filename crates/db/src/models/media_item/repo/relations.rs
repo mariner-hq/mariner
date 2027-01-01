@@ -100,47 +100,83 @@ pub async fn find_by_season_id_paginated(
     params: &FindBySeasonIdPaginated,
     restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                    mi.missing_since, mi.season_id, mi.episode_number, \
-                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
-             FROM media_items mi",
-    );
-    push_content_rating_join(&mut builder, restriction, "mi.id");
-    builder.push(" WHERE mi.season_id = ");
-    builder.push_bind(params.season_id.clone());
-    push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY mi.episode_number, mi.id LIMIT ");
-    builder.push_bind(params.limit);
-    builder.push(" OFFSET ");
-    builder.push_bind(params.offset);
-
-    builder
-        .build_query_as::<MediaItem>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    SeasonItems {
+        season_id: &params.season_id,
+        restriction,
+        presentable_only: false,
+    }
+    .page(pool, params.offset, params.limit)
+    .await
 }
 
-/// Number of episodes linked to a season; `restriction` optionally filters by
-/// content rating.
 pub async fn count_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,
     restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
-    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_items mi");
-    push_content_rating_join(&mut builder, restriction, "mi.id");
-    builder.push(" WHERE mi.season_id = ");
-    builder.push_bind(season_id);
-    push_content_rating_filter(&mut builder, restriction);
+    SeasonItems {
+        season_id: &season_id,
+        restriction,
+        presentable_only: false,
+    }
+    .count(pool)
+    .await
+}
 
-    let row: (i64,) = builder
-        .build_query_as()
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0)
+/// Apply identical rating and title filters to the total and the page of episodes.
+pub struct SeasonItems<'a> {
+    pub season_id: &'a SeasonId,
+    pub restriction: Option<&'a ContentRestriction>,
+    pub presentable_only: bool,
+}
+
+impl SeasonItems<'_> {
+    fn push_filters(&self, builder: &mut QueryBuilder<Sqlite>) {
+        push_content_rating_join(builder, self.restriction, "mi.id");
+        builder.push(" WHERE mi.season_id = ");
+        builder.push_bind(self.season_id.clone());
+        push_content_rating_filter(builder, self.restriction);
+        if self.presentable_only {
+            push_metadata_present_item(builder);
+        }
+    }
+
+    pub async fn page(
+        &self,
+        pool: &SqlitePool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<MediaItem>, ModelError> {
+        let mut builder = QueryBuilder::<Sqlite>::new(
+            "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+             FROM media_items mi",
+        );
+        self.push_filters(&mut builder);
+        builder.push(" ORDER BY mi.episode_number, mi.id LIMIT ");
+        builder.push_bind(limit);
+        builder.push(" OFFSET ");
+        builder.push_bind(offset);
+
+        builder
+            .build_query_as::<MediaItem>()
+            .fetch_all(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    }
+
+    pub async fn count(&self, pool: &SqlitePool) -> Result<i64, ModelError> {
+        let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_items mi");
+        self.push_filters(&mut builder);
+
+        let row: (i64,) = builder
+            .build_query_as()
+            .fetch_one(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        Ok(row.0)
+    }
 }
 
 /// Episodes across every season of a show, paginated and ordered by season then
