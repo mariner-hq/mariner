@@ -1960,7 +1960,7 @@ apply; wrong values are rejected at the config/env/settings boundary.
 | `direct_transcode_max_concurrent` | `usize` | `2` | Maximum concurrent direct HTTP `/stream` transcode sessions (HLS and remux keep their own caps). Range 1–64; env `MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT` |
 | `tonemap_enabled` | `bool` | `true` | Automatically tone-map HDR sources to BT.709 SDR for HLS, direct transcode, and prepared downloads; false keeps the pre-HDR 8-bit behavior and disables HDR output; env `MARINER_STREAMING__TONEMAP_ENABLED` |
 
-**Direct HTTP backpressure (MAR-443).** The pump holds eight data slots and
+**Direct HTTP backpressure.** The pump holds eight data slots and
 reserves a terminal error slot. Only a blocked send starts a consumer deadline;
 each freed slot permits a new send with a fresh allowance. The producer
 watchdog resets its baseline during backpressure. When the deadline expires,
@@ -1969,7 +1969,7 @@ capacity without waiting for another read. Shutdown tracks the pump alongside
 the child watcher. Clients of this continuous response cannot signal an
 intentional pause; a prolonged pause can require a new request.
 
-**Authenticated web startup (MAR-197).** The player route mounts eagerly;
+**Authenticated web startup.** The player route mounts eagerly;
 hls.js loads on demand and consumes the successful readiness response once
 at the original master URL. Native HLS retains URL-based playback. A failed
 direct or remux source can switch once to HLS after rechecking item access,
