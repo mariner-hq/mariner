@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "api",
-    "description": "## Authentication\n\nMost endpoints require a Mariner session. Obtain one with `POST /api/v1/auth/login` (or `POST /api/v1/auth/register` during first-run setup, or the OIDC login flow). Login and registration return the opaque session token in the JSON body (`AuthResponse.token`) and set the same token in the `HttpOnly`, `Secure`, `SameSite=Lax` `mariner_session` cookie; the OIDC callback establishes the cookie only.\n\nClients authenticate with either credential:\n\n- `Authorization: Bearer <token>` — preferred for native clients and API consumers.\n  A `Bearer` header is authoritative when present and never falls back to the cookie.\n- `mariner_session=<token>` cookie — used by the web app.\n\nBoth credentials resolve the same server-side session and are subject to the same expiry and revocation rules. Sessions expire after 72 hours by default, configurable with `[auth] session_expiry_hours`. `POST /api/v1/auth/logout` destroys the current session; revoking a session (`DELETE /api/v1/me/sessions/{id}`, `DELETE /api/v1/sessions/{id}`, `DELETE /api/v1/sessions`, or device revocation) and changing the password invalidate the affected tokens on the next request. There is no refresh token: after expiry or revocation, sign in again. On routes that require authentication, missing, malformed, expired, and revoked tokens all return `401` with `{\"code\":\"unauthorized\",\"message\":\"authentication required\"}`.",
+    "description": "## Authentication\n\nMost endpoints require a Mariner session. Obtain one with `POST /api/v1/auth/login` (or `POST /api/v1/auth/register` during first-run setup, or the OIDC login flow). Login and registration return the opaque session token in the JSON body (`AuthResponse.token`) and set the same token in the `HttpOnly`, `Secure`, `SameSite=Lax` `mariner_session` cookie; the OIDC callback establishes the cookie only.\n\nFor TV sign-in, POST to `/api/v1/auth/device/start` without credentials. Show the user code beside a QR containing only the server origin plus `/connect`. After an authenticated viewer confirms the code via `/api/v1/auth/device/approve`, POST the private device code to `/api/v1/auth/device/poll` at the advertised interval. Only the successful poll returns `AuthResponse.token`, without cookies. Restart pairing after expiry, rejection or a lost successful response.\n\nClients authenticate with either credential:\n\n- `Authorization: Bearer <token>` — preferred for native clients and API consumers.\n  A `Bearer` header is authoritative when present and never falls back to the cookie.\n- `mariner_session=<token>` cookie — used by the web app.\n\nBoth credentials resolve the same server-side session and are subject to the same expiry and revocation rules. Sessions expire after 72 hours by default, configurable with `[auth] session_expiry_hours`. `POST /api/v1/auth/logout` destroys the current session. `DELETE /api/v1/me/sessions` ends all of the caller's sessions, including the current one. Revoking a session (`DELETE /api/v1/me/sessions/{id}`, `DELETE /api/v1/sessions/{id}`, `DELETE /api/v1/sessions`, or device revocation) and changing the password invalidate the affected tokens on the next request. There is no refresh token: after expiry or revocation, sign in again. On routes that require authentication, missing, malformed, expired, and revoked tokens all return `401` with `{\"code\":\"unauthorized\",\"message\":\"authentication required\"}`.",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -2484,6 +2484,181 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/auth/device/approve": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirm or reject the displayed code once. The approving session must remain valid until redemption.",
+        "operationId": "approve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Decision recorded"
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Account changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/device/poll": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Poll with only the private code. On success use the returned bearer; no cookies are set.",
+        "operationId": "poll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePoll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Awaiting viewer decision"
+          },
+          "400": {
+            "description": "Invalid, expired, rejected, revoked or consumed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Slow down before polling again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/auth/device/start": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start without a request body or credentials. Display the code separately from the address.",
+        "operationId": "start",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceStartResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/auth/login": {
@@ -9914,6 +10089,48 @@
             "description": "Authentication required"
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "me"
+        ],
+        "summary": "End all sessions for this account, including this request's session. Retain device records.",
+        "operationId": "logout_everywhere",
+        "responses": {
+          "204": {
+            "description": "Signed out everywhere"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/me/sessions/{id}": {
@@ -16100,6 +16317,38 @@
           }
         }
       },
+      "DeviceDecision": {
+        "type": "object",
+        "required": [
+          "user_code",
+          "expected_user_id",
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "description": "Explicit choice: true to approve, false to permanently reject."
+          },
+          "expected_user_id": {
+            "type": "string",
+            "description": "Account shown at confirmation. Must match the authenticated session."
+          },
+          "user_code": {
+            "type": "string"
+          }
+        }
+      },
+      "DevicePoll": {
+        "type": "object",
+        "required": [
+          "device_code"
+        ],
+        "properties": {
+          "device_code": {
+            "type": "string"
+          }
+        }
+      },
       "DeviceResponse": {
         "type": "object",
         "description": "One client device as exposed to the device list. The owner identity fields\nare present on the admin list and absent (`null`) on the self list.",
@@ -16179,6 +16428,42 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DeviceStartResponse": {
+        "type": "object",
+        "required": [
+          "device_code",
+          "user_code",
+          "verification_uri",
+          "expires_in",
+          "interval"
+        ],
+        "properties": {
+          "device_code": {
+            "type": "string",
+            "description": "Private polling credential. Never display, log or include in a URL."
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lifetime in seconds, including the time after approval.",
+            "minimum": 0
+          },
+          "interval": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Minimum polling interval in seconds.",
+            "minimum": 0
+          },
+          "user_code": {
+            "type": "string",
+            "description": "Display separately from the QR, e.g. ABCD-2345."
+          },
+          "verification_uri": {
+            "type": "string",
+            "description": "Append this path to the configured server origin for the address-only QR."
           }
         }
       },

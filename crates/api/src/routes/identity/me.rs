@@ -27,11 +27,26 @@ pub fn router() -> Router<crate::AppState> {
             put(set_preference).delete(reset_preference),
         )
         .route("/api/v1/me/stats", get(get_stats))
-        .route("/api/v1/me/sessions", get(list_own_sessions))
+        .route(
+            "/api/v1/me/sessions",
+            get(list_own_sessions).delete(logout_everywhere),
+        )
         .route(
             "/api/v1/me/sessions/:id",
             axum::routing::delete(revoke_own_session),
         )
+}
+
+/// End all sessions for this account, including this request's session. Retain device records.
+#[utoipa::path(delete, path = "/api/v1/me/sessions", tag = "me",
+    responses((status = 204, description = "Signed out everywhere"), (status = 401, body = ErrorBody),
+              (status = 500, body = ErrorBody), (status = 503, body = ErrorBody)))]
+async fn logout_everywhere(
+    auth: AuthUser,
+    State(state): State<crate::AppState>,
+) -> Result<StatusCode, ApiError> {
+    state.auth_service.destroy_user_sessions(auth.id()).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

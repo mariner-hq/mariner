@@ -89,6 +89,20 @@ export const client = {
     },
   },
   auth: {
+    device: {
+      approve: {
+        post: (body: components["schemas"]["DeviceDecision"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/auth/device/approve", { body, ...init }),
+      },
+      poll: {
+        post: (body: components["schemas"]["DevicePoll"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/auth/device/poll", { body, ...init }),
+      },
+      start: {
+        post: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/auth/device/start", { ...init }),
+      },
+    },
     login: {
       post: (body: components["schemas"]["LoginRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/auth/login", { body, ...init }),
@@ -514,6 +528,8 @@ export const client = {
     sessions: {
       get: (query: paths["/api/v1/me/sessions"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/me/sessions", { params: { query }, ...init }),
+      delete: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.DELETE("/api/v1/me/sessions", { ...init }),
       deleteById: {
         delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/me/sessions/{id}", { params: { path: { id } }, ...init }),

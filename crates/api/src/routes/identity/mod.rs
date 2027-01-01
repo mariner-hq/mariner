@@ -3,5 +3,6 @@
 pub mod auth;
 pub mod devices;
 pub mod me;
+pub mod pairing;
 pub mod sessions;
 pub mod users;

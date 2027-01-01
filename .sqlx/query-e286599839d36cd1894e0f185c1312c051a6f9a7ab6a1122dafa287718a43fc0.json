@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO devices (id, user_id, token, kind, label, first_seen_at, last_seen_at, created_at, updated_at)\n             SELECT ?1, user_id, ?2, 'tv', 'Mariner TV', unixepoch(), unixepoch(), unixepoch(), unixepoch()\n             FROM sessions WHERE id = ?3 AND user_id = ?4 AND expires_at > unixepoch()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e286599839d36cd1894e0f185c1312c051a6f9a7ab6a1122dafa287718a43fc0"
+}

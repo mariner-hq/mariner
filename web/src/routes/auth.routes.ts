@@ -2,7 +2,14 @@ import { createRoute } from "@tanstack/react-router";
 import { isSafeRedirectPath } from "@/lib/api";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
-import { rootRoute } from "./layout.routes";
+import { ConnectPage } from "@/pages/auth/ConnectPage";
+import { authGuardRoute, rootRoute } from "./layout.routes";
+
+export const connectRoute = createRoute({
+  getParentRoute: () => authGuardRoute,
+  path: "/connect",
+  component: ConnectPage,
+});
 
 /** /login search params: why the user landed here and where to send them after
  *  signing in. `redirect` is restricted to same-origin paths before it reaches the page. */

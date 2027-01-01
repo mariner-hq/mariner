@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Banner } from "@/components/ui/Banner";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Switch } from "@/components/ui/Switch";
 import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
-import { useCurrentUser } from "@/hooks/use-auth";
-import { reloadDocument } from "@/lib/navigation";
+import { useCurrentUser, useLogout } from "@/hooks/use-auth";
+import { assignDocument, reloadDocument } from "@/lib/navigation";
 import { useSetMyTheme, useUpdateProfile } from "@/features/profile/hooks/use-profile";
 import { useThemes } from "@/features/theming/hooks/use-themes";
 import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
@@ -62,6 +63,8 @@ export function ProfilePage() {
   const easyReading = useEasyReading();
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const logout = useLogout(() => assignDocument("/login"), "everywhere");
   const [pendingTheme, setPendingTheme] = useState<string | null>(null);
 
   const groups = groupBySection(preferences ?? []);
@@ -283,7 +286,26 @@ export function ProfilePage() {
           <p className="mb-2 text-sm font-medium text-on-surface">
             {strings.profile.devices.title}
           </p>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Button asChild variant="outline"><a href="/connect">{strings.connect.title}</a></Button>
+            <Button variant="ghost" onClick={() => {
+              logout.reset();
+              setConfirmLogout(true);
+            }}>{strings.connect.everywhere}</Button>
+          </div>
           <DeviceList />
+          <ConfirmDialog
+            open={confirmLogout}
+            onOpenChange={(open) => { if (!logout.isPending) setConfirmLogout(open); }}
+            title={strings.connect.everywhere}
+            description={strings.connect.confirm}
+            confirmLabel={strings.connect.everywhere}
+            busyLabel={strings.common.loading}
+            busy={logout.isPending}
+            error={logout.isError}
+            errorMessage={strings.auth.logoutUnconfirmed}
+            onConfirm={() => logout.mutate()}
+          />
         </div>
       </ProfileSection>
 

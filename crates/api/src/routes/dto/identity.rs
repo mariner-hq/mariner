@@ -3,6 +3,33 @@ use super::*;
 use mariner_core::ShareToken;
 use serde::Serialize;
 use utoipa::ToSchema;
+
+#[derive(Serialize, ToSchema)]
+pub struct DeviceStartResponse {
+    /// Private polling credential. Never display, log or include in a URL.
+    device_code: String,
+    /// Display separately from the QR, e.g. ABCD-2345.
+    user_code: String,
+    /// Append this path to the configured server origin for the address-only QR.
+    verification_uri: String,
+    /// Lifetime in seconds, including the time after approval.
+    expires_in: u64,
+    /// Minimum polling interval in seconds.
+    interval: u64,
+}
+
+impl From<mariner_core::services::identity::pairing::Codes> for DeviceStartResponse {
+    fn from(codes: mariner_core::services::identity::pairing::Codes) -> Self {
+        use mariner_core::services::identity::pairing::{INTERVAL, LIFETIME};
+        Self {
+            device_code: codes.device_code,
+            user_code: codes.user_code,
+            verification_uri: "/connect".into(),
+            expires_in: LIFETIME.as_secs(),
+            interval: INTERVAL.as_secs(),
+        }
+    }
+}
 /// A viewer profile as exposed via the API.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ProfileResponse {

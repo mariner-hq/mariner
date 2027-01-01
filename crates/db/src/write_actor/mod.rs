@@ -747,6 +747,10 @@ pub enum WriteCommand {
         missing_since: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    RedeemDevice {
+        grant: crate::models::session::DeviceGrant,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     ActivatePinOverride {
         token: String,
         reply: oneshot::Sender<Result<u64, WriteError>>,
@@ -1796,6 +1800,10 @@ impl WriteActor {
                 .execute_mark_missing_batch(item_ids, *missing_since)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::RedeemDevice { grant, .. } => self
+                .execute_redeem_device(grant)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::ActivatePinOverride { token, .. } => self
                 .execute_activate_pin_override(token.as_str())
                 .await
@@ -2094,6 +2102,7 @@ impl WriteActor {
             | WriteCommand::ReplaceScanCollisions { reply, .. }
             | WriteCommand::ClearMissingBatch { reply, .. }
             | WriteCommand::MarkMissingBatch { reply, .. }
+            | WriteCommand::RedeemDevice { reply, .. }
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
             | WriteCommand::PruneTaskRuns { reply, .. }

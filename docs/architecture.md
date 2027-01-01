@@ -1281,6 +1281,24 @@ grace. Docker's `init: true` covers the container path.
 
 **API session authentication:** login and first-run registration return the opaque session token in `AuthResponse.token` and set the same token in the `HttpOnly`, `Secure`, `SameSite=Lax` `mariner_session` cookie (the OIDC callback sets the cookie only). Only the deterministic SHA-256 hash of the token is stored at rest; the same hashing boundary covers device and guest-share tokens (raw share tokens are returned once at creation, lists expose only the opaque management id). The auth extractors (`AuthUser` / `OptionalAuthUser`, shared by every authenticated route including streaming, HLS, SSE, admin, and session management) accept either `Authorization: Bearer <token>` or the cookie, resolving the same server-side session row and therefore the same expiry (`[auth] session_expiry_hours`, default 72 h) and revocation rules. A `Bearer` Authorization header is authoritative when present and never falls back to the cookie (even when malformed/invalid); an absent header or a non-Bearer scheme falls back to the cookie. On routes that require authentication, missing, malformed, expired, and revoked credentials all return the uniform 401 `unauthorized` JSON. No query-string token transport is supported. The OpenAPI spec declares `bearerAuth` and `cookieAuth` security schemes, applies them globally, and marks public routes (health, login/register/OIDC, guest share, optional-auth theme boot) as anonymous.
 
+**TV sign-in:** `POST /api/v1/auth/device/start` issues a private polling
+credential and an eight-character display code. The QR contains only the
+server origin plus `/connect`. The authenticated Web route shows the account
+and code before sending a decision to `POST /api/v1/auth/device/approve`;
+the server compares the displayed account with the authenticated account.
+The first decision wins. Challenges live in one bounded process-local map
+for at most five minutes of validity. Starting a challenge sweeps expired
+entries. Restarting the process discards outstanding challenges.
+
+`POST /api/v1/auth/device/poll` consumes the private credential once. The
+writer checks the approving session and account inside the same savepoint
+that creates the Mariner TV device and session. Revocation before redemption
+prevents issuance; subsequent phone logout leaves the TV signed in. A lost
+success response requires a new pairing. `DELETE /api/v1/me/sessions` ends
+all sessions for the caller's account, retaining devices. Use HTTPS for the
+browser's Secure cookie. Packaged clients still need a deployment permitting
+their origin and preflight requests. Device codes travel only in JSON bodies.
+
 **OIDC SSO routes:**
 - `GET /api/v1/auth/oidc/login` -- Redirects to the OIDC provider's authorization endpoint; returns 503 if OIDC is not configured.
 - `GET /api/v1/auth/oidc/callback` -- Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.
