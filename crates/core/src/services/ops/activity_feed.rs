@@ -110,12 +110,11 @@ impl ActivityFeedService {
         per_page: u64,
         user_id: Option<&UserId>,
     ) -> Result<(Vec<ActivityFeedEntry>, i64), ActivityFeedError> {
-        let per_page = per_page.clamp(1, crate::PageWindow::MAX_LIMIT as u64);
         let offset = i64::try_from(page.saturating_mul(per_page)).unwrap_or(i64::MAX);
         let entries = mariner_db::models::activity_feed::find_recent(
             &self.pool,
             offset,
-            per_page as i64,
+            i64::try_from(per_page).unwrap_or(i64::MAX),
             user_id,
         )
         .await?;

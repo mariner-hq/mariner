@@ -69,6 +69,9 @@ export function useHlsSession(
     enabled,
     staleTime: 0,
     ...SESSION_SCOPED,
+    // A successful mint owns a live reader. Reminting at the original anchor
+    // on reconnect would replace it while the player is further into the file.
+    refetchOnReconnect: (session) => session.state.data === undefined,
     // A 503 means another session holds the transcode slot (e.g. a tab at the cap)
     // and frees it when done, so wait it out rather than surfacing the failure
     // overlay. Never retry a denied request on the viewer's behalf.

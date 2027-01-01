@@ -18,7 +18,7 @@ vi.mock("@/lib/client", async () => {
   return { client: shape };
 });
 const mocks = createClientMocks(clientRef.current!);
-const listMock = mocks("downloads.list.get");
+const listMock = mocks("downloads.page.get");
 
 const DOWNLOAD = {
   id: "dl-1",

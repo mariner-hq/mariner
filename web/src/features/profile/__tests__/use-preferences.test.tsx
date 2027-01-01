@@ -5,8 +5,7 @@ import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import {
   usePreferences,
-  useResetPreference,
-  useSetPreference,
+  usePreferenceEdit,
 } from "@/features/profile/hooks/use-preferences";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -33,8 +32,7 @@ function snapshot(value: unknown) {
 function useHarness() {
   return {
     prefs: usePreferences(),
-    set: useSetPreference(),
-    reset: useResetPreference(),
+    set: usePreferenceEdit(KEY),
   };
 }
 
@@ -45,6 +43,26 @@ beforeEach(() => {
 });
 
 describe("usePreferences", () => {
+  it("orders edits of one key and rolls a failed second write back to the acknowledged value", async () => {
+    prefsGet.mockResolvedValue(apiOk(snapshot(70)));
+    let finish = () => {};
+    prefPut.mockReturnValueOnce(new Promise<unknown>((resolve) => {
+      finish = () => resolve(apiOk({ key: KEY, value: 33, source: "profile", applied: true }));
+    })).mockRejectedValueOnce(new Error("second write failed"));
+    const { result } = renderHookWithProvider(() => useHarness());
+    await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
+    act(() => {
+      result.current.set.mutate({ value: 33 });
+      result.current.set.mutate({ value: 44 });
+    });
+    await waitFor(() => expect(result.current.prefs.data?.[0]?.value).toBe(33));
+    expect(prefPut).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(result.current.set.isError).toBe(true));
+    expect(prefPut).toHaveBeenCalledTimes(2);
+    expect(result.current.prefs.data?.[0]?.value).toBe(33);
+  });
+
   it("optimistically writes the value and keeps it on success", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot(70)));
     let resolvePut!: (value: unknown) => void;
@@ -54,7 +72,7 @@ describe("usePreferences", () => {
     await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
 
     act(() => {
-      result.current.set.mutate({ key: KEY, value: 33 });
+      result.current.set.mutate({ value: 33 });
     });
 
     await waitFor(() => {
@@ -75,7 +93,7 @@ describe("usePreferences", () => {
     await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
 
     act(() => {
-      result.current.set.mutate({ key: KEY, value: 999 });
+      result.current.set.mutate({ value: 999 });
     });
 
     await waitFor(() => expect(result.current.set.isError).toBe(true));
@@ -98,7 +116,7 @@ describe("usePreferences", () => {
     await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
 
     act(() => {
-      result.current.reset.mutate(KEY);
+      result.current.set.mutate({ reset: true });
     });
 
     await waitFor(() => {

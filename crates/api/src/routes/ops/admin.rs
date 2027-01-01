@@ -495,7 +495,7 @@ pub struct NeedsReviewQuery {
     pub r#type: String,
     /// 1-based page number (default 1).
     pub page: Option<u64>,
-    /// Rows per page, 1..=100 (default 20).
+    /// Rows per page, 1..=100 (default 25).
     pub limit: Option<u64>,
 }
 
@@ -509,7 +509,7 @@ pub struct NeedsReviewQuery {
     params(
         ("type" = String, Query, description = "Column to page: `movie` or `tv`"),
         ("page" = u64, Query, description = "1-based page number (default 1)"),
-        ("limit" = u64, Query, description = "Rows per page, 1..=100 (default 20)"),
+        ("limit" = u64, Query, description = "Rows per page, 1..=100 (default 25)"),
     ),
     responses(
         (status = 200, description = "One needs-review page", body = NeedsReviewPageResponse),
@@ -534,9 +534,7 @@ async fn get_needs_review(
         }
     };
     let page = q.page.unwrap_or(1);
-    let limit = q
-        .limit
-        .unwrap_or(mariner_core::PageWindow::DEFAULT_LIMIT as u64);
+    let limit = q.limit.unwrap_or(25);
     if page == 0 || !(1..=100).contains(&limit) {
         return Err(ApiError::UnprocessableEntity(
             "page must be >= 1 and limit must be between 1 and 100".to_owned(),

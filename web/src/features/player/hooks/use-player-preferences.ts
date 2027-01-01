@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { usePreferences, useSetPreference } from "@/features/profile/hooks/use-preferences";
+import { usePreferences, usePreferenceEdit } from "@/features/profile/hooks/use-preferences";
 import type { SubtitlePreferenceMode } from "@/features/player/lib/subtitle-preference";
 
 function asBoolean(value: unknown, fallback: boolean): boolean {
@@ -37,16 +37,17 @@ export interface PlayerPreferences {
  */
 export function usePlayerPreferences(): PlayerPreferences {
   const { data } = usePreferences();
-  const { mutate } = useSetPreference();
+  const { mutate: saveAutoplay } = usePreferenceEdit("playback.autoplay_next");
+  const { mutate: saveVolume } = usePreferenceEdit("playback.default_volume");
 
   // Stable writers so the player context value never churns on render.
   const setAutoplayNext = useCallback(
-    (value: boolean) => mutate({ key: "playback.autoplay_next", value }),
-    [mutate],
+    (value: boolean) => saveAutoplay({ value }),
+    [saveAutoplay],
   );
   const setDefaultVolume = useCallback(
-    (value: number) => mutate({ key: "playback.default_volume", value }),
-    [mutate],
+    (value: number) => saveVolume({ value }),
+    [saveVolume],
   );
 
   return useMemo(() => {

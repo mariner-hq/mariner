@@ -45,6 +45,7 @@ pub fn router() -> Router<crate::AppState> {
 /// and guest start routes.
 #[derive(Debug, Deserialize)]
 pub(crate) struct HlsStartQuery {
+    #[serde(alias = "audio_track_index")]
     pub(crate) audio_index: Option<i64>,
     #[serde(default)]
     pub(crate) playback_sync: bool,
@@ -92,6 +93,7 @@ pub(crate) struct HlsEndQuery {
         ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
         ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running."),
         ("audio_index" = Option<i64>, Query, description = "Absolute audio track_index from technical-info. Omit for legacy selection."),
+        ("audio_track_index" = Option<i64>, Query, description = "TV alias for audio_index. Supply only one spelling."),
         ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead."),
         ("hdr" = Option<bool>, Query, description = "Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default.")
     ),
@@ -527,6 +529,19 @@ async fn normalize_hls_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tv_and_web_audio_parameters_select_the_same_stream_without_ambiguity() {
+        let parse = |query: &str| {
+            Query::<HlsStartQuery>::try_from_uri(&format!("/hls?{query}").parse().unwrap())
+        };
+        for key in ["audio_index", "audio_track_index"] {
+            assert_eq!(parse(&format!("{key}=2")).unwrap().audio_index, Some(2));
+            assert!(parse(&format!("{key}=bogus")).is_err());
+        }
+        assert!(parse("audio_index=1&audio_track_index=2").is_err());
+        assert_eq!(parse("").unwrap().audio_index, None);
+    }
 
     #[test]
     fn mime_for_m3u8() {

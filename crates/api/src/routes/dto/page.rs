@@ -13,12 +13,17 @@ pub struct PageResponse<T> {
 
 impl<T> PageResponse<T> {
     pub fn from_rows(mut items: Vec<T>, window: PageWindow) -> Self {
-        let has_more = items.len() > window.limit() as usize;
-        items.truncate(window.limit() as usize);
+        let limit = if window.limit() == i64::MAX {
+            items.len() as i64
+        } else {
+            window.limit()
+        };
+        let has_more = items.len() > limit as usize;
+        items.truncate(limit as usize);
         Self {
             items,
             offset: window.offset(),
-            limit: window.limit(),
+            limit,
             has_more,
         }
     }

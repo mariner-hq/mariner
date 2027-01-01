@@ -120,7 +120,7 @@ pub struct PendingQuery {
     /// `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`.
     bucket: Option<String>,
     page: Option<u64>,
-    /// Page size, clamped to 1..=100.
+    /// Legacy bulk readers request all pending rows with zero.
     limit: Option<u64>,
 }
 
@@ -134,7 +134,7 @@ pub struct PendingQuery {
         ("library_id" = Option<String>, Query, description = "Restrict to one library"),
         ("bucket" = Option<String>, Query, description = "missing | needs_review | fallback | unmatched"),
         ("page" = Option<u64>, Query, description = "1-based page (default 1)"),
-        ("limit" = Option<u64>, Query, description = "Page size (default 20, max 100)"),
+        ("limit" = Option<u64>, Query, description = "Page size (default 25, max 200); 0 = all"),
     ),
     responses(
         (status = 200, description = "Pending metadata page", body = PendingEnrichmentPageResponse),
@@ -156,9 +156,7 @@ pub async fn pending_page(
     })?;
     let filter = parse_pending_filter(&query)?;
     let page = query.page.unwrap_or(1).max(1);
-    let limit = query
-        .limit
-        .unwrap_or(mariner_core::PageWindow::DEFAULT_LIMIT as u64);
+    let limit = query.limit.unwrap_or(25);
     let page_data = service
         .pending_page(filter, page, limit)
         .await
@@ -294,11 +292,17 @@ mod tests {
         let token = state.auth_service.create_session(admin.id).await.unwrap();
         let app = router().with_state(state);
 
-        let (status, small) = get_pending(app.clone(), &token, "?limit=0").await;
+        let (status, small) = get_pending(app.clone(), &token, "?limit=1").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(small["rows"].as_array().unwrap().len(), 1);
         assert_eq!(small["limit"], 1);
+        let (_, all) = get_pending(app.clone(), &token, "?limit=0").await;
+        assert_eq!(all["limit"], 0);
+        assert_eq!(all["rows"].as_array().unwrap().len(), 2);
+        let (_, max) = get_pending(app.clone(), &token, "?limit=999").await;
+        assert_eq!(max["limit"], 200);
         let (status, body) = get_pending(app, &token, "").await;
+        assert_eq!(body["limit"], 25);
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(body["rows"].as_array().unwrap().len(), 2);

@@ -32,7 +32,7 @@
           {
             "name": "per_page",
             "in": "query",
-            "description": "Page size, default 20, max 100",
+            "description": "Page size, default 50. Zero returns no rows.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -72,6 +72,40 @@
         ],
         "summary": "Every download across all users (expired included). Admin only.",
         "operationId": "list_admin_downloads",
+        "responses": {
+          "200": {
+            "description": "All downloads with owning user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdminDownloadResponse"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/downloads/page": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "One page of downloads across all users. Admin only.",
+        "operationId": "list_admin_downloads_page",
         "parameters": [
           {
             "name": "offset",
@@ -393,7 +427,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Page size (default 20, max 100)",
+            "description": "Page size (default 25, max 200); 0 = all",
             "required": false,
             "schema": {
               "type": "integer",
@@ -597,7 +631,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Page size (default 20, max 100)",
+            "description": "Page size (default 50, max 200)",
             "required": false,
             "schema": {
               "type": "integer",
@@ -866,7 +900,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Max rows (default 20)",
+            "description": "Max rows (default 20, max 200)",
             "required": false,
             "schema": {
               "type": "integer",
@@ -1218,7 +1252,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Rows per page, 1..=100 (default 20)",
+            "description": "Rows per page, 1..=100 (default 25)",
             "required": true,
             "schema": {
               "type": "integer",
@@ -2194,6 +2228,40 @@
         ],
         "summary": "List artists, ordered by name, each with its album count.",
         "operationId": "list_artists",
+        "responses": {
+          "200": {
+            "description": "All visible artists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ArtistResponse"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/artists/page": {
+      "get": {
+        "tags": [
+          "music"
+        ],
+        "summary": "One page of artists with album counts.",
+        "operationId": "list_artists_page",
         "parameters": [
           {
             "name": "offset",
@@ -2245,7 +2313,7 @@
         "tags": [
           "music"
         ],
-        "summary": "Get an artist with their albums.",
+        "summary": "Get an artist with all albums, or pass offset or limit to page the albums.",
         "operationId": "get_artist",
         "parameters": [
           {
@@ -2329,6 +2397,71 @@
         ],
         "summary": "List an artist's albums, ordered by year then title.",
         "operationId": "get_artist_albums",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artist id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All visible albums",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlbumResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Artist not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/artists/{id}/albums/page": {
+      "get": {
+        "tags": [
+          "music"
+        ],
+        "summary": "One page of albums for an artist.",
+        "operationId": "get_artist_albums_page",
         "parameters": [
           {
             "name": "id",
@@ -3897,6 +4030,30 @@
         ],
         "summary": "The caller's downloads, newest first, with live preparation state.",
         "operationId": "list_downloads",
+        "responses": {
+          "200": {
+            "description": "All downloads of the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DownloadResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/downloads/page": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "One page of the caller's downloads.",
+        "operationId": "list_downloads_page",
         "parameters": [
           {
             "name": "offset",
@@ -6371,6 +6528,16 @@
             "name": "audio_index",
             "in": "query",
             "description": "Absolute audio track_index from technical-info. Omit for legacy selection.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "audio_track_index",
+            "in": "query",
+            "description": "TV alias for audio_index. Supply only one spelling.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -10086,35 +10253,16 @@
         ],
         "summary": "The caller's own sessions, newest first. The raw bearer token is never\nserialized; the opaque id is the revocation key.",
         "operationId": "list_own_sessions",
-        "parameters": [
-          {
-            "name": "offset",
-            "in": "query",
-            "description": "Number of items to skip (default: 0).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Maximum items to return (default: 20, max: 100).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
         "responses": {
           "200": {
-            "description": "The caller's sessions",
+            "description": "All sessions of the caller",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageResponse_SessionResponse"
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionResponse"
+                  }
                 }
               }
             }
@@ -10184,6 +10332,52 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/me/sessions/page": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "One page of the caller's sessions.",
+        "operationId": "list_own_sessions_page",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of items to skip (default: 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return (default: 20, max: 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResponse_SessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
           }
         }
       }
@@ -11883,6 +12077,54 @@
         "summary": "List every session (expired included) with its owning user. Admin only.",
         "description": "The caller's own session is flagged `is_current` so the UI can badge\n\"this device\" and warn before self-revoking.",
         "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "description": "All sessions with owning user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Revoke every session except the caller's own — the settings page's\n\"end all other sessions\" action. Admin only.",
+        "operationId": "revoke_all_sessions",
+        "responses": {
+          "204": {
+            "description": "All other sessions revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/page": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "One page of sessions with owning users. Admin only.",
+        "operationId": "list_sessions_page",
         "parameters": [
           {
             "name": "offset",
@@ -11915,24 +12157,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Admin only"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "sessions"
-        ],
-        "summary": "Revoke every session except the caller's own — the settings page's\n\"end all other sessions\" action. Admin only.",
-        "operationId": "revoke_all_sessions",
-        "responses": {
-          "204": {
-            "description": "All other sessions revoked"
           },
           "401": {
             "description": "Authentication required"
@@ -13309,6 +13533,61 @@
         ],
         "summary": "List shows — optionally filtered to one library — ordered by title.",
         "operationId": "list_shows",
+        "parameters": [
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Restrict to shows in this library",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum shows to return (1-100). Absent = every matching show",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Show summary cards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ShowSummaryResponse"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shows/page": {
+      "get": {
+        "tags": [
+          "shows"
+        ],
+        "summary": "One bounded page of show summaries.",
+        "operationId": "list_shows_page",
         "parameters": [
           {
             "name": "library_id",
@@ -23639,6 +23918,7 @@
           "hdr_output_available",
           "probe_attempts",
           "audio_tracks",
+          "hls_audio_selection",
           "subtitle_tracks"
         ],
         "properties": {
@@ -23662,6 +23942,10 @@
           "high_bit_depth": {
             "type": "boolean",
             "description": "Whether the primary video stream is higher than 8-bit depth."
+          },
+          "hls_audio_selection": {
+            "type": "boolean",
+            "description": "Authenticated HLS starts accept absolute audio track indices."
           },
           "preferred_audio_index": {
             "type": [

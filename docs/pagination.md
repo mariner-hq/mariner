@@ -1,12 +1,12 @@
 # Pagination in v0.6.0
 
-Paths below are relative to `/api/v1`. The in-place changes are an explicit
-M8 exception to the founding compatibility rule. The OpenAPI breaking-change
-check remains enabled for human review.
+Paths below are relative to `/api/v1`. Existing array endpoints retain
+their v0.5.0 contracts. Append `/page` to opt into the bounded response
+on the seven list routes below. Web uses these new routes where applicable.
 
 ## Contract
 
-Use 20 rows by default and at most 100 per public page. Apply visibility,
+New page routes return 20 rows by default and at most 100. Apply visibility,
 filters and ordering before the SQL window. End the ordering with a unique
 identity. Count the same filtered set only where the UI needs a total.
 For offset queries, clamp negative offsets to zero and limits to 1–100.
@@ -33,13 +33,13 @@ Marker status retains its counters and names its array `failed_seasons`.
 | Library, genre, collection, person and favorites | `POST /browse` and `/browse/favorites`: cursor for a single supported sort, offset for compound or aggregate sorts. Kind and ID break ties. Web sends server filters and sort with each page. |
 | `/search`, `/people`, saved playlist items | Offset and total. Search ranks by relevance, title, kind and ID; people use the requested sort then ID. Search tabs share one response. Saved lists use the compound engine. |
 | Guest library and season items, artist and album tracks | Offset and total. Episodes and tracks break number ties with item ID. Guest keys include the token and scope. |
-| `/shows`, `/artists`, `/artists/{id}/albums` | Former arrays now use bounded pages, ordered by title, name or year/title respectively, then ID. Artist detail pages its embedded albums and reports the full visible album count. Music grids append automatically. |
-| `/libraries/{id}/markers-status` | Failed seasons were unbounded. Page by update time descending, show ID and season ID. The worker counters remain global. No current web listing. |
-| `/downloads`, `/admin/downloads` | Former arrays now use bounded pages, newest first then ID. Apply grants and both item and show ratings before paging owner downloads. Downloads and Storage use explicit previous/next links. |
-| `/sessions`, `/me/sessions` | Former arrays now use bounded pages ordered by creation time and ID descending. Admin Users reads `last_seen_at` aggregated per account. `/admin/sessions` remains a live playback snapshot capped at 50. |
-| `/admin/jobs`, job runs and scheduled tasks | Jobs use offset and total, newest first then ID; filters stay server-side. Runs are recent history capped at 100 for jobs and 50 for scheduled tasks. Task kinds and registrations are configuration snapshots. |
-| Media Health | `/admin/needs-review` and `/admin/enrichment/pending` use one-based pages and totals with ID tie-breakers. Needs-review rejects invalid page/limit with 422. Pending no longer treats zero as fetch-all. Filter-based bulk jobs select targets independently. Health summary buckets and duplicate review are bounded previews. |
-| `/activity-feed` | Zero-based `page`, `per_page`, total; creation time and ID descending. Clamp before multiplying to avoid overflow. The bell reads page zero; Activity has explicit links. |
+| `/shows`, `/artists`, `/artists/{id}/albums` | Append `/page` for ordered pages. The original shows list accepts an optional limit of 1 to 100 and returns all matches when omitted. Artist detail returns all visible albums unless `offset` or `limit` is present. Music grids append automatically. |
+| `/libraries/{id}/markers-status` | All failed seasons by default. Pass `offset` or `limit` to page failures by update time descending, show ID and season ID. Worker counters remain global. |
+| `/downloads`, `/admin/downloads` | Append `/page` for newest first then ID. Grants and both item and show ratings apply before paging owner downloads. Downloads and Storage use explicit previous/next links. |
+| `/sessions`, `/me/sessions` | Append `/page` for creation time and ID descending. Admin Users reads `last_seen_at` aggregated per account. `/admin/sessions` remains a live playback snapshot capped at 50. |
+| `/admin/jobs`, job runs and scheduled tasks | Jobs default to 50, runs to 20. Both accept up to 200 rows. Scheduled task history is capped at 50. |
+| Media Health | `/admin/needs-review` and `/admin/enrichment/pending` use one-based pages and default to 25 rows. Needs-review rejects limits outside 1 to 100 with 422. Pending caps positive limits at 200 and returns every row for zero. |
+| `/activity-feed` | Zero-based `page` and `per_page` (default 50, zero returns no rows). Web supplies explicit sizes for Activity and the bell. |
 
 Roll out the query bounds, contract, consumers and generated types together.
 Page replacement and cache restoration underpin automatic loading and

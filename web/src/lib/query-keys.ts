@@ -243,6 +243,7 @@ export const profileKeys = {
   tourDismissal: (profileId: string) => ["profile", "tour-dismissal", profileId] as const,
   all: ["profile"] as const,
   preferences: ["profile", "preferences"] as const,
+  preferenceEdit: (key: string) => `profile:preference:${key}`,
   sessions: ["profile", "sessions"] as const,
   stats: ["profile", "stats"] as const,
 };

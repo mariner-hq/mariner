@@ -19,7 +19,7 @@ pub fn router() -> Router<crate::AppState> {
 struct ActivityFeedQuery {
     /// 0-based page number.
     page: Option<u64>,
-    /// Page size (default 20, max 100).
+    /// Legacy page size (default 50, zero returns no rows).
     per_page: Option<u64>,
 }
 
@@ -30,7 +30,7 @@ struct ActivityFeedQuery {
     tag = "events",
     params(
         ("page" = Option<u64>, Query, description = "0-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Page size, default 20, max 100"),
+        ("per_page" = Option<u64>, Query, description = "Page size, default 50. Zero returns no rows."),
     ),
     responses(
         (status = 200, description = "Paginated activity feed", body = ActivityFeedResponse),
@@ -52,9 +52,7 @@ async fn list_activity(
     let (entries, total) = service
         .list(
             query.page.unwrap_or(0),
-            query
-                .per_page
-                .unwrap_or(mariner_core::PageWindow::DEFAULT_LIMIT as u64),
+            query.per_page.unwrap_or(50),
             viewer,
         )
         .await?;
@@ -179,6 +177,19 @@ mod tests {
         assert_eq!(json["items"].as_array().unwrap().len(), 2);
         assert_eq!(json["items"][0]["event_data"]["report"]["files_found"], 2);
         assert_eq!(json["items"][1]["event_data"]["report"]["files_found"], 1);
+        let empty = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/activity-feed?per_page=0")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = crate::test_helpers::body_json(empty).await;
+        assert_eq!(body["total"], 3);
+        assert_eq!(body["items"], serde_json::json!([]));
     }
 
     #[tokio::test]

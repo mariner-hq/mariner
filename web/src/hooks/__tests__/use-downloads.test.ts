@@ -20,7 +20,7 @@ vi.mock("@/lib/client", () => {
 });
 const mocks = createClientMocksFromRef(clientRef);
 
-const downloadsListMock = mocks("downloads.list.get");
+const downloadsListMock = mocks("downloads.page.get");
 const tiersMock = mocks("downloads.items.download.options.get");
 const deleteMock = mocks("downloads.deleteById.delete");
 

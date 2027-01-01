@@ -108,7 +108,7 @@ export function createClientMockShape() {
     },
     music: {
       albums: { getById: { get: apiFn() }, items: { get: apiFn() } },
-      artists: { get: apiFn(), getById: { get: apiFn() } },
+      artists: { get: apiFn(), page: { get: apiFn() }, getById: { get: apiFn() } },
     },
     home: {
       list: { get: apiFn() },
@@ -195,6 +195,7 @@ export function createClientMockShape() {
       storage: { get: apiFn() },
     },
     sessions: {
+      page: { get: apiFn() },
       list: { get: apiFn(), delete: apiFn() },
       deleteById: { delete: apiFn() },
     },
@@ -252,6 +253,7 @@ export function createClientMockShape() {
       },
     },
     downloads: {
+      page: { get: apiFn() },
       list: { get: apiFn() },
       deleteById: { delete: apiFn() },
       file: { get: apiFn() },
@@ -262,6 +264,7 @@ export function createClientMockShape() {
         },
       },
       admin: {
+        page: { get: apiFn() },
         list: { get: apiFn() },
         deleteById: { delete: apiFn() },
       },

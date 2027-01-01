@@ -99,7 +99,7 @@ export function useDownloads(offset = 0) {
   return useQuery({
     queryKey: downloadKeys.page(offset),
     queryFn: async () => {
-      const page = assertOk(await client.downloads.list.get({ offset, limit: PAGE_SIZE }));
+      const page = assertOk(await client.downloads.page.get({ offset, limit: PAGE_SIZE }));
       return { ...page, items: page.items.map(toDownloadRow) };
     },
     // Fallback only — SSE carries progress live; polling lets a missed hint

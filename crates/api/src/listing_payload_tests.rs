@@ -68,6 +68,8 @@ async fn post_created(app: &Router, uri: &str, token: &str, body: Value) -> Valu
     response
 }
 
+mod v1_compatibility;
+
 struct Fixture {
     state: crate::AppState,
     token: String,
@@ -575,7 +577,7 @@ async fn listing_endpoints_return_summaries_and_details_keep_collections() {
 
     let shows = get_ok(
         &app,
-        &format!("/api/v1/shows?library_id={}", fixture.tv_library.id),
+        &format!("/api/v1/shows/page?library_id={}", fixture.tv_library.id),
         Some(token),
     )
     .await;

@@ -7,6 +7,12 @@ pub struct PageWindow {
 }
 
 impl PageWindow {
+    /// Only for v1 reads that promised every matching row before pagination.
+    /// Never construct this window from a caller-supplied page size.
+    pub const LEGACY_ALL: Self = Self {
+        offset: 0,
+        limit: i64::MAX,
+    };
     pub const DEFAULT_LIMIT: i64 = 20;
     pub const MAX_LIMIT: i64 = 100;
 
@@ -26,7 +32,7 @@ impl PageWindow {
     }
 
     pub fn fetch_limit(self) -> i64 {
-        self.limit + 1
+        self.limit.saturating_add(1)
     }
 }
 

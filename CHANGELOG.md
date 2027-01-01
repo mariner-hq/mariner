@@ -39,9 +39,7 @@ the section is still expected to exist before the tag is cut (see the
 
 Back up the database and configuration before starting 0.6.0. Startup applies migrations automatically. Administrators with no libraries may be asked to finish or skip setup.
 
-Breaking API change: update clients before upgrading. Under `/api/v1`, GET requests to `/shows`, `/artists`, `/artists/{id}/albums`, `/downloads`, `/admin/downloads`, `/sessions` and `/me/sessions` now return page objects instead of arrays. Read `items` and advance `offset` by the number of items received while `has_more` is true. Pages default to 20 items and allow up to 100.
-
-Artist details and marker status now limit embedded albums and failed seasons. Pending enrichment no longer accepts a zero limit to fetch all results.
+Existing v1 list endpoints keep their array responses. Clients can request bounded results by appending `/page` to the shows, artists, artist albums, downloads and session list URLs.
 
 To roll back, stop the server, keep the upgraded database separate, restore the pre-upgrade database and configuration together, then start the previous binary. Changes made after the backup will be lost.
 

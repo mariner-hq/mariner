@@ -8,7 +8,7 @@ import { adminDownloadKeys, downloadKeys, jobKeys, systemKeys } from "@/lib/quer
 export function useAdminDownloads(offset = 0) {
   return useQuery({
     queryKey: adminDownloadKeys.page(offset),
-    queryFn: async () => assertOk(await client.downloads.admin.list.get({ offset, limit: PAGE_SIZE })),
+    queryFn: async () => assertOk(await client.downloads.admin.page.get({ offset, limit: PAGE_SIZE })),
     // Admins watch this table while users start/finish downloads elsewhere; 30 s
     // limits filesystem checks to the visible page.
     refetchInterval: 30_000,

@@ -61,6 +61,7 @@ pub async fn get_technical_info(
             service.hdr_output_available(),
             service.hdr_output_codec().map(str::to_owned),
         );
+    response.hls_audio_selection = true;
     response.preferred_audio_index = service
         .preferred_audio(auth.profile.id, &detail.audio_tracks)
         .await?;
@@ -191,6 +192,7 @@ mod tests {
         assert_eq!(body["audio_tracks"][0]["title"], "Director commentary");
         assert_eq!(body["audio_tracks"][0]["commentary"], true);
         assert_eq!(body["preferred_audio_index"], 2);
+        assert_eq!(body["hls_audio_selection"], true);
         assert_eq!(body["subtitle_tracks"].as_array().unwrap().len(), 1);
     }
 

@@ -14,8 +14,7 @@ import { useThemes } from "@/features/theming/hooks/use-themes";
 import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
 import {
   usePreferences,
-  useResetPreference,
-  useSetPreference,
+  usePreferenceEdit,
 } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
 import { profileKindLabel } from "@/features/profile/lib/kind-label";
@@ -46,6 +45,22 @@ function groupBySection(preferences: Preference[]): Array<[string, Preference[]]
   return [...groups.entries()];
 }
 
+function EditablePreference({ preference, disabled }: { preference: Preference; disabled: boolean }) {
+  const edit = usePreferenceEdit(preference.key);
+  const language = preference.key === INTERFACE_LANGUAGE_KEY;
+  const options = language ? { onSuccess: reloadDocument } : undefined;
+  return (
+    <PreferenceRow
+      key={String(preference.value)}
+      preference={preference}
+      onChange={(_, value) => edit.mutate(language && value === "" ? { reset: true } : { value }, options)}
+      onReset={() => edit.mutate({ reset: true }, options)}
+      disabled={disabled || edit.isPending}
+      error={edit.isError ? strings.profile.preferences.saveError : null}
+    />
+  );
+}
+
 export function ProfilePage() {
   const { data: user, isLoading } = useCurrentUser();
   const updateProfile = useUpdateProfile();
@@ -58,8 +73,6 @@ export function ProfilePage() {
   } = useThemes();
   const engineEnabled = useThemeEngineEnabled();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
-  const setPreference = useSetPreference();
-  const resetPreference = useResetPreference();
   const easyReading = useEasyReading();
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -70,29 +83,6 @@ export function ProfilePage() {
 
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
-
-  /* Changing the interface language reloads the document so module-level string
-     tables and `<html lang dir>` re-resolve from the boot payload. "Match my
-     device" resets the override instead of storing a value. */
-  function changePreference(key: string, value: unknown) {
-    if (key !== INTERFACE_LANGUAGE_KEY) {
-      setPreference.mutate({ key, value });
-      return;
-    }
-    if (value === "") {
-      resetPreference.mutate(key, { onSuccess: reloadDocument });
-    } else {
-      setPreference.mutate({ key, value }, { onSuccess: reloadDocument });
-    }
-  }
-
-  function resetPreferenceToDefault(key: string) {
-    if (key === INTERFACE_LANGUAGE_KEY) {
-      resetPreference.mutate(key, { onSuccess: reloadDocument });
-    } else {
-      resetPreference.mutate(key);
-    }
-  }
 
   /* The wait-before-next-episode control is meaningless while autoplay is off —
      disable it without touching its stored value. */
@@ -234,31 +224,13 @@ export function ProfilePage() {
           .filter(([section]) => section !== "accessibility")
           .map(([section, sectionPreferences]) => (
             <ProfileSection key={section} title={sectionLabel(section)}>
-              {sectionPreferences.map((preference) => {
-                const saving =
-                  setPreference.isPending && setPreference.variables.key === preference.key;
-                const resetting =
-                  resetPreference.isPending && resetPreference.variables === preference.key;
-                const error =
-                  (setPreference.isError && setPreference.variables.key === preference.key) ||
-                  (resetPreference.isError && resetPreference.variables === preference.key)
-                    ? strings.profile.preferences.saveError
-                    : null;
-                return (
-                  <PreferenceRow
-                    key={`${preference.key}:${String(preference.value)}`}
-                    preference={preference}
-                    onChange={changePreference}
-                    onReset={resetPreferenceToDefault}
-                    disabled={
-                      saving ||
-                      resetting ||
-                      (preference.key === "playback.next_up_wait" && autoplayOff)
-                    }
-                    error={error}
-                  />
-                );
-              })}
+              {sectionPreferences.map((preference) => (
+                <EditablePreference
+                  key={preference.key}
+                  preference={preference}
+                  disabled={preference.key === "playback.next_up_wait" && autoplayOff}
+                />
+              ))}
             </ProfileSection>
           ))}
 

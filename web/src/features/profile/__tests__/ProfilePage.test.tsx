@@ -10,6 +10,7 @@ import { authSession } from "@/test/mocks/auth";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { ProfilePage } from "@/features/profile/ProfilePage";
 import { strings } from "@/lib/strings";
+import { homeKeys } from "@/lib/query-keys";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -87,6 +88,41 @@ beforeEach(() => {
 });
 
 describe("ProfilePage", () => {
+  it.each(["first", "last"])("keeps the other threshold when the minimum save fails %s", async (order) => {
+    let fail = () => {};
+    let succeed = () => {};
+    const minimum = new Promise<never>((_, reject) => {
+      fail = () => reject(new Error("save failed"));
+    });
+    const completion = new Promise<unknown>((resolve) => {
+      succeed = () => resolve(apiOk({ key: "playback.completion_percent", value: 88, source: "profile", applied: true }));
+    });
+    prefPut.mockReturnValueOnce(minimum).mockReturnValueOnce(completion);
+    const { queryClient } = renderWithProvider(<ProfilePage />);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const start = "Start saving progress at";
+    const end = "Mark as watched at";
+    fireEvent.change(await screen.findByRole("slider", { name: start }), { target: { value: "12" } });
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith("playback.save_percent", { value: 12 }));
+    fireEvent.change(screen.getByRole("slider", { name: end }), { target: { value: "88" } });
+    await waitFor(() => expect(prefPut).toHaveBeenCalledWith("playback.completion_percent", { value: 88 }));
+    expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: homeKeys.feed }));
+    if (order === "first") {
+      fail();
+      await waitFor(() => expect(screen.getByRole("slider", { name: start })).toHaveValue("5"));
+      succeed();
+    } else {
+      succeed();
+      await waitFor(() => expect(screen.getByRole("slider", { name: end })).toBeEnabled());
+      fail();
+    }
+    await waitFor(() => expect(screen.getByRole("slider", { name: start })).toHaveValue("5"));
+    await waitFor(() => expect(screen.getByRole("slider", { name: end })).toBeEnabled());
+    expect.soft(screen.getByRole("slider", { name: end })).toHaveValue("88");
+    expect.soft(screen.queryByText(strings.profile.preferences.saveError)).toBeInTheDocument();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: homeKeys.feed, refetchType: "all" });
+  });
+
   it("links to TV approval and confirms sign-out on all devices", async () => {
     const revoke = mocks("me.sessions.delete").mockResolvedValue(apiOk(undefined));
     renderWithProvider(<ProfilePage />);

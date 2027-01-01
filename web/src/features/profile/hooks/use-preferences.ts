@@ -10,7 +10,7 @@ import type { components } from "@/types/api";
 type PreferenceAppliedResponse = components["schemas"]["PreferenceAppliedResponse"];
 
 function refreshPreferenceQueries(queryClient: QueryClient, key: string) {
-  if (key === "playback.save_percent") refreshPlayback(queryClient);
+  if (key === "playback.save_percent" || key === "playback.completion_percent") refreshPlayback(queryClient);
   if (key === "playback.preferred_audio_language") {
     queryClient.removeQueries({type: "inactive", predicate: ({queryKey}) => itemKeys.isTechnicalInfo(queryKey)});
     void queryClient.invalidateQueries({predicate: ({queryKey}) => itemKeys.isTechnicalInfo(queryKey)});
@@ -25,68 +25,46 @@ export function usePreferences() {
   });
 }
 
-interface SetVariables {
-  key: string;
-  value: unknown;
-}
+type Edit = { value: unknown } | { reset: true };
 
-/** Persist one preference with an optimistic cache write; a failed request
- *  rolls the snapshot back. */
-export function useSetPreference() {
+/** Serialize saves and resets of the same key across profile and player.
+ * Start the optimistic update inside the scope, after any earlier write. */
+export function usePreferenceEdit(key: string) {
   const queryClient = useQueryClient();
-  return useMutation<
-    PreferenceAppliedResponse,
-    ApiErrorBody,
-    SetVariables,
-    { previous: Preference[] | undefined }
-  >({
-    mutationFn: async ({ key, value }) =>
-      assertOk(await client.me.preferences.update.put(key, { value })),
-    onMutate: async ({ key, value }) => {
+  const preferences = profileKeys.preferences;
+  return useMutation<PreferenceAppliedResponse, ApiErrorBody, Edit>({
+    scope: { id: profileKeys.preferenceEdit(key) },
+    mutationFn: async (edit) => {
       await queryClient.cancelQueries({ queryKey: profileKeys.preferences });
-      const previous = queryClient.getQueryData<Preference[]>(profileKeys.preferences);
-      queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
+      if ("reset" in edit) return assertOk(await client.me.preferences.deleteById.delete(key));
+      const previous = queryClient.getQueryData<Preference[]>(preferences)?.find(p => p.key === key);
+      queryClient.setQueryData<Preference[]>(preferences, (old) =>
         old?.map((pref) =>
-          pref.key === key ? { ...pref, value, source: "profile" } : pref,
+          pref.key === key ? { ...pref, value: edit.value, source: "profile" } : pref,
         ),
       );
-      return { previous };
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.previous !== undefined) {
-        queryClient.setQueryData(profileKeys.preferences, context.previous);
+      try {
+        return assertOk(await client.me.preferences.update.put(key, edit));
+      } catch (error) {
+        if (previous) {
+          queryClient.setQueryData<Preference[]>(preferences, (old) =>
+            old?.map(pref => pref.key === key ? previous : pref),
+          );
+        }
+        throw error;
       }
     },
     // The PUT response is authoritative — write it into the cache instead of a
     // redundant invalidation GET.
     onSuccess: (applied) => {
-      refreshPreferenceQueries(queryClient, applied.key);
-      queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
+      queryClient.setQueryData<Preference[]>(preferences, (old) =>
         old?.map((pref) =>
           pref.key === applied.key
             ? { ...pref, value: applied.value, source: applied.source }
             : pref,
         ),
       );
-    },
-  });
-}
-
-/** Reset one preference to its registry default; the response value is written
- *  straight into the cache. */
-export function useResetPreference() {
-  const queryClient = useQueryClient();
-  return useMutation<PreferenceAppliedResponse, ApiErrorBody, string>({
-    mutationFn: async (key) => assertOk(await client.me.preferences.deleteById.delete(key)),
-    onSuccess: (applied) => {
       refreshPreferenceQueries(queryClient, applied.key);
-      queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
-        old?.map((pref) =>
-          pref.key === applied.key
-            ? { ...pref, value: applied.value, source: applied.source }
-            : pref,
-        ),
-      );
     },
   });
 }

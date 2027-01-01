@@ -1,6 +1,6 @@
 import { snapshot } from "./playback-snapshot";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { authSession } from "@/test/mocks/auth";
 import { authKeys } from "@/lib/query-keys";
 import { useEffect, useRef } from "react";
@@ -447,6 +447,28 @@ describe("PlayerProvider", () => {
     // The lazy transcode playlist has no ENDLIST until the file is done;
     // anchoring to the window start avoids the live-edge skip (~3 segments).
     expect(hls?.config?.startPosition).toBe(0);
+  });
+
+  it("keeps the active HLS reader and playhead when the network reconnects", async () => {
+    const api = setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    fireEvent.canPlay(videoEl());
+    fireEvent.play(videoEl());
+    setMediaState(2590, 85);
+    const first = hlsMockRef.current;
+    const mint = api("streaming.items.hls.get");
+    mint.mockResolvedValue({ data: mockHlsSession({
+      session_id: "replacement",
+      master_playlist_url: "/api/v1/hls/replacement/master.m3u8",
+    }) });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(hlsMockRef.current).toBe(first);
+    expect(videoEl().currentTime).toBe(85);
   });
 
   it("waits for the master playlist before handing the URL to hls.js", async () => {

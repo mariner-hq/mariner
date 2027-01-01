@@ -15,6 +15,18 @@ pub struct PaginationParams {
     pub limit: Option<i64>,
 }
 
+impl PaginationParams {
+    /// Existing detail responses embedded every child. Only an explicit
+    /// offset or limit opts into a bounded child list.
+    pub(crate) fn embedded_window(self) -> PageWindow {
+        if self.offset.is_none() && self.limit.is_none() {
+            PageWindow::LEGACY_ALL
+        } else {
+            self.into()
+        }
+    }
+}
+
 /// Default number of items per page.
 pub(crate) const DEFAULT_PAGE_LIMIT: i64 = PageWindow::DEFAULT_LIMIT;
 

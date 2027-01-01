@@ -18,7 +18,7 @@ vi.mock("@/lib/client", () => {
 });
 const mocks = createClientMocksFromRef(clientRef);
 
-const sessionsMock = mocks("sessions.list.get");
+const sessionsMock = mocks("sessions.page.get");
 const revokeMock = mocks("sessions.deleteById.delete");
 
 const SESSIONS: SessionResponse[] = [

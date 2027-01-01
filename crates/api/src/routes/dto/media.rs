@@ -92,6 +92,8 @@ pub struct TechnicalInfoResponse {
     pub probe_attempts: i64,
     #[schema(required)]
     pub audio_tracks: Vec<AudioTrackResponse>,
+    /// Authenticated HLS starts accept absolute audio track indices.
+    pub hls_audio_selection: bool,
     /// Suggested absolute stream index for this viewer, if any.
     pub preferred_audio_index: Option<i64>,
     #[schema(required)]
@@ -152,6 +154,7 @@ impl TechnicalInfoResponse {
                 .map(AudioTrackResponse::from_track)
                 .collect(),
             preferred_audio_index: None,
+            hls_audio_selection: false,
             subtitle_tracks: detail
                 .subtitle_tracks
                 .iter()

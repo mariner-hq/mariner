@@ -16,7 +16,7 @@ export function useSessions(offset = 0) {
   useSseEvents(["session.revoked"], invalidate, invalidate);
   return useQuery({
     queryKey: sessionKeys.page(offset),
-    queryFn: async () => assertOk(await client.sessions.list.get({ offset, limit: PAGE_SIZE })),
+    queryFn: async () => assertOk(await client.sessions.page.get({ offset, limit: PAGE_SIZE })),
   });
 }
 
