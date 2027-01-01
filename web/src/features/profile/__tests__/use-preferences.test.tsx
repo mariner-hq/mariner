@@ -1,4 +1,6 @@
 import { act, waitFor } from "@testing-library/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { profileKeys } from "@/lib/query-keys";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
@@ -43,6 +45,31 @@ beforeEach(() => {
 });
 
 describe("usePreferences", () => {
+  it.each(["success", "failure"])("discards late %s and a queued reset after viewer replacement", async outcome => {
+    prefsGet.mockResolvedValue(apiOk(snapshot(70)));
+    let finish = () => {};
+    prefPut.mockReturnValueOnce(new Promise<unknown>((resolve, reject) => {
+      finish = () => outcome === "success"
+        ? resolve(apiOk({ key: KEY, value: 33, source: "profile", applied: true }))
+        : reject(new Error("offline"));
+    }));
+    const { result, unmount } = renderHookWithProvider(() => ({ ...useHarness(), cache: useQueryClient() }));
+    await waitFor(() => expect(result.current.prefs.isSuccess).toBe(true));
+    const cache = result.current.cache;
+    act(() => {
+      result.current.set.mutate({ value: 33 });
+      result.current.set.mutate({ reset: true });
+    });
+    await waitFor(() => expect(prefPut).toHaveBeenCalledOnce());
+    unmount();
+    cache.removeQueries({ queryKey: profileKeys.preferences });
+    cache.setQueryData(profileKeys.preferences, snapshot(90).preferences);
+    finish();
+    await waitFor(() => expect(cache.isMutating()).toBe(0));
+    expect(cache.getQueryData(profileKeys.preferences)).toEqual(snapshot(90).preferences);
+    expect(prefDelete).not.toHaveBeenCalled();
+  });
+
   it("orders edits of one key and rolls a failed second write back to the acknowledged value", async () => {
     prefsGet.mockResolvedValue(apiOk(snapshot(70)));
     let finish = () => {};

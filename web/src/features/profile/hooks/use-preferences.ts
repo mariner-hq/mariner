@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { itemKeys, profileKeys } from "@/lib/query-keys";
@@ -27,15 +28,29 @@ export function usePreferences() {
 
 type Edit = { value: unknown } | { reset: true };
 
+/** Auth removes viewer queries on logout, expiry and account replacement.
+ * The query instance survives refetches but never a session change, even
+ * when the same account signs back in. Capture it before queuing the edit. */
+export function usePreferenceOwner() {
+  const cache = useQueryClient().getQueryCache();
+  const owner = cache.find({ queryKey: profileKeys.preferences });
+  return useCallback(() => Boolean(owner && cache.find({ queryKey: profileKeys.preferences }) === owner), [cache, owner]);
+}
+
+type PendingEdit = { edit: Edit; owns: () => boolean };
+
 /** Serialize saves and resets of the same key across profile and player.
  * Start the optimistic update inside the scope, after any earlier write. */
 export function usePreferenceEdit(key: string) {
   const queryClient = useQueryClient();
   const preferences = profileKeys.preferences;
-  return useMutation<PreferenceAppliedResponse, ApiErrorBody, Edit>({
+  const owns = usePreferenceOwner();
+  const mutation = useMutation<PreferenceAppliedResponse, ApiErrorBody, PendingEdit>({
     scope: { id: profileKeys.preferenceEdit(key) },
-    mutationFn: async (edit) => {
+    mutationFn: async ({ edit, owns }) => {
+      if (!owns()) throw new Error("Session changed");
       await queryClient.cancelQueries({ queryKey: profileKeys.preferences });
+      if (!owns()) throw new Error("Session changed");
       if ("reset" in edit) return assertOk(await client.me.preferences.deleteById.delete(key));
       const previous = queryClient.getQueryData<Preference[]>(preferences)?.find(p => p.key === key);
       queryClient.setQueryData<Preference[]>(preferences, (old) =>
@@ -46,7 +61,7 @@ export function usePreferenceEdit(key: string) {
       try {
         return assertOk(await client.me.preferences.update.put(key, edit));
       } catch (error) {
-        if (previous) {
+        if (previous && owns()) {
           queryClient.setQueryData<Preference[]>(preferences, (old) =>
             old?.map(pref => pref.key === key ? previous : pref),
           );
@@ -56,7 +71,8 @@ export function usePreferenceEdit(key: string) {
     },
     // The PUT response is authoritative — write it into the cache instead of a
     // redundant invalidation GET.
-    onSuccess: (applied) => {
+    onSuccess: (applied, { owns }) => {
+      if (!owns()) return;
       queryClient.setQueryData<Preference[]>(preferences, (old) =>
         old?.map((pref) =>
           pref.key === applied.key
@@ -67,4 +83,9 @@ export function usePreferenceEdit(key: string) {
       refreshPreferenceQueries(queryClient, applied.key);
     },
   });
+  const submit = mutation.mutate;
+  const mutate = useCallback((edit: Edit, options?: { onSuccess: () => void }) => {
+    submit({ edit, owns }, { onSuccess: () => { if (owns()) options?.onSuccess(); } });
+  }, [submit, owns]);
+  return { mutate, isPending: mutation.isPending, isError: mutation.isError, isSuccess: mutation.isSuccess };
 }

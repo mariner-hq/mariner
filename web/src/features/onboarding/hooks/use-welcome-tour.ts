@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { profileKeys } from "@/lib/query-keys";
-import { usePreferences } from "@/features/profile/hooks/use-preferences";
+import { usePreferenceOwner, usePreferences } from "@/features/profile/hooks/use-preferences";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { TOUR_STEPS } from "../lib/tour-steps";
 
@@ -35,26 +35,32 @@ export function useTourSteps() {
 export function useWelcomeTour(profileId: string): WelcomeTourState {
   const { data: preferences, isError } = usePreferences();
   const cache = useQueryClient();
-  const mutationKey = profileKeys.tourDismissal(profileId);
-  const attempts = useMutationState({
-    filters: { mutationKey, exact: true },
-    select: (mutation) => mutation.state.status,
+  const owns = usePreferenceOwner();
+  const { data: dismissal } = useQuery<"dismissed" | "error">({
+    queryKey: profileKeys.tourDismissal(profileId),
+    queryFn: skipToken,
+    gcTime: Infinity,
   });
   const { mutate } = useMutation({
-    mutationKey,
-    gcTime: Infinity,
+    gcTime: 0,
     networkMode: "always",
     retry: false,
-    mutationFn: async () => {
+    mutationFn: async ({ owns }: { profileId: string; owns: () => boolean }) => {
+      if (!owns()) throw new Error("Session changed");
       assertOk(await client.me.preferences.update.put(
         TOUR_COMPLETION_KEY, { value: true }, { signal: AbortSignal.timeout(5000) },
       ));
     },
-    onSuccess: () => { void cache.invalidateQueries({ queryKey: profileKeys.preferences }); },
+    onSuccess: (_, { owns }) => {
+      if (owns()) void cache.invalidateQueries({ queryKey: profileKeys.preferences });
+    },
+    onError: (_, { profileId, owns }) => {
+      if (owns()) cache.setQueryData(profileKeys.tourDismissal(profileId), "error");
+    },
   });
-  const saveError = attempts.at(-1) === "error";
+  const saveError = dismissal === "error";
   const { reset, ...steps } = useTourSteps();
-  const active = attempts.length === 0 && !isError &&
+  const active = !dismissal && !isError &&
     preferences?.find((preference) => preference.key === TOUR_COMPLETION_KEY)?.value === false;
   const wasActive = useRef(false);
   useEffect(() => {
@@ -62,6 +68,11 @@ export function useWelcomeTour(profileId: string): WelcomeTourState {
     wasActive.current = active;
   }, [active, reset]);
 
-  const finish = useCallback(() => mutate(), [mutate]);
+  const finish = useCallback(() => {
+    const key = profileKeys.tourDismissal(profileId);
+    if (!owns() || cache.getQueryData(key) === "dismissed") return;
+    cache.setQueryData(key, "dismissed");
+    mutate({ profileId, owns });
+  }, [cache, mutate, owns, profileId]);
   return { active, ...steps, saveError, finish };
 }
