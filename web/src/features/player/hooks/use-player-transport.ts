@@ -11,6 +11,8 @@ import type { LiveState } from "@/features/player/lib/player-utils";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 interface TransportParams {
+  recoveryPosition?: () => number | undefined;
+  seekFailedSource?: (target: number) => boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   liveRef: RefObject<LiveState>;
@@ -33,6 +35,8 @@ interface TransportParams {
  * the HLS session lifecycle; state is read through refs so callbacks stay stable.
  */
 export function usePlayerTransport({
+  recoveryPosition,
+  seekFailedSource,
   videoRef,
   stageRef,
   liveRef,
@@ -75,6 +79,10 @@ export function usePlayerTransport({
       const video = videoRef.current;
       const { startSeconds: start, totalDuration: total } = liveRef.current;
       const target = Math.max(0, Math.min(contentSeconds, total || contentSeconds));
+      if (seekFailedSource?.(target)) {
+        if (contentSeconds === 0) restart(playingRef.current);
+        return;
+      }
       const mediaTarget = target - start;
 
       const mode = modeRef.current;
@@ -107,7 +115,7 @@ export function usePlayerTransport({
       }
       if (contentSeconds === 0) restart(playingRef.current);
     },
-    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds, setRemuxFinalized, restart],
+    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds, setRemuxFinalized, restart, seekFailedSource],
   );
 
   const seek = useCallback((contentSeconds: number) => seekTo(contentSeconds, false), [seekTo]);
@@ -128,12 +136,12 @@ export function usePlayerTransport({
     (delta: number) => {
       const video = videoRef.current;
       const { startSeconds: start, totalDuration: total } = liveRef.current;
-      const current = (video?.currentTime ?? 0) + start;
+      const current = recoveryPosition?.() ?? ((video?.currentTime ?? 0) + start);
       // With no probed total yet the window grows, so don't clamp; otherwise stay inside the movie.
       const target = total > 0 ? Math.max(0, Math.min(total, current + delta)) : Math.max(0, current + delta);
       seek(target);
     },
-    [seek, videoRef, liveRef],
+    [seek, videoRef, liveRef, recoveryPosition],
   );
 
   const replay = useCallback(() => seekBy(-10), [seekBy]);

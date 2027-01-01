@@ -16,8 +16,8 @@ import { describe, expect, it, vi, afterEach, beforeEach, type MockInstance } fr
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
-import { AuthGuard } from "@/pages/auth/AuthGuard";
-import { PlayerPage } from "@/features/player/PlayerPage";
+import { authGuardRoute, rootRoute } from "@/routes/layout.routes";
+import { playerRoute } from "@/routes/player.routes";
 import { ThemeProvider } from "@/features/theming/ThemeProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
@@ -328,17 +328,17 @@ describe("PlayerProvider", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps the active HLS stage through session recovery and tears it down on 401", async () => {
+  it("discovers playback before engine attachment, keeps the stage through session recovery and tears down on 401", async () => {
     const api = setupApi();
     const me = api("auth.me.get");
     me.mockResolvedValue(apiOk(authSession({ id: "viewer" }).data));
-    const root = createRootRoute({ component: Outlet });
-    const guard = createRoute({ getParentRoute: () => root, id: "auth-guard", component: AuthGuard });
-    const player = createRoute({ getParentRoute: () => guard, path: "/player/$id", component: PlayerPage });
-    const login = createRoute({ getParentRoute: () => root, path: "/login", component: () => null });
+    const login = createRoute({ getParentRoute: () => rootRoute, path: "/login", component: () => null });
+    const home = createRoute({ getParentRoute: () => authGuardRoute, path: "/", component: () => <div>Catalog</div> });
+    let ready!: (value: boolean) => void;
+    vi.mocked(waitForManifestReady).mockReturnValueOnce(new Promise((resolve) => { ready = resolve; }));
     const router = createRouter({
-      routeTree: root.addChildren([guard.addChildren([player]), login]),
-      history: createMemoryHistory({ initialEntries: ["/player/item-1"] }),
+      routeTree: rootRoute.addChildren([authGuardRoute.addChildren([home, playerRoute]), login]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
     });
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
     render(
@@ -346,6 +346,12 @@ describe("PlayerProvider", () => {
         <ThemeProvider><RouterProvider router={router} /></ThemeProvider>
       </QueryClientProvider>,
     );
+    await screen.findByText("Catalog");
+    await act(async () => { await router.navigate({ to: "/player/$id", params: { id: "item-1" } }); });
+    await waitFor(() => expect(waitForManifestReady).toHaveBeenCalledOnce());
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+    expect(hlsMockRef.current).toBeNull();
+    await act(async () => { ready(true); });
     const stage = await screen.findByTestId("player-stage");
     const video = videoEl();
     await waitFor(() => expect(hlsMockRef.current?.attachMedia).toHaveBeenCalledWith(video));
@@ -1262,7 +1268,7 @@ describe("PlayerProvider", () => {
     }
   });
 
-  it("keeps an expired paused source idle until Play and resumes at its position", async () => {
+  it.each([123, 240, 32, 0])("keeps an expired paused source idle and resumes at the latest target %i", async (target) => {
     const api = setupApi();
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     const { resultRef } = renderPlayer("item-1");
@@ -1275,12 +1281,118 @@ describe("PlayerProvider", () => {
     Object.defineProperty(video, "error", { value: { code: 2 } });
     fireEvent.error(video);
     expect(resultRef.current?.state.videoError).toBeNull();
+    if (target !== 123) act(() => resultRef.current?.actions.seek(target));
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
     act(() => resultRef.current?.actions.togglePlay());
     await waitForHls(resultRef);
     expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
-      "item-1", expect.objectContaining({ start_seconds: 123 }),
+      "item-1", expect.objectContaining({ start_seconds: target }),
     );
+  });
+
+  it.each(["pause", "seek", "close"])("honors %s while checking access for recovery", async (action) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    setMediaState(2590, 100);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const check = vi.fn(async () => {
+      await held;
+      return { data: mockItem() };
+    });
+    api("items.getById.get").mockImplementationOnce(check);
+    Object.defineProperty(video, "error", { value: { code: 2 } });
+    fireEvent.error(video);
+    await waitFor(() => expect(check).toHaveBeenCalledOnce());
+    act(() => {
+      if (action === "pause") resultRef.current?.actions.togglePlay();
+      if (action === "close") resultRef.current?.actions.leave();
+      if (action === "seek") {
+        resultRef.current?.actions.seek(0);
+        resultRef.current?.actions.seekBy(10);
+      }
+    });
+    await act(async () => { release(); await held; });
+    const mint = api("streaming.items.hls.get");
+    if (action !== "seek") expect(mint).not.toHaveBeenCalled();
+    if (action === "close") return;
+    if (action === "pause") {
+      expect(resultRef.current?.state.playing).toBe(false);
+      act(() => resultRef.current?.actions.togglePlay());
+    }
+    await waitForHls(resultRef);
+    expect(mint).toHaveBeenCalledOnce();
+    expect(mint).toHaveBeenCalledWith("item-1", expect.objectContaining({ start_seconds: action === "seek" ? 10 : 100 }));
+  });
+
+  it.each(["checking", "paused"])("retires %s recovery when a growing remux finalizes", async (phase) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      probe.startsWith("video/mp4") ? "maybe" : "",
+    );
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(null, { headers: { "accept-ranges": "none" } }))
+      .mockResolvedValue(new Response(null, { headers: { "accept-ranges": "bytes" } })));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    if (phase === "paused") fireEvent.pause(video);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    api("items.getById.get").mockImplementationOnce(async () => {
+      await held;
+      return { data: mockItem() };
+    });
+    Object.defineProperty(video, "error", { value: { code: 2 } });
+    fireEvent.error(video);
+    act(() => resultRef.current?.actions.seek(152));
+    await waitFor(() => expect(video.src).toContain("final=1"), { timeout: 5000 });
+    await act(async () => { release(); await held; });
+    fireEvent.canPlay(video);
+    expect(video.currentTime).toBe(152);
+    expect(playSpy).toHaveBeenCalledTimes(phase === "paused" ? 1 : 2);
+    expect(resultRef.current?.state.playback?.mode).toBe("remux");
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a transient access failure and recovers with a single Retry", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    api("items.getById.get").mockRejectedValueOnce(new TypeError("network"));
+    Object.defineProperty(videoEl(), "error", { value: { code: 2 } });
+    fireEvent.error(videoEl());
+    await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
+    act(() => resultRef.current?.actions.dismissError());
+    await waitForHls(resultRef);
+    expect(resultRef.current?.state.videoError).toBeNull();
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledOnce();
+  });
+
+  it.each(["unauthorized", "forbidden", "service_unavailable"])("handles %s at the HLS mint after access succeeds", async (code) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const mint = api("streaming.items.hls.get");
+    mint.mockResolvedValueOnce({ error: { code, message: code } });
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    Object.defineProperty(videoEl(), "error", { value: { code: 2 } });
+    fireEvent.error(videoEl());
+    if (code === "service_unavailable") {
+      await waitFor(() => expect(resultRef.current?.state.isHlsReady).toBe(true), { timeout: 3000 });
+      expect(mint).toHaveBeenCalledTimes(2);
+    } else {
+      await waitFor(() => expect(resultRef.current?.hlsError).toBe(true));
+      expect(mint).toHaveBeenCalledOnce();
+    }
   });
 
   it("does not mint a recovery session after access is revoked", async () => {

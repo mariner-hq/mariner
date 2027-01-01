@@ -1974,6 +1974,9 @@ hls.js loads on demand and consumes the successful readiness response once
 at the original master URL. Native HLS retains URL-based playback. A failed
 direct or remux source can switch once to HLS after rechecking item access,
 at the current content position. A paused viewer triggers recovery on Play.
+The access check has its own short-lived query so a failure leaves the item
+metadata intact. Pause cancels the check, seeks update the recovery target,
+and a finalized remux takes over that target and the viewer's play intent.
 HLS pause keepalives and party session ownership are unchanged.
 
 **HDR tone mapping (2026-12-19).** `streaming.tonemap_enabled` (default true)

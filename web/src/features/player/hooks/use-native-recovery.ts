@@ -1,18 +1,24 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { itemKeys } from "@/lib/query-keys";
+import { playerKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
+
+interface NativeFailure {
+  position: number;
+  phase: "paused" | "checking" | "failed";
+}
 
 interface RecoveryParams {
   itemId: string;
   mode: PlaybackMode;
   enabled: boolean;
   startSeconds: number | null;
+  remuxFinalizeTick: number;
   videoRef: RefObject<HTMLVideoElement | null>;
   autoPlayRef: RefObject<boolean>;
   playingRef: RefObject<boolean>;
@@ -25,39 +31,50 @@ interface RecoveryParams {
 /** A native element can't restart a terminated chunked response with a Range
  * request. Preserve its content clock across a single switch to solo HLS. */
 export function useNativeRecovery({
-  itemId, mode, enabled, startSeconds, videoRef, autoPlayRef, playingRef,
+  itemId, mode, enabled, startSeconds, remuxFinalizeTick, videoRef, autoPlayRef, playingRef,
   pendingSeekRef, positionRef, dispatch, switchToHls,
 }: RecoveryParams) {
   const cache = useQueryClient();
-  const deferred = useRef<number | null>(null);
-  const attempt = useRef<symbol | null>(null);
+  // Identity belongs to one failed attachment. Seeks update its target;
+  // replacing the attachment or pausing retires the pending request.
+  const failure = useRef<NativeFailure | null>(null);
+  const retire = useCallback(() => {
+    const previous = failure.current;
+    failure.current = null;
+    if (previous?.phase === "checking") {
+      void cache.cancelQueries({ queryKey: playerKeys.recoveryAccess(itemId), exact: true });
+    }
+  }, [cache, itemId]);
 
-  useEffect(() => () => {
-    deferred.current = null;
-    attempt.current = null;
-  }, [itemId, mode, enabled, startSeconds]);
+  useLayoutEffect(() => retire, [retire, mode, enabled, startSeconds, remuxFinalizeTick]);
 
   const contentPosition = useCallback(() => {
-    const time = pendingSeekRef.current ?? (videoRef.current?.currentTime || positionRef.current);
+    const time = pendingSeekRef.current ?? videoRef.current?.currentTime ?? positionRef.current;
     return Math.max(0, time + (mode === "remux" ? startSeconds ?? 0 : 0));
   }, [mode, startSeconds, videoRef, pendingSeekRef, positionRef]);
 
   const recover = useCallback((position: number) => {
-    if (attempt.current) return;
-    const request = Symbol();
-    attempt.current = request;
+    if (failure.current?.phase === "checking") return;
+    const request: NativeFailure = { position, phase: "checking" };
+    failure.current = request;
     dispatch({ type: "waiting" });
     // MediaError hides HTTP status. Check current access before allocating
     // an encoder; the HLS endpoint independently enforces the same grant.
     void cache.fetchQuery({
-      queryKey: itemKeys.detail(itemId),
+      queryKey: playerKeys.recoveryAccess(itemId),
+      gcTime: 0,
       staleTime: 0,
       retry: false,
-      queryFn: async ({ signal }) => assertOk(await client.items.getById.get(itemId, { cache: "no-store", signal })),
+      queryFn: async ({ signal }) => {
+        assertOk(await client.items.getById.get(itemId, { cache: "no-store", signal }));
+        return true;
+      },
     }).then(() => {
-      if (attempt.current === request) switchToHls(position);
+      if (failure.current === request) switchToHls(request.position);
     }, () => {
-      if (attempt.current === request) dispatch({ type: "error", message: strings.player.streamError });
+      if (failure.current !== request) return;
+      failure.current = { position: request.position, phase: "failed" };
+      dispatch({ type: "error", message: strings.player.streamError });
     });
   }, [cache, dispatch, itemId, switchToHls]);
 
@@ -65,10 +82,10 @@ export function useNativeRecovery({
     const video = videoRef.current;
     if (!enabled || !video?.error || video.error.code === 1 ||
         (mode !== "direct" && mode !== "remux") || startSeconds === null) return false;
-    if (attempt.current || deferred.current !== null) return true;
+    if (failure.current) return true;
     const position = contentPosition();
     if (!playingRef.current && !autoPlayRef.current && video.paused) {
-      deferred.current = position;
+      failure.current = { position, phase: "paused" };
       dispatch({ type: "ready" });
     } else {
       recover(position);
@@ -76,17 +93,41 @@ export function useNativeRecovery({
     return true;
   }, [enabled, mode, startSeconds, videoRef, playingRef, autoPlayRef, contentPosition, recover, dispatch]);
 
-  const resumeFailedSource = useCallback(() => {
-    if (deferred.current === null) return false;
-    const position = deferred.current;
-    deferred.current = null;
-    recover(position);
+  const toggleFailedSource = useCallback(() => {
+    const current = failure.current;
+    if (!current) return false;
+    if (current.phase === "checking") {
+      retire();
+      failure.current = { position: current.position, phase: "paused" };
+      autoPlayRef.current = false;
+      videoRef.current?.pause();
+      dispatch({ type: "pause" });
+      dispatch({ type: "ready" });
+    } else if (current.phase === "paused") {
+      recover(current.position);
+    }
     return true;
-  }, [recover]);
+  }, [retire, autoPlayRef, videoRef, dispatch, recover]);
+
+  const recoveryPosition = useCallback(() => failure.current?.position, []);
+  const finalizeFailedSource = useCallback(() => {
+    const current = failure.current;
+    if (!current) return null;
+    retire();
+    if (current.phase === "failed") dispatch({ type: "dismissError" });
+    return { position: current.position, play: current.phase === "checking" };
+  }, [dispatch, retire]);
+  const seekFailedSource = useCallback((target: number) => {
+    if (!failure.current) return false;
+    failure.current.position = target;
+    dispatch({ type: "position", position: target });
+    return true;
+  }, [dispatch]);
 
   const retryNativeSource = useCallback(() => {
-    switchToHls(contentPosition());
-  }, [switchToHls, contentPosition]);
+    if (failure.current) recover(failure.current.position);
+    else switchToHls(contentPosition());
+  }, [recover, switchToHls, contentPosition]);
 
-  return { onNativeError, resumeFailedSource, retryNativeSource };
+  return { onNativeError, toggleFailedSource, retryNativeSource, recoveryPosition, seekFailedSource, finalizeFailedSource };
 }

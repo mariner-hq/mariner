@@ -763,6 +763,23 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     }
   }, [partyActive, party.durationSeconds, hlsSession, technicalInfo]);
 
+  const switchToHls = useCallback((target: number) => {
+    // The failed source's media clock becomes the new content anchor.
+    // Clear the relative position before the next pause/persistence tick.
+    positionRef.current = 0;
+    pendingSeekRef.current = null;
+    autoPlayRef.current = true;
+    dispatch({ type: "position", position: target });
+    setStartSeconds(target);
+    setPlayback({ mode: "hls", reason: "playback_error" });
+  }, []);
+  const {
+    onNativeError, toggleFailedSource, retryNativeSource, recoveryPosition, seekFailedSource, finalizeFailedSource,
+  } = useNativeRecovery({
+    itemId: activeItemId, mode, enabled: !partyActive && !musicQueue,
+    startSeconds, remuxFinalizeTick, videoRef, autoPlayRef, playingRef, pendingSeekRef, positionRef, dispatch, switchToHls,
+  });
+
   /* A growing remux plays immediately; once the job finishes the server flips
      the URL to Range serving and the src re-points at the finalized file. */
   useRemuxFinalizePoll({
@@ -774,8 +791,16 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       setRemuxFinalized(true);
       if (!wasGrowing) return; // cache-hit: the src is already the finalized file
       // The swap reloads the src: park position and playing state so onCanPlay restores both.
-      pendingSeekRef.current = positionRef.current;
-      autoPlayRef.current = playingRef.current;
+      const recovery = finalizeFailedSource();
+      const anchor = startSeconds ?? 0;
+      // The finalized file cannot seek behind its anchor. Reopen there if
+      // the viewer sought backwards while the growing source was unavailable.
+      if (recovery && recovery.position < anchor) {
+        setRemuxFinalized(false);
+        setStartSeconds(recovery.position);
+      }
+      pendingSeekRef.current = recovery ? Math.max(0, recovery.position - anchor) : positionRef.current;
+      autoPlayRef.current = recovery?.play ?? playingRef.current;
       setRemuxFinalizeTick((tick) => tick + 1);
     },
   });
@@ -856,21 +881,6 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     }
   }, [navigate, musicQueue, stepMusic]);
 
-  const switchToHls = useCallback((target: number) => {
-    // The failed source's media clock becomes the new content anchor.
-    // Clear the relative position before the next pause/persistence tick.
-    positionRef.current = 0;
-    pendingSeekRef.current = null;
-    autoPlayRef.current = true;
-    dispatch({ type: "position", position: target });
-    setStartSeconds(target);
-    setPlayback({ mode: "hls", reason: "playback_error" });
-  }, []);
-  const { onNativeError, resumeFailedSource, retryNativeSource } = useNativeRecovery({
-    itemId: activeItemId, mode, enabled: !partyActive && !musicQueue,
-    startSeconds, videoRef, autoPlayRef, playingRef, pendingSeekRef, positionRef, dispatch, switchToHls,
-  });
-
   useVideoEvents({
     onNativeError,
     onPlaybackStart: savePosition.begin,
@@ -912,6 +922,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   }, [dispatch]);
 
   const { togglePlay: toggleMedia, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
+    recoveryPosition,
+    seekFailedSource,
     videoRef,
     stageRef,
     liveRef,
@@ -1029,7 +1041,9 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       // Capture the previous viewing before marking a restart, so even a
       // fenced writer can carry replay intent through late discovery.
       savePosition.resume();
-      if (resumeFailedSource()) return;
+    }
+    if (toggleFailedSource()) return;
+    if (video?.paused) {
       // Replaying the element alone would repeat only the old window's tail.
       // Let the new source start playback once it is ready.
       if (video.ended && liveRef.current.startSeconds > 0) {
@@ -1043,7 +1057,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       }
     }
     toggleMedia();
-  }, [savePosition, seekExact, toggleMedia, resumeFailedSource]);
+  }, [savePosition, seekExact, toggleMedia, toggleFailedSource]);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
   const seekAction = partyActive ? partySeek : seek;
   const seekExactAction = partyActive ? partySeek : seekExact;
