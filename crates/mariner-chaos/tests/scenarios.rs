@@ -42,6 +42,12 @@ async fn db_write_burst_backpressure() {
 
 #[ignore = "chaos harness (manual/scheduled): bash scripts/chaos.sh"]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_reader_lifecycle() {
+    scenarios::direct_reader::run().await.expect(HINT);
+}
+
+#[ignore = "chaos harness (manual/scheduled): bash scripts/chaos.sh"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn twenty_disconnects_no_leak() {
     scenarios::disconnect_burst::run().await.expect(HINT);
 }

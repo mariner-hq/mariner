@@ -1,10 +1,10 @@
 import { createRoute } from "@tanstack/react-router";
-import { lazyPage } from "@/lib/lazy";
+import { PlayerPage } from "@/features/player/PlayerPage";
 import { authGuardRoute } from "./layout.routes";
 
 // Video player — full-bleed, outside the app shell.
-// Lazy-loaded: the player is a big, rarely-opened chunk.
-const PlayerPage = lazyPage(() => import("@/features/player/PlayerPage").then((m) => ({ default: m.PlayerPage })));
+// Mount the route coordinator without a Suspense transition. The playback
+// engine still imports hls.js only when the selected source needs it.
 
 /** Player search params. `party` = watch-together mode: the player attaches to
  *  the party's shared HLS session instead of minting its own. */

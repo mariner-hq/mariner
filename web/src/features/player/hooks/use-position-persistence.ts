@@ -8,6 +8,7 @@ import type { LiveState } from "@/features/player/lib/player-utils";
 import { itemKeys } from "@/lib/query-keys";
 
 interface PositionPersistenceParams {
+  recoveryTarget?: RefObject<number | null>;
   videoRef: RefObject<HTMLVideoElement | null>;
   liveRef: RefObject<LiveState>;
   positionRef: RefObject<number>;
@@ -27,6 +28,7 @@ interface PositionPersistenceParams {
 /** Position persistence: the 10s tick, pause/ended, unmount and pagehide saves.
  *  Values come from refs so the latest position survives a mid-frame unmount. */
 export function usePositionPersistence({
+  recoveryTarget,
   videoRef,
   liveRef,
   positionRef,
@@ -45,12 +47,12 @@ export function usePositionPersistence({
   const persistNow = useCallback(() => {
     if (!enabled) return;
     const { itemId, totalDuration, startSeconds } = liveRef.current;
-    const pos = (videoRef.current?.currentTime ?? positionRef.current) + startSeconds;
+    const pos = recoveryTarget?.current ?? ((videoRef.current?.currentTime ?? positionRef.current) + startSeconds);
     if (itemId.length > 0 && pos > 0 && totalDuration > 0) {
       savePosition.mutate({ positionSeconds: pos, durationSeconds: totalDuration });
     }
     void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
-  }, [enabled, queryClient, liveRef, positionRef, videoRef, savePosition]);
+  }, [enabled, queryClient, liveRef, positionRef, videoRef, savePosition, recoveryTarget]);
 
   /* ---- Persist + end the session on pagehide. React cleanup does not run on
      tab close, so direct mode would lose its final position (`endSession` is a
@@ -69,29 +71,30 @@ export function usePositionPersistence({
     if (!enabled || !playing || totalDurationRef.current <= 0) return;
     const interval = setInterval(() => {
       savePosition.mutate({
-        positionSeconds: positionRef.current + liveRef.current.startSeconds,
+        positionSeconds: recoveryTarget?.current ?? (positionRef.current + liveRef.current.startSeconds),
         durationSeconds: totalDurationRef.current,
       });
     }, POSITION_SAVE_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef]);
+  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, recoveryTarget]);
 
   /* ---- Persist on pause / ended. ---- */
   useEffect(() => {
+    const position = recoveryTarget?.current ?? (positionRef.current + liveRef.current.startSeconds);
     if (
       enabled &&
       wasPlayingRef.current &&
       !playing &&
-      positionRef.current + liveRef.current.startSeconds > 0 &&
+      position > 0 &&
       totalDurationRef.current > 0
     ) {
       savePosition.mutate({
-        positionSeconds: positionRef.current + liveRef.current.startSeconds,
+        positionSeconds: position,
         durationSeconds: totalDurationRef.current,
       });
     }
     wasPlayingRef.current = playing;
-  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef]);
+  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef, recoveryTarget]);
 
   /* ---- Persist on real unmount — fire-and-forget, cleanup can't await. ---- */
   const lastWriter = useRef(savePosition);
@@ -107,12 +110,12 @@ export function usePositionPersistence({
     return () => {
       if (!enabled) return;
       const { itemId: id, duration: dur, startSeconds: start } = unmount.current;
-      const pos = (video?.currentTime ?? position.current) + start;
+      const pos = recoveryTarget?.current ?? ((video?.currentTime ?? position.current) + start);
       if (id && pos > 0 && dur > 0) {
         lastWriter.current.mutate({ positionSeconds: pos, durationSeconds: dur });
       }
     };
-  }, [enabled, videoRef, positionRef, unmountRef]);
+  }, [enabled, videoRef, positionRef, unmountRef, recoveryTarget]);
 
   return { persistNow };
 }

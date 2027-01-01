@@ -1963,9 +1963,33 @@ apply; wrong values are rejected at the config/env/settings boundary.
 |-------|------|---------|-------------|
 | `acquire_timeout_seconds` | `u64` | `15` | Bounded wait for a streaming slot before a retryable busy error (`503`); applies to HLS initial slot acquisition, remux, and direct HTTP transcode (HLS resume re-acquire keeps its internal 5 s). Range 1–60; env `MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS` |
 | `startup_timeout_seconds` | `u64` | `10` | Upper bound on waiting for the first output: HLS master playlist/child exit and direct HTTP transcode first stdout byte. Returns immediately once output is ready. Range 1–60; env `MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS` |
-| `producer_stall_timeout_seconds` | `u64` | `300` | Two-signal stall watchdog for live producers (no output progress **and** no child CPU progress); applies to HLS, remux, and direct HTTP transcode. Disabled when no reliable CPU reading exists. Range 30–3600; env `MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS` |
+| `producer_stall_timeout_seconds` | `u64` | `300` | Producer stall requires flat output **and** CPU ticks (disabled without reliable CPU readings). Direct HTTP transcodes independently use this duration for a full response queue to drain one chunk, even without CPU readings. Range 30–3600; env `MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS` |
 | `direct_transcode_max_concurrent` | `usize` | `2` | Maximum concurrent direct HTTP `/stream` transcode sessions (HLS and remux keep their own caps). Range 1–64; env `MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT` |
 | `tonemap_enabled` | `bool` | `true` | Automatically tone-map HDR sources to BT.709 SDR for HLS, direct transcode, and prepared downloads; false keeps the pre-HDR 8-bit behavior and disables HDR output; env `MARINER_STREAMING__TONEMAP_ENABLED` |
+
+**Direct HTTP backpressure.** The pump holds eight data slots and
+reserves a terminal error slot. Only a blocked send starts a consumer deadline;
+each freed slot permits a new send with a fresh allowance. The producer
+watchdog resets its baseline during backpressure. When the deadline expires,
+the pump stops the child under the existing bounded stop policy and releases
+capacity without waiting for another read. Shutdown tracks the pump alongside
+the child watcher. Clients of this continuous response cannot signal an
+intentional pause; a prolonged pause can require a new request.
+
+**Authenticated web startup.** The player route mounts eagerly;
+hls.js loads on demand and consumes the successful readiness response once
+at the original master URL. Native HLS retains URL-based playback. A failed
+direct or remux source can switch once to HLS after rechecking item access,
+at the current content position. A paused viewer triggers recovery on Play.
+The access check has its own short-lived query so a failure leaves the item
+metadata intact. Pause cancels the check, seeks update the recovery target,
+and a finalized remux takes over that target and the viewer's play intent.
+Until HLS attaches, explicit play/pause commands control the pending start
+and progress saves use the absolute recovery target. If a solo start
+completes after the player closes, the tab detaches its reader using the
+returned session ID. Overlapping starts can share a producer, so cleanup
+waits for the newer response before detaching an obsolete ID.
+HLS pause keepalives and party session ownership are unchanged.
 
 **HDR tone mapping (2026-12-19).** `streaming.tonemap_enabled` (default true)
 runs the CPU `zscale`/`tonemap` chain (setparams → linear → `hable` curve →

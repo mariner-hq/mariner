@@ -12,6 +12,7 @@ use mariner_core::TranscodeProfile;
 use crate::ChaosResult;
 
 pub mod db_write_burst;
+pub mod direct_reader;
 pub mod disconnect_burst;
 pub mod fake_ffmpeg_sigkill;
 pub mod shutdown_sigterm;
@@ -56,6 +57,11 @@ pub fn all() -> Vec<Scenario> {
             name: "db_write_burst_backpressure",
             description: "a burst beyond the writer's capacity blocks instead of growing memory",
             run: || Box::pin(db_write_burst::run()),
+        },
+        Scenario {
+            name: "direct_reader_lifecycle",
+            description: "direct transcode capacity returns after stalls, disconnects and shutdown; slow reads finish",
+            run: || Box::pin(direct_reader::run()),
         },
         Scenario {
             name: "twenty_disconnects_no_leak",

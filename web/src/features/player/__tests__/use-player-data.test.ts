@@ -55,6 +55,7 @@ function mockHlsSession(overrides: Partial<HlsSessionResponse> = {}): HlsSession
 }
 
 beforeEach(() => {
+  mocks("streaming.hls.deleteById.delete").mockReset().mockResolvedValue(apiOk(undefined));
   hlsGetMock.mockReset();
   subtitlesGetMock.mockReset();
   trickplayGetMock.mockReset();
@@ -63,11 +64,36 @@ beforeEach(() => {
 });
 
 describe("useHlsSession", () => {
+  it.each(["older", "newer"])("keeps a shared producer when the %s request resolves first", async (first) => {
+    const detach = mocks("streaming.hls.deleteById.delete");
+    let older!: () => void;
+    let newer!: () => void;
+    const oldResponse = new Promise<void>((resolve) => { older = resolve; });
+    const newResponse = new Promise<void>((resolve) => { newer = resolve; });
+    hlsGetMock
+      .mockImplementationOnce(async () => { await oldResponse; return apiOk(mockHlsSession()); })
+      .mockImplementationOnce(async () => { await newResponse; return apiOk(mockHlsSession()); });
+    const { result, rerender, unmount } = renderHook(
+      (start: number) => useHlsSession("item-1", start, "hls"),
+      { initialProps: 90, wrapper: wrapper() },
+    );
+    rerender(91);
+    await waitFor(() => expect(hlsGetMock).toHaveBeenCalledTimes(2));
+    for (const resolve of first === "older" ? [older, newer] : [newer, older]) {
+      await act(async () => { resolve(); });
+      expect(detach).not.toHaveBeenCalled();
+    }
+    await waitFor(() => expect(result.current.query.data?.session_id).toBe("sess-1"));
+    unmount();
+    expect(detach).toHaveBeenCalledOnce();
+    expect(detach).toHaveBeenCalledWith("sess-1", expect.objectContaining({ client_session_id: expect.any(String) }), { keepalive: true });
+  });
+
   it("mints a session with the start offset and the per-tab client id", async () => {
     hlsGetMock.mockResolvedValue(apiOk(mockHlsSession()));
     const { result } = renderHook(() => useHlsSession("item-1", 90, "hls"), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data?.session_id).toBe("sess-1"));
+    await waitFor(() => expect(result.current.query.data?.session_id).toBe("sess-1"));
     expect(hlsGetMock).toHaveBeenCalledWith(
       "item-1",
       expect.objectContaining({ start_seconds: 90, client_session_id: expect.any(String) }),

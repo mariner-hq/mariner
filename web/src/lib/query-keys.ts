@@ -135,6 +135,7 @@ export const partyKeys = {
 };
 
 export const playerKeys = {
+  recoveryAccess: (itemId: string) => ["player", itemId, "recovery-access"] as const,
   /** Stale immediately: sessions expire server-side, so reopening the player must always mint
    *  a fresh one, and a far seek re-mints at the new position (new key). */
   hls: (

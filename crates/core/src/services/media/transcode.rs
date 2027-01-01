@@ -19,7 +19,7 @@ use mariner_media::transcode::{
 };
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
@@ -27,6 +27,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod color;
+mod pump;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -104,16 +105,21 @@ pub struct TranscodeService {
     hdr_codecs: Vec<OutputCodec>,
 }
 
-/// Cancels and aborts the stall watchdog when its lease/stream owner drops.
+/// Cancel polling when the lease drops. Never abort a bounded stop already
+/// in progress: the watchdog may have taken sole ownership of the child.
 struct WatchdogGuard {
     cancel: CancellationToken,
-    handle: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Progress {
+    bytes: AtomicU64,
+    blocked: AtomicBool,
 }
 
 impl Drop for WatchdogGuard {
     fn drop(&mut self) {
         self.cancel.cancel();
-        self.handle.abort();
     }
 }
 
@@ -132,6 +138,11 @@ impl futures_util::Stream for TranscodeByteStream {
     ) -> std::task::Poll<Option<Self::Item>> {
         self.rx.poll_recv(cx)
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Already queued chunks are delivered even if the producer stops.
+        (self.rx.len(), None)
+    }
 }
 
 /// Owns one direct HTTP transcode for its whole lifetime: the child session,
@@ -145,9 +156,11 @@ pub struct TranscodeLease {
     /// Declared first so the watchdog is disarmed before the child is torn down.
     watchdog: WatchdogGuard,
     session: TranscodeSession,
-    permit: OwnedSemaphorePermit,
+    _permit: OwnedSemaphorePermit,
     stdout: Option<tokio::process::ChildStdout>,
-    progress: Arc<AtomicU64>,
+    progress: Arc<Progress>,
+    stall_timeout: Duration,
+    shutdown: Option<ShutdownCoordinator>,
     cause: Arc<std::sync::Mutex<Option<TranscodeError>>>,
     stderr: StderrHandle,
     startup_timeout: Duration,
@@ -200,7 +213,7 @@ impl TranscodeLease {
         let first = match tokio::time::timeout_at(startup_deadline, stdout.read(&mut buf)).await {
             Ok(Ok(0)) => None,
             Ok(Ok(n)) => {
-                self.progress.fetch_add(n as u64, Ordering::Relaxed);
+                self.progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
                 Some(buf[..n].to_vec())
             }
             Ok(Err(e)) => {
@@ -248,7 +261,7 @@ impl TranscodeLease {
             }
         };
 
-        if first.is_none() {
+        let Some(first) = first else {
             self.watchdog.cancel.cancel();
             if let Some(err) = take_cause(&self.cause) {
                 return Err(TranscodeServiceError::Runner(err));
@@ -309,98 +322,8 @@ impl TranscodeLease {
                     return Err(TranscodeServiceError::Runner(TranscodeError::Cancelled));
                 }
             }
-        }
-
-        // Transfer ownership into the pump task; dropping the receiver closes the
-        // channel, which exits the pump, drops the lease, kills the child, and
-        // releases the permit.
-        let TranscodeLease {
-            watchdog,
-            session,
-            permit,
-            stdout: _,
-            progress,
-            cause,
-            stderr,
-            startup_timeout: _,
-            delivered_mode: _,
-        } = self;
-        let control = session.control();
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
-        tokio::spawn(async move {
-            let _lease_parts = (watchdog, session, permit);
-            if let Some(chunk) = first
-                && tx.send(Ok(chunk)).await.is_err()
-            {
-                return;
-            }
-            loop {
-                tokio::select! {
-                    _ = tx.closed() => return,
-                    read = stdout.read(&mut buf) => {
-                        match read {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                progress.fetch_add(n as u64, Ordering::Relaxed);
-                                if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
-                                    return;
-                                }
-                            }
-                            Err(e) => {
-                                tracing::warn!(error = %e, "direct transcode stdout read failed");
-                                let _ = tx.send(Err(std::io::Error::other("transcode stream failed"))).await;
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(err) = take_cause(&cause) {
-                tracing::warn!(error = %err, "direct transcode stalled; closing stream");
-                let _ = tx
-                    .send(Err(std::io::Error::other("transcode stalled")))
-                    .await;
-                return;
-            }
-            let status = tokio::select! {
-                _ = tx.closed() => return,
-                status = control.wait_exit() => status,
-            };
-            if let Some(err) = take_cause(&cause) {
-                tracing::warn!(error = %err, "direct transcode stalled; closing stream");
-                let _ = tx
-                    .send(Err(std::io::Error::other("transcode stalled")))
-                    .await;
-                return;
-            }
-            match status {
-                Some(Ok(s)) if s.success() => {}
-                Some(Ok(s)) => {
-                    let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
-                    let err = TranscodeError::TranscodeFailed {
-                        status: s.to_string(),
-                        stderr: stderr.trim().to_owned(),
-                    };
-                    tracing::warn!(error = %err, "direct transcode exited with error");
-                    let _ = tx
-                        .send(Err(std::io::Error::other("transcode failed")))
-                        .await;
-                }
-                Some(Err(e)) => {
-                    tracing::warn!(error = %e, "direct transcode child wait failed");
-                    let _ = tx
-                        .send(Err(std::io::Error::other("transcode failed")))
-                        .await;
-                }
-                None => {
-                    tracing::warn!("direct transcode child was stopped before exit");
-                    let _ = tx
-                        .send(Err(std::io::Error::other("transcode stopped")))
-                        .await;
-                }
-            }
-        });
-        Ok(TranscodeByteStream { rx })
+        };
+        self.start_pump(stdout, buf, first)
     }
 }
 
@@ -821,7 +744,7 @@ impl TranscodeService {
         delivered_mode: &'static str,
     ) -> Result<TranscodeLease, TranscodeServiceError> {
         let stdout = session.take_stdout().map_err(TranscodeServiceError::from)?;
-        let progress = Arc::new(AtomicU64::new(0));
+        let progress = Arc::new(Progress::default());
         let cause = Arc::new(std::sync::Mutex::new(None));
         let watchdog = self.spawn_stall_watchdog(&session, progress.clone(), cause.clone());
         self.watch_transcode(&session);
@@ -829,9 +752,11 @@ impl TranscodeService {
         Ok(TranscodeLease {
             watchdog,
             session,
-            permit,
+            _permit: permit,
             stdout: Some(stdout),
             progress,
+            stall_timeout: self.stall_timeout,
+            shutdown: self.shutdown.clone(),
             cause,
             stderr,
             startup_timeout: self.startup_timeout,
@@ -842,7 +767,7 @@ impl TranscodeService {
     fn spawn_stall_watchdog(
         &self,
         session: &TranscodeSession,
-        progress: Arc<AtomicU64>,
+        progress: Arc<Progress>,
         cause: Arc<std::sync::Mutex<Option<TranscodeError>>>,
     ) -> WatchdogGuard {
         let timeout = self.stall_timeout;
@@ -851,7 +776,7 @@ impl TranscodeService {
         let control: Arc<TranscodeControl> = session.control();
         let stderr = session.stderr();
         let pid = session.pid();
-        let handle = tokio::spawn(async move {
+        tokio::spawn(async move {
             let Some(pid) = pid else {
                 return;
             };
@@ -862,8 +787,14 @@ impl TranscodeService {
                 tokio::select! {
                     _ = token.cancelled() => return,
                     _ = tick.tick() => {
-                        let bytes = progress.load(Ordering::Relaxed);
+                        // The consumer deadline owns backpressure. A blocked
+                        // write cannot tell us anything about producer health.
+                        if progress.blocked.load(Ordering::Acquire) {
+                            tracker.reset();
+                            continue;
+                        }
                         let cpu = child_cpu_ticks(pid).await;
+                        let bytes = progress.bytes.load(Ordering::Relaxed);
                         if tracker.observe(Instant::now(), bytes, cpu) {
                             // Record the stall before stopping so the stream pump sees
                             // the cause the moment stdout reaches EOF; settle the full
@@ -876,7 +807,7 @@ impl TranscodeService {
                                     stderr: early_stderr.trim().to_owned(),
                                 });
                             let stopped = control.stop(DEFAULT_STOP_POLICY).await;
-                            if let Some(outcome) = stopped
+                            if let Some(ref outcome) = stopped
                                 && !outcome.is_reaped()
                             {
                                 tracing::warn!(
@@ -886,6 +817,8 @@ impl TranscodeService {
                             }
                             let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                             tracing::warn!(
+                                reason = "producer_stall",
+                                outcome = ?stopped,
                                 timeout_s = timeout.as_secs(),
                                 stderr = %stderr,
                                 "direct transcode stalled (no output or CPU progress); stopped"
@@ -896,13 +829,14 @@ impl TranscodeService {
                                 Some(TranscodeError::Stalled {
                                     stderr: stderr.trim().to_owned(),
                                 });
+                            token.cancel();
                             return;
                         }
                     }
                 }
             }
         });
-        WatchdogGuard { cancel, handle }
+        WatchdogGuard { cancel }
     }
 }
 
@@ -1919,6 +1853,64 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
             assert!(gone, "early-EOF child must be reaped");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn blocked_body_releases_capacity_and_reports_failure_after_drain() {
+        use futures_util::StreamExt as _;
+        for shutdown in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let script = write_fake_executable(dir.path(), "full-pipe", "exec yes x");
+            let coordinator = ShutdownCoordinator::new();
+            let runner =
+                mariner_media::transcode::FfmpegRunner::with_executable(script.to_string_lossy());
+            let service = TranscodeService::new(Arc::new(runner))
+                .with_streaming_limits(
+                    1,
+                    Duration::from_secs(5),
+                    Duration::from_secs(2),
+                    if shutdown {
+                        DEFAULT_STALL_TIMEOUT
+                    } else {
+                        Duration::from_millis(250)
+                    },
+                )
+                .with_shutdown(coordinator.clone());
+            let lease = service
+                .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+                .await
+                .unwrap();
+            let progress = lease.progress.clone();
+            let mut stream = lease.start_stream().await.unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !progress.blocked.load(Ordering::Acquire) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("pump must be waiting for the consumer");
+            if shutdown {
+                let report = coordinator.shutdown(Duration::from_secs(4)).await;
+                assert_eq!((report.aborted, report.abandoned), (0, 0));
+                assert_eq!(service.semaphore.available_permits(), 1);
+            } else {
+                let next = service
+                    .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+                    .await
+                    .expect("consumer still connected");
+                drop(next);
+            }
+            let mut errors = 0;
+            while let Some(item) = stream.next().await {
+                if item.is_err() {
+                    errors += 1;
+                } else {
+                    assert_eq!(errors, 0);
+                }
+            }
+            assert_eq!(errors, 1);
         }
     }
 

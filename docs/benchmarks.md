@@ -700,3 +700,49 @@ It verifies savepoint rollback, unchanged generation and a successful
 subsequent playback write. This is a correctness test, not a latency sample.
 
 Reproduce with `cargo test -p mariner-core dense_replacement_inspection -- --ignored --nocapture`.
+
+## Playback startup and backpressure (2027-01-01)
+
+Local observations only. Compare `7ca871d8` with the M7 changes on that base,
+before rebasing onto `b1bcfb13`. Use a production Vite build, debug server on
+loopback, software encoding, and an isolated Chromium session. The fixture
+was a 150 s MKV with 640×360 24 fps HEVC test video and AAC sine audio.
+Restart the server between cycles. Within each cycle, open a fresh document
+for Play at 0 and 45 s, immediately accept Resume, and repeat each against
+the same HLS session. For warm navigation, go back and play again in the
+same document. Start two rooms with two connected ready seats and join two
+already playing rooms per cycle.
+
+Milliseconds from click to `playing`, median (min–max), four cycles per build:
+
+| Start | Before | After |
+|---|---:|---:|
+| Solo, new | 706 (693–839) | 354 (351–356) |
+| Resume, new | 711 (708–717) | 357 (356–365) |
+| Solo, reused | 500 (493–522) | 155 (153–161) |
+| Resume, reused | 493 (491–497) | 154 (148–214) |
+| Warm navigation, reused | 185 (182–195) | 139 (137–140) |
+| Party host | 411 (405–847) | 335 (315–1171) |
+| Live join | 480 (444–506) | 126 (86–129) |
+
+One reused solo capture ended at first frame (156 ms) before `playing` was
+recorded, leaving three after samples for that row. Background frame callbacks
+can skip frames. Restricting presentation timestamps to `presentedFrames = 1`,
+fresh solo measured 349 and 351 ms after (698 ms before). Concurrent builds
+overlapped the last cycle: the two slow host starts spent 1069 and 698 ms
+in the start request. These measurements do not establish tail latency.
+
+Fresh solo HLS creation began at 12 ms after Play (previously 316 ms);
+creation itself took about 235 ms on both builds. First segment response
+started at 341 ms (previously 687 ms). All 36 after captures fetched the
+master once, down from two requests normally and up to four in party mode.
+Entry JS grew from 369.93 to 370.80 kB gzip; the separate 0.30 kB route
+disappeared and lazy hls.js remained 187.09 kB gzip.
+
+With one direct slot and a 1 s injected stall duration the baseline still
+returned Busy after 4.7 s despite child exit. In the [chaos run](chaos.md),
+the next request acquired the slot at 981 ms and the child was observed gone
+at 991 ms, measured from observing the full queue. Disconnect
+and shutdown each admitted a follow-up within 1 ms; a slow reader received
+all 2 MiB. CI checks lifecycle and playback behavior independently of these
+machine-specific numbers.

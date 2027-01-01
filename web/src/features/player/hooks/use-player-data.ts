@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { onlineManager, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
 import { selectChapters } from "@/features/player/lib/chapters";
-import { clientSessionId } from "@/features/player/lib/client-session";
+import { claimHlsReader } from "@/features/player/lib/hls-reader";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { homeKeys, itemKeys, playerKeys } from "@/lib/query-keys";
 import { playbackWriter } from "@/features/player/lib/playback-writer";
@@ -32,34 +32,53 @@ export function useHlsSession(
   /** Explicit HDR/10-bit request (default false = SDR tone-mapped). */
   hdr = false,
 ) {
-  return useQuery({
+  const release = useRef<() => void>(() => {});
+  const endSession = useCallback(() => release.current(), []);
+  const enabled = Boolean(itemId) && startSeconds !== null && mode === "hls" && !partyMode;
+  useLayoutEffect(() => endSession, [endSession, enabled, itemId, startSeconds, subtitleTrackId, hdr]);
+  const query = useQuery({
     queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId, hdr),
-    queryFn: startSeconds === null || partyMode ? skipToken : async () =>
-      assertOk(
-        await client.streaming.items.hls.get(itemId, {
+    queryFn: startSeconds === null || partyMode ? skipToken : async ({ signal }) => {
+      const reader = claimHlsReader();
+      release.current = reader.release;
+      // Cancel query delivery, but let the HTTP response supply the id
+      // needed to detach a reader the server may already have registered.
+      signal.addEventListener("abort", reader.release, { once: true });
+      try {
+        const session = assertOk(await client.streaming.items.hls.get(itemId, {
           playback_sync: true,
           start_seconds: startSeconds,
-          client_session_id: clientSessionId(),
+          client_session_id: reader.clientId,
           ...(subtitleTrackId ? { subtitle_track_id: subtitleTrackId } : {}),
           ...(hdr ? { hdr: true } : {}),
-        }),
-      ),
+        }));
+        reader.accept(session.session_id);
+        return session;
+      } catch (error) {
+        reader.release();
+        throw error;
+      } finally {
+        signal.removeEventListener("abort", reader.release);
+      }
+    },
     // Sessions expire server-side, so reopening the player must re-mint; run only
     // in HLS mode, once the playback mode has been decided.
-    enabled:
-      itemId.length > 0 &&
-      startSeconds !== null &&
-      mode === "hls" &&
-      !partyMode,
+    enabled,
     staleTime: 0,
     ...SESSION_SCOPED,
     // A 503 means another session holds the transcode slot (e.g. a tab at the cap)
     // and frees it when done, so wait it out rather than surfacing the failure
-    // overlay; other errors keep the single retry.
-    retry: (failureCount, error) =>
-      isApiError(error) && error.code === "service_unavailable" ? failureCount < 5 : failureCount < 1,
+    // overlay. Never retry a denied request on the viewer's behalf.
+    retry: (failureCount, error) => {
+      if (isApiError(error)) {
+        if (error.code === "unauthorized" || error.code === "forbidden") return false;
+        if (error.code === "service_unavailable") return failureCount < 5;
+      }
+      return failureCount < 1;
+    },
     retryDelay: (attempt) => 1_000 + attempt * 1_500,
   });
+  return { query, endSession };
 }
 
 export function useSubtitleTracks(itemId: string) {
