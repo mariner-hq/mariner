@@ -799,6 +799,8 @@ export const enStrings = {
     noEpisodes: "No episodes available",
     episodePlaying: "Now playing",
     episodeWatched: "Watched",
+    retryEpisode: (label: string) => `Retry: ${label}`,
+    progressUnavailable: "Watch progress unavailable",
     thisBrowser: "This Browser",
     buffering: "Loading…",
     // Shown while the server transcodes the first segment; the player polls until ready.

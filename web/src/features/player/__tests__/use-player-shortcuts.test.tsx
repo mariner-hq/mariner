@@ -23,6 +23,24 @@ function press(key: string): KeyboardEvent {
 }
 
 describe("usePlayerShortcuts", () => {
+  it("leaves keyboard events inside a drawer to the dialog", () => {
+    const handlers = makeHandlers();
+    renderHook(() => usePlayerShortcuts(handlers, true));
+    const drawer = document.createElement("div");
+    drawer.setAttribute("role", "dialog");
+    document.body.append(drawer);
+    try {
+      for (const key of ["Escape", " ", "ArrowLeft"]) {
+        drawer.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      }
+      expect(handlers.closeOverlays).not.toHaveBeenCalled();
+      expect(handlers.togglePlay).not.toHaveBeenCalled();
+      expect(handlers.seekBy).not.toHaveBeenCalled();
+    } finally {
+      drawer.remove();
+    }
+  });
+
   it("does nothing and never preventDefaults while the player is inactive", () => {
     const handlers = makeHandlers();
     renderHook(() => usePlayerShortcuts(handlers, false));

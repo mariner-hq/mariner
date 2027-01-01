@@ -815,6 +815,8 @@ export const deStrings: LocaleBundle = {
     noEpisodes: "Keine Folgen verfügbar",
     episodePlaying: "Aktuelle Wiedergabe",
     episodeWatched: "Angesehen",
+    retryEpisode: (label: string) => `Erneut versuchen: ${label}`,
+    progressUnavailable: "Wiedergabefortschritt nicht verfügbar",
     thisBrowser: "Dieser Browser",
     buffering: "Wird geladen…",
     startingStream: "Stream wird gestartet…",

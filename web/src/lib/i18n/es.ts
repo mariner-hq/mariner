@@ -811,6 +811,8 @@ export const esStrings: LocaleBundle = {
     noEpisodes: "No hay episodios disponibles",
     episodePlaying: "En reproducción",
     episodeWatched: "Visto",
+    retryEpisode: (label: string) => `Reintentar: ${label}`,
+    progressUnavailable: "Progreso de reproducción no disponible",
     thisBrowser: "Este navegador",
     buffering: "Cargando…",
     startingStream: "Iniciando transmisión…",

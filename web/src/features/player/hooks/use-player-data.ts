@@ -6,11 +6,12 @@ import { client } from "@/lib/client";
 import { selectChapters } from "@/features/player/lib/chapters";
 import { clientSessionId } from "@/features/player/lib/client-session";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
-import { homeKeys, itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
+import { homeKeys, itemKeys, playerKeys } from "@/lib/query-keys";
 import { playbackWriter } from "@/features/player/lib/playback-writer";
 import { useToast } from "@/components/ui/use-toast";
 import { strings } from "@/lib/strings";
-import { useTechnicalInfo } from "@/hooks/use-items";
+import { useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { useEpisodeNeighbour } from "@/features/player/hooks/use-episodes";
 import type { components } from "@/types/api";
 
 /** Per-item data fetches (session, subtitles, trickplay, up-next, playback state);
@@ -127,21 +128,7 @@ export function useMarkers(itemId: string) {
 }
 
 export function useNextUp(itemId: string, enabled = true) {
-  return useQuery({
-    queryKey: playerKeys.nextUp(itemId),
-    queryFn: async () => {
-      try {
-        return assertOk(await client.playback.items.next_up.get(itemId));
-      } catch {
-        // 204 (no next episode) or 404 — the card simply doesn't render.
-        return null;
-      }
-    },
-    // Party mode never queries up-next — a party is single-item with no queue.
-    enabled: itemId.length > 0 && enabled,
-    staleTime: 60_000,
-    ...SESSION_SCOPED,
-  });
+  return useEpisodeNeighbour(itemId, "next", enabled);
 }
 
 let launchSequence = 0;
@@ -300,7 +287,9 @@ export function usePlayerData(
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
   const chapters = useMemo(() => selectChapters(markers ?? null), [markers]);
-  const { data: nextUp, isFetched: nextUpFetched } = useNextUp(activeItemId, !partyMode);
+  const nextQuery = useNextUp(activeItemId, !partyMode);
+  const nextUp = partyMode || nextQuery.isError ? null : nextQuery.data;
+  const nextUpFetched = nextQuery.isFetched;
   // The up-next card's runtime comes from the probe, not the metadata value.
   const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
   const nextUpDurationMinutes =
@@ -311,21 +300,8 @@ export function usePlayerData(
   const { query: launch, writer: savePosition } = usePlaybackLaunch(partyMode ? "" : activeItemId, viewerId);
 
   // The item response carries season_id, never the number — one cached fetch.
-  const seasonId = item?.season_id ?? "";
-  const { data: season } = useQuery({
-    queryKey: showKeys.seasonDetail(seasonId),
-    queryFn: async () => assertOk(await client.shows.seasons.getById.get(seasonId)),
-    enabled: seasonId.length > 0,
-    ...SESSION_SCOPED,
-  });
-
-  const nextUpSeasonId = nextUp?.season_id ?? "";
-  const { data: nextUpSeason } = useQuery({
-    queryKey: showKeys.seasonDetail(nextUpSeasonId),
-    queryFn: async () => assertOk(await client.shows.seasons.getById.get(nextUpSeasonId)),
-    enabled: nextUpSeasonId.length > 0,
-    ...SESSION_SCOPED,
-  });
+  const { data: season } = useSeason(item?.season_id ?? "", SESSION_SCOPED);
+  const { data: nextUpSeason } = useSeason(nextUp?.season_id ?? "", SESSION_SCOPED);
 
   return {
     item,

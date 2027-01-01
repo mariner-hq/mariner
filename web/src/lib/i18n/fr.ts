@@ -815,6 +815,8 @@ export const frStrings: LocaleBundle = {
     noEpisodes: "Aucun épisode disponible",
     episodePlaying: "En cours de lecture",
     episodeWatched: "Vu",
+    retryEpisode: (label: string) => `Réessayer : ${label}`,
+    progressUnavailable: "Progression de lecture indisponible",
     thisBrowser: "Ce navigateur",
     buffering: "Chargement…",
     startingStream: "Démarrage du flux…",

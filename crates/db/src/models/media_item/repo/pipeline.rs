@@ -381,6 +381,7 @@ pub async fn adjacent_episode(
          JOIN tv_seasons ts ON ts.id = mi.season_id \
          WHERE ts.show_id = ?1 \
            AND mi.missing_since IS NULL \
+           AND mi.episode_number IS NOT NULL \
            AND "
                     + $sequence
                     + " LIMIT 1",
@@ -399,8 +400,7 @@ pub async fn adjacent_episode(
              ORDER BY ts.season_number, mi.episode_number"
         ),
         EpisodeDirection::Previous => lookup!(
-            "mi.episode_number IS NOT NULL AND \
-             (ts.season_number < ?2 OR (ts.season_number = ?2 AND mi.episode_number < ?3)) \
+            "(ts.season_number < ?2 OR (ts.season_number = ?2 AND mi.episode_number < ?3)) \
              ORDER BY ts.season_number DESC, mi.episode_number DESC"
         ),
     }

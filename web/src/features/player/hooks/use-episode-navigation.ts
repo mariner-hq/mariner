@@ -1,14 +1,33 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo, useState } from "react";
-import { usePreviousEpisode } from "@/features/player/hooks/use-episodes";
+import { useCallback, useState } from "react";
+import { useEpisodeNeighbour } from "@/features/player/hooks/use-episodes";
 import { usePlayer } from "@/features/player/hooks/use-player";
+import { useSeason } from "@/hooks/use-items";
+
+export type EpisodeAction =
+  | { status: "loading" | "unavailable" }
+  | { status: "ready" | "retry"; run: () => void };
+
+function episodeAction(
+  query: ReturnType<typeof useEpisodeNeighbour>,
+  select: (id: string) => void,
+): EpisodeAction {
+  const { data, isError, isFetching, refetch } = query;
+  if (isError && !isFetching) return { status: "retry", run: () => void refetch() };
+  if (data) return { status: "ready", run: () => select(data.id) };
+  return { status: query.isPending || isFetching ? "loading" : "unavailable" };
+}
 
 /** Both manual choices and Next Up enter the normal route-driven session lifecycle. */
 export function useEpisodeNavigation() {
   const navigate = useNavigate();
-  const { item, season, party, nextUp, state, actions: { poke } } = usePlayer();
+  const { item, party, nextUp, state, actions: { poke } } = usePlayer();
   const episodeId = !party?.active && item?.season_id && item.episode_number != null ? item.id : "";
-  const { data: previous } = usePreviousEpisode(episodeId);
+  const previous = useEpisodeNeighbour(episodeId, "previous");
+  // Observe the provider's existing request, including its retry state.
+  const next = useEpisodeNeighbour(episodeId, "next", false);
+  const seasonQuery = useSeason(item?.season_id ?? "", { enabled: false });
+  const season = seasonQuery.data;
   const [drawerItem, setDrawerItem] = useState<string | null>(null);
 
   // An ended episode hands focus to Next Up. Dismissing the countdown
@@ -31,12 +50,17 @@ export function useEpisodeNavigation() {
     if (nextUp?.id) select(nextUp.id);
   }, [nextUp, select]);
 
-  const controls = useMemo(() => episodeId && season ? {
-    previous: previous ? () => select(previous.id) : undefined,
-    next: nextUp ? playNext : undefined,
-    open: () => setDrawerItem(episodeId),
+  const browser: EpisodeAction = season
+    ? { status: "ready", run: () => setDrawerItem(episodeId) }
+    : seasonQuery.isError && !seasonQuery.isFetching
+      ? { status: "retry", run: () => void seasonQuery.refetch() }
+      : { status: "loading" };
+  const controls = episodeId ? {
+    previous: episodeAction(previous, select),
+    next: episodeAction(next, select),
+    browser,
     expanded: drawerOpen,
-  } : undefined, [episodeId, season, previous, nextUp, playNext, select, drawerOpen]);
+  } : undefined;
 
   const drawer = drawerOpen && season ? {
     currentId: episodeId,

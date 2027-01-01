@@ -33,11 +33,12 @@ export function useShow(id: string) {
   });
 }
 
-export function useSeason(id: string) {
+export function useSeason(id: string, options: { enabled?: boolean; refetchOnWindowFocus?: boolean } = {}) {
   return useQuery({
     queryKey: showKeys.seasonDetail(id),
     queryFn: async () => assertOk(await client.shows.seasons.getById.get(id)),
-    enabled: id.length > 0,
+    ...options,
+    enabled: id.length > 0 && options.enabled !== false,
   });
 }
 

@@ -781,6 +781,8 @@ export const ptStrings: LocaleBundle = {
     noEpisodes: "Nenhum episódio disponível",
     episodePlaying: "Em reprodução",
     episodeWatched: "Assistido",
+    retryEpisode: (label: string) => `Tentar novamente: ${label}`,
+    progressUnavailable: "Progresso de reprodução indisponível",
     thisBrowser: "Este navegador",
     buffering: "Carregando…",
     startingStream: "Iniciando transmissão…",

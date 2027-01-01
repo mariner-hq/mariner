@@ -841,6 +841,8 @@ export const arStrings: LocaleBundle = {
     noEpisodes: "لا توجد حلقات متاحة",
     episodePlaying: "قيد التشغيل",
     episodeWatched: "تمت المشاهدة",
+    retryEpisode: (label: string) => `إعادة المحاولة: ${label}`,
+    progressUnavailable: "تقدّم المشاهدة غير متاح",
     thisBrowser: "هذا المتصفح",
     buffering: "جارٍ التحميل…",
     startingStream: "جارٍ بدء البث…",

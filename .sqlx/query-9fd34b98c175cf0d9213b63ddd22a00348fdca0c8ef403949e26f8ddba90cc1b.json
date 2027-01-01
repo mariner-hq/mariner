@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT mi.id AS \"id!: ItemId\", mi.library_id AS \"library_id!: LibraryId\", mi.path AS \"path!: String\", mi.size AS \"size!: i64\", mi.mtime AS \"mtime!: i64\", mi.missing_since AS \"missing_since?: i64\", mi.season_id AS \"season_id?: SeasonId\", mi.episode_number AS \"episode_number?: i64\", mi.album_id AS \"album_id?: AlbumId\", mi.track_number AS \"track_number?: i64\", mi.created_at AS \"created_at!: i64\", mi.updated_at AS \"updated_at!: i64\" FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id WHERE ts.show_id = ?1 AND mi.missing_since IS NULL AND (ts.season_number > ?2 OR (ts.season_number = ?2 AND mi.episode_number > ?3)) ORDER BY ts.season_number, mi.episode_number LIMIT 1",
+  "query": "SELECT mi.id AS \"id!: ItemId\", mi.library_id AS \"library_id!: LibraryId\", mi.path AS \"path!: String\", mi.size AS \"size!: i64\", mi.mtime AS \"mtime!: i64\", mi.missing_since AS \"missing_since?: i64\", mi.season_id AS \"season_id?: SeasonId\", mi.episode_number AS \"episode_number?: i64\", mi.album_id AS \"album_id?: AlbumId\", mi.track_number AS \"track_number?: i64\", mi.created_at AS \"created_at!: i64\", mi.updated_at AS \"updated_at!: i64\" FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id WHERE ts.show_id = ?1 AND mi.missing_since IS NULL AND mi.episode_number IS NOT NULL AND (ts.season_number > ?2 OR (ts.season_number = ?2 AND mi.episode_number > ?3)) ORDER BY ts.season_number, mi.episode_number LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -154,5 +154,5 @@
       false
     ]
   },
-  "hash": "a187efd09ebb66d7c0d8366f02c3ad9d1b173af5cc4befe49cf90e870d933e02"
+  "hash": "9fd34b98c175cf0d9213b63ddd22a00348fdca0c8ef403949e26f8ddba90cc1b"
 }

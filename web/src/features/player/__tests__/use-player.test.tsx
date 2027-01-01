@@ -285,7 +285,7 @@ function setupApi() {
   });
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
-  api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
+  api("playback.items.next_up.get").mockResolvedValue({ response: new Response(null, { status: 204 }) });
   api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot() });
   api("playback.items.playback_sync.put").mockResolvedValue({ data: undefined, error: undefined });
   return api;
@@ -343,7 +343,7 @@ describe("PlayerProvider", () => {
     );
     expect(api("subtitles.items.subtitles.get")).toHaveBeenCalledWith("item-1");
     expect(api("items.trickplay.get")).toHaveBeenCalledWith("item-1");
-    expect(api("playback.items.next_up.get")).toHaveBeenCalledWith("item-1");
+    expect(api("playback.items.next_up.get")).toHaveBeenCalledWith("item-1", { signal: expect.any(AbortSignal) });
     expect(api("playback.items.playback_sync.post")).toHaveBeenCalledWith("item-1");
     expect(resultRef.current?.sessionStart).toBe(0);
     expect(resultRef.current?.subtitleTracks).toHaveLength(1);

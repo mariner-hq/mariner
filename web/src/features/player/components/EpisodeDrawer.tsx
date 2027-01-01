@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Film } from "lucide-react";
 import { PlayerDrawer } from "@/features/player/components/PlayerDrawer";
 import { useEpisodeProgress, useEpisodes, useEpisodeSeasons } from "@/features/player/hooks/use-episodes";
@@ -14,15 +14,55 @@ interface Selection {
   onSelect: (id: string) => void;
 }
 
+function isPlayable(item: Page["items"][number]) {
+  return item.missing_since == null && item.episode_number != null;
+}
+
+/** Keep the same button focused while a retry clears the query's error state. */
+function DrawerRetry({ query, label, target }: {
+  query: { isError: boolean; refetch: () => Promise<{ isSuccess: boolean }> };
+  label: string;
+  target: () => HTMLElement | null;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  if (!query.isError && !retrying) return null;
+  return (
+    <button type="button" className="w-full p-2 text-label-md" aria-busy={retrying} aria-disabled={retrying}
+      onClick={event => {
+        if (retrying) return;
+        const button = event.currentTarget;
+        setRetrying(true);
+        void query.refetch().then(result => {
+          if (result.isSuccess && document.activeElement === button) target()?.focus();
+          setRetrying(false);
+        });
+      }}>
+      {retrying ? strings.common.loading : `${label} · ${strings.player.retry}`}
+    </button>
+  );
+}
+
 function EpisodeRows({ page, season, currentId, onSelect }: Selection & { page: Page; season: Season }) {
-  const rows = page.items.filter(item => item.missing_since == null && item.episode_number != null);
-  const progress = useEpisodeProgress(rows.map(item => item.id));
+  const rows = page.items.filter(isPlayable);
+  const group = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (seen || !group.current) return;
+    // Finding a late episode walks catalog pages. Only fetch watch history
+    // for a page when it enters the drawer's viewport.
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setSeen(true);
+    });
+    observer.observe(group.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  const progress = useEpisodeProgress(seen ? rows.map(item => item.id) : []);
   const playing = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     playing.current?.scrollIntoView({ block: "center" });
   }, [currentId]);
 
-  return rows.map(item => {
+  const buttons = rows.map(item => {
     const active = item.id === currentId;
     const state = progress.data?.get(item.id);
     const image = item.backdrop_url ?? item.poster_url ?? season.poster_url;
@@ -30,6 +70,7 @@ function EpisodeRows({ page, season, currentId, onSelect }: Selection & { page: 
     return (
       <button
         key={item.id}
+        data-episode
         ref={active ? playing : undefined}
         type="button"
         aria-current={active || undefined}
@@ -59,28 +100,49 @@ function EpisodeRows({ page, season, currentId, onSelect }: Selection & { page: 
       </button>
     );
   });
+  return (
+    <div ref={group}>
+      <DrawerRetry query={progress} label={strings.player.progressUnavailable}
+        target={() => group.current?.querySelector<HTMLButtonElement>("[data-episode]") ?? null} />
+      {buttons}
+    </div>
+  );
 }
 
 function EpisodeList({ season, currentId, onSelect }: Selection & { season: Season }) {
   const episodes = useEpisodes(season.id, currentId);
   const pages = episodes.data?.pages;
+  const list = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<number | null>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const index = pendingFocus.current;
+    if (index === null || episodes.isFetching) return;
+    pendingFocus.current = null;
+    if (document.activeElement !== more.current && document.activeElement !== document.body) return;
+    const target = list.current?.querySelectorAll<HTMLButtonElement>("[data-episode]")[index];
+    (target ?? more.current ?? list.current)?.focus();
+  }, [pages, episodes.isFetching]);
+
+  function load() {
+    if (episodes.isFetching) return;
+    pendingFocus.current = list.current?.querySelectorAll("[data-episode]").length ?? 0;
+    if (episodes.isError && !episodes.isFetchNextPageError) void episodes.refetch();
+    else void episodes.fetchNextPage();
+  }
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+    <div ref={list} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
       {pages?.map(page => (
         <EpisodeRows key={page.offset} page={page} season={season} currentId={currentId} onSelect={onSelect} />
       ))}
-      {episodes.isError ? (
-        <button type="button" className="w-full p-3" onClick={() => {
-          if (episodes.isFetchNextPageError) void episodes.fetchNextPage();
-          else void episodes.refetch();
-        }}>{strings.error.generic} {strings.player.retry}</button>
-      ) : episodes.isPending || episodes.isFetchingNextPage ? (
-        <p role="status">{strings.common.loading}</p>
-      ) : episodes.hasNextPage ? (
-        <button type="button" className="w-full p-3" onClick={() => void episodes.fetchNextPage()}>
-          {strings.library.loadMore}
+      {episodes.isError || episodes.hasNextPage || episodes.isPending ? (
+        <button ref={more} type="button" className="w-full p-3" onClick={load}
+          aria-disabled={episodes.isFetching || episodes.isPending} aria-busy={episodes.isFetching}>
+          {episodes.isPaused ? strings.error.offlineBanner : episodes.isFetching ? strings.common.loading : episodes.isError
+            ? <>{strings.error.generic} {strings.player.retry}</> : strings.library.loadMore}
         </button>
-      ) : !pages?.some(page => page.items.some(item => item.missing_since == null && item.episode_number != null)) && (
+      ) : !pages?.some(page => page.items.some(isPlayable)) && (
         <p role="status">{strings.player.noEpisodes}</p>
       )}
     </div>
@@ -95,21 +157,16 @@ interface EpisodeDrawerProps extends Selection {
 
 export function EpisodeDrawer({ currentSeason, showId, currentId, onSelect, onClose }: EpisodeDrawerProps) {
   const seasons = useEpisodeSeasons(showId);
+  const selector = useRef<HTMLSelectElement>(null);
   const [selected, setSelected] = useState(currentSeason.id);
   const season = seasons.data?.find(s => s.id === selected) ?? currentSeason;
-  useEffect(() => {
-    // Let the drawer's document-level focus trap handle Escape before the
-    // player window shortcuts can exit fullscreen or change playback.
-    const contain = (event: KeyboardEvent) => event.stopPropagation();
-    document.addEventListener("keydown", contain);
-    return () => document.removeEventListener("keydown", contain);
-  }, []);
   return (
     <>
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={onClose}
         className="pointer-events-auto absolute inset-0 z-30 bg-black/20" />
       <PlayerDrawer open onClose={onClose} title={strings.player.episodes}>
         <select
+          ref={selector}
           aria-label={strings.show.seasonsLabel}
           value={season.id}
           onChange={event => setSelected(event.target.value)}
@@ -118,9 +175,7 @@ export function EpisodeDrawer({ currentSeason, showId, currentId, onSelect, onCl
           {(seasons.data?.length ? seasons.data : [currentSeason]).map(s =>
             <option key={s.id} value={s.id}>{strings.show.seasonMeta(s.season_number)}</option>)}
         </select>
-        {seasons.isError && (
-          <button type="button" onClick={() => void seasons.refetch()}>{strings.error.generic} {strings.player.retry}</button>
-        )}
+        <DrawerRetry query={seasons} label={strings.error.generic} target={() => selector.current} />
         <EpisodeList key={season.id} season={season}
           currentId={season.id === currentSeason.id ? currentId : null} onSelect={onSelect} />
       </PlayerDrawer>

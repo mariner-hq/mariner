@@ -1513,6 +1513,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn both_directions_skip_unnumbered_files_and_unavailable_seasons() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone());
+        let (lib, show, first, second) = seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[1]).await;
+        let third = test_support::seed_tv_season(&ctx.handle, &show, 3).await;
+        insert_episode(&ctx.handle, lib.clone(), third.id.clone(), 1, ctx.t).await;
+        for season in [&second, &third.id] {
+            test_support::seed_media_item_with(
+                &ctx.handle,
+                &lib,
+                &format!("/tv/{season}/extra.mkv"),
+                test_support::SeedMediaItemOptions {
+                    season_id: Some(season.clone()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
+        let start = episode_by_number(&ctx.pool, &first, 1).await;
+        let middle = episode_by_number(&ctx.pool, &second, 1).await;
+        let end = episode_by_number(&ctx.pool, &third.id, 1).await;
+        mark_missing(&ctx, &middle).await;
+        let next = service
+            .next_up(ctx.user_id.clone(), start.clone(), true, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.id, end);
+        let previous = service
+            .adjacent_episode(ctx.user_id, end, true, None, EpisodeDirection::Previous)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(previous.id, start);
+    }
+
+    #[tokio::test]
     async fn previous_crosses_seasons_skipping_missing_files() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone());

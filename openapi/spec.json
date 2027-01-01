@@ -6956,6 +6956,16 @@
           "204": {
             "description": "No previous episode"
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Item not found",
             "content": {
@@ -10824,6 +10834,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "presentable_only",
+            "in": "query",
+            "description": "Require a usable metadata title or title override before pagination (default: false)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

@@ -13375,6 +13375,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Item not found */
             404: {
                 headers: {
@@ -16513,6 +16522,8 @@ export interface operations {
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */
                 limit?: number;
+                /** @description Require a usable metadata title or title override before pagination (default: false) */
+                presentable_only?: boolean;
             };
             header?: never;
             path: {

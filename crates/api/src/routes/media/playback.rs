@@ -201,6 +201,7 @@ pub async fn get_next_up(
     responses(
         (status = 200, description = "The previous episode", body = ItemResponse),
         (status = 204, description = "No previous episode"),
+        (status = 401, description = "Authentication required", body = ErrorBody),
         (status = 404, description = "Item not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -937,6 +938,23 @@ mod tests {
             .unwrap();
         let body = body_json(res).await;
         assert!(body.as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn previous_episode_requires_a_session() {
+        let (state, _, _db) = authenticated_test_state().await;
+        let res = router()
+            .with_state(state)
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/items/any/previous-episode")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(body_json(res).await["code"], "unauthorized");
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { EpisodeDrawer } from "@/features/player/components/EpisodeDrawer";
 import { useEpisodeNavigation } from "@/features/player/hooks/use-episode-navigation";
 import { useNavigate } from "@tanstack/react-router";
@@ -144,17 +144,31 @@ export const PlayerShell = memo(function PlayerShell() {
   }, [party?.active, party?.failureMessage, requestPartyLeave, onPartyExit, onClose]);
 
   const { controls: episodeControls, drawer, playNext: handlePlayNext } = useEpisodeNavigation();
-  const showChrome = derived.showChrome || drawer !== null;
   const handleChapterSelect = useCallback(
     (seconds: number) => seekExact(seconds),
     [seekExact],
   );
-  const handleCloseNextUp = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
+  const episodesTrigger = useRef<HTMLButtonElement>(null);
+  const restoreTransport = useRef(false);
+  const handleCloseNextUp = useCallback(() => {
+    restoreTransport.current = true;
+    setNextUpVisible(false);
+  }, [setNextUpVisible]);
 
   /* Autoplay with a zero wait means no card at all — the next episode starts
      the instant this one ends; any non-zero wait keeps the countdown card. */
   const nextUpWait = state.nextUpWait;
   const advanceImmediately = state.autoplayNext && nextUpWait === 0;
+  const showNextUp = !party?.active && state.nextUpVisible && !!nextUp && !advanceImmediately;
+  const showChrome = !showNextUp && (derived.showChrome || drawer !== null);
+  useEffect(() => {
+    if (showNextUp || !restoreTransport.current) return;
+    restoreTransport.current = false;
+    // A closing drawer cannot restore focus to a trigger while its bar is inert.
+    if (document.activeElement === document.body) {
+      episodesTrigger.current?.focus();
+    }
+  }, [showNextUp]);
   useEffect(() => {
     if (!advanceImmediately || !state.nextUpVisible || !nextUp?.id) return;
     handlePlayNext();
@@ -335,6 +349,7 @@ export const PlayerShell = memo(function PlayerShell() {
       >
         <PlayerControls
           episodes={episodeControls}
+          episodesTrigger={episodesTrigger}
           playing={state.playing}
           trickplay={trickplay}
           volume={state.volume}
@@ -370,7 +385,7 @@ export const PlayerShell = memo(function PlayerShell() {
       )}
       {/* Never in party mode: the room is single-item and has no queue, and the
           fetch is disabled there too — this also covers a stale solo cache. */}
-      {!party?.active && state.nextUpVisible && nextUp && !advanceImmediately && (
+      {showNextUp && (
         <NextUpCard
           title={nextUpSeason ? nextUpSeason.show.title : nextUpDisplayName}
           episodeLabel={nextUpEpisodeLabel}
@@ -387,7 +402,7 @@ export const PlayerShell = memo(function PlayerShell() {
         />
       )}
       <SettingsPanel
-        open={state.settingsOpen}
+        open={state.settingsOpen && !showNextUp}
         onClose={closeSettings}
         initialTab={state.settingsTab}
         qualities={qualityLevels}
