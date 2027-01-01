@@ -27,8 +27,10 @@ afterEach(() => {
 
 describe("waitForManifestReady", () => {
   it("returns true immediately when the playlist already exists", async () => {
+    const onManifest = vi.fn();
     pathMock().mockResolvedValue({ data: "#EXTM3U", error: undefined, response: new Response(null, { status: 200 }) });
-    await expect(waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 1_000, pollMs: 50 })).resolves.toBe(true);
+    await expect(waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 1_000, pollMs: 50, onManifest })).resolves.toBe(true);
+    expect(onManifest).toHaveBeenCalledWith("#EXTM3U");
     expect(pathMock()).toHaveBeenCalledTimes(1);
   });
 

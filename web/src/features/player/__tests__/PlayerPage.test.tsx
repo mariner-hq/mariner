@@ -14,6 +14,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { PlayerPage } from "@/features/player/PlayerPage";
+import { playerRoute as authenticatedPlayerRoute } from "@/routes/player.routes";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
@@ -200,6 +201,10 @@ function videoEl(): HTMLVideoElement {
 }
 
 describe("PlayerPage", () => {
+  it("mounts the authenticated coordinator without a lazy route boundary", () => {
+    expect(authenticatedPlayerRoute.options.component).toBe(PlayerPage);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     hlsMockRef.current = null;

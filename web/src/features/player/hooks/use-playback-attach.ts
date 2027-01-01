@@ -7,6 +7,7 @@ import type { components } from "@/types/api";
 import { AUTO_QUALITY_ID, type QualityOption } from "@/features/player/hooks/use-player";
 import { remuxStreamUrl, type PlaybackMode } from "@/features/player/lib/direct-play";
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
+import { readyPlaylistLoader } from "@/features/player/lib/ready-playlist-loader";
 import { hlsRemintTarget, isEvictedFragmentError } from "@/features/player/lib/hls-remint";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import {
@@ -66,7 +67,7 @@ export function usePlaybackAttach({
   setStartSeconds,
   hlsUrl,
   sessionId,
-  summary,
+  summary: sourceSummary,
   tiers,
   manualLevelRef,
   recoveriesRef,
@@ -78,6 +79,8 @@ export function usePlaybackAttach({
   remuxFinalizedRef,
 }: PlaybackAttachParams) {
   const consecutiveRemintAttemptsRef = useRef(0);
+  // Late technical metadata must not restart an already attached party HLS session.
+  const summary = mode === "remux" ? sourceSummary : null;
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
@@ -109,6 +112,7 @@ export function usePlaybackAttach({
     // Aborts the readiness poll on unmount/session change; it may resolve after
     // cleanup and must not touch state or the video element.
     const abort = new AbortController();
+    let master: string | undefined;
     // hls.js is loaded on demand (~185 kB gzip) so only transcoding pages pay for
     // it; the import runs parallel with the manifest poll.
     const hlsModulePromise = import("hls.js").then((m) => m.default);
@@ -134,9 +138,11 @@ export function usePlaybackAttach({
         return;
       }
 
+      if (isDisposed()) return;
       if (Hls.isSupported()) {
         setQualityControllable(true);
         hls = new Hls({
+          ...(master ? { loader: readyPlaylistLoader(Hls.DefaultConfig.loader, hlsUrl, master, abort.signal) } : {}),
           manifestLoadingMaxRetry: 8,
           manifestLoadingRetryDelay: 1000,
           levelLoadingMaxRetry: 4,
@@ -236,7 +242,10 @@ export function usePlaybackAttach({
         abort.abort();
       };
     }
-    void waitForManifestReady(sessionId, "master.m3u8", { signal: abort.signal }).then((ready) => {
+    void waitForManifestReady(sessionId, "master.m3u8", {
+      signal: abort.signal,
+      onManifest: (text) => { master = text; },
+    }).then((ready) => {
       if (isDisposed()) return;
       if (!ready) {
         dispatch({ type: "preparing", preparing: false });

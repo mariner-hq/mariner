@@ -19,7 +19,7 @@ export const MANIFEST_READY_POLL_MS = 250;
 export async function waitForManifestReady(
   sessionId: string,
   path: string,
-  options: { timeoutMs?: number; pollMs?: number; signal?: AbortSignal } = {},
+  options: { timeoutMs?: number; pollMs?: number; signal?: AbortSignal; onManifest?: (text: string) => void } = {},
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? MANIFEST_READY_TIMEOUT_MS;
   const pollMs = options.pollMs ?? MANIFEST_READY_POLL_MS;
@@ -34,7 +34,11 @@ export async function waitForManifestReady(
         signal: options.signal,
         parseAs: "text",
       });
-      if (res.response.ok) return true;
+      if (res.response.ok) {
+        if (options.signal?.aborted) return false;
+        if (typeof res.data === "string") options.onManifest?.(res.data);
+        return true;
+      }
       // Auth failures can't be fixed by polling — give up early (the shared
       // session-expiry middleware also redirects to login).
       const status = res.response.status;
