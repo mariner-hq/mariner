@@ -11,7 +11,7 @@ use crate::routes::dto::{
 use crate::routes::hls::{HlsEndQuery, HlsStartQuery, hls_file_not_found, serve_hls_session_file};
 use crate::routes::images::{api_error, checked_kind, respond};
 use crate::routes::pagination::{PaginationParams, clamp_pagination};
-use crate::routes::stream::{TranscodeQuery, serve_media};
+use crate::routes::stream::{MediaRequest, TranscodeQuery, serve_media};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -341,12 +341,13 @@ pub(crate) async fn guest_stream(
     serve_media(
         &transcode,
         &remux,
-        item_id,
-        meta,
-        range_value,
-        query,
-        method,
-        false,
+        MediaRequest {
+            item_id: &item_id,
+            meta,
+            range_value,
+            method,
+            delivery: query.delivery(true)?,
+        },
     )
     .await
 }

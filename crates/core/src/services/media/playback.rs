@@ -95,8 +95,8 @@ pub struct PlaybackService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
     /// Recent `start_session` mints keyed (user, item). Deduping repeated
-    /// stream GETs keeps a seek from serializing a WriteActor write and
-    /// re-publishing `StreamStarted`; bounded by [`MAX_MINT_ENTRIES`].
+    /// stream GETs avoids a WriteActor write. Successful delivery events
+    /// are tracked separately because sync reads never mint history.
     recent_mints: RecentMints,
 }
 
@@ -106,11 +106,11 @@ type RecentMints = std::sync::Arc<
 >;
 
 /// How long a `start_session` mint dedups repeated GETs for the same item.
-const MINT_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const MINT_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 /// A mint differing from the previous one by more than this counts as a seek.
 const MINT_POSITION_EPSILON: f64 = 10.0;
 /// Upper bound on the dedup map; stale entries are pruned past this.
-const MAX_MINT_ENTRIES: usize = 512;
+pub(super) const MAX_MINT_ENTRIES: usize = 512;
 
 pub(crate) struct PartyCheckpoint<'a> {
     pub launch: &'a crate::PlaybackLaunchId,

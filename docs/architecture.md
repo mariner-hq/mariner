@@ -2071,6 +2071,11 @@ open bodies. Direct and finalized media support ranges; a growing remux can
 restart at a new `start_seconds` anchor. Transcode plans return 422 so the
 client can switch to authenticated HLS with `playback_sync=true`. Keep the
 same authenticated progress writer throughout. Grant reads never write history.
+An accepted GET (200 or 206) emits `stream.started` once per grant, including
+renewals. Ordinary stream GETs deduplicate successful starts by session and
+item for 30 seconds in a bounded in-memory cache. HEAD and failed responses
+do not announce starts. Remux anchors are capped at 315576000 seconds for
+issued URLs, delivery and events. History writes remain independent.
 
 **HDR tone mapping (2026-12-19).** `streaming.tonemap_enabled` (default true)
 runs the CPU `zscale`/`tonemap` chain (setparams → linear → `hable` curve →
