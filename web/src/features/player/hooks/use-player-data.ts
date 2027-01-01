@@ -258,7 +258,7 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
   });
   const initial = query.data;
   const writer = useMemo(() => {
-    if (!initial) return;
+    if (!initial || !key) return;
     const registration = cache.getQueryCache().find({ queryKey: key });
     return playbackWriter(initial, async (body) => {
       const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: outbox.viewerId }, { keepalive: true });

@@ -122,7 +122,8 @@ function EpisodeList({ season, currentId, onSelect }: Selection & { season: Seas
       {episodes.isPending || episodes.locating ? (
         <p role="status">{strings.common.loading}</p>
       ) : episodes.showFooter ? (
-        <LoadMoreButton recovery={episodes.recovery} loading={episodes.isFetching} onLoadMore={episodes.loadMore} />
+        <LoadMoreButton focusSelector="[data-episode]" recovery={episodes.recovery}
+          loading={episodes.isFetching} onLoadMore={episodes.loadMore} />
       ) : !episodes.isError && !episodes.items.some(isPlayable) && (
         <p role="status">{strings.player.noEpisodes}</p>
       )}

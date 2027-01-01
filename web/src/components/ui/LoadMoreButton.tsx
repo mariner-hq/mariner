@@ -9,12 +9,14 @@ export interface LoadMoreButtonProps {
   /** Includes background refreshes, which must not race an append. */
   loading?: boolean;
   recovery?: boolean | "refresh";
+  /** Limit focus transfer to rows when other controls can appear during loading. */
+  focusSelector?: string;
   onLoadMore: () => void;
 }
 
 /** Leave the button in the tab order. Re-observe after each append so a short
  * viewport can fill without requiring an artificial scroll gesture. */
-export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }: LoadMoreButtonProps) {
+export function LoadMoreButton({ loading = false, recovery = false, focusSelector = controls, onLoadMore }: LoadMoreButtonProps) {
   const footer = useRef<HTMLDivElement>(null);
   const before = useRef<Set<Element> | null>(null);
   useLayoutEffect(() => {
@@ -27,11 +29,11 @@ export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }
       // focus from another control, or follow a discarded list across routes.
       queueMicrotask(() => {
         if (!parent.isConnected || document.activeElement !== document.body) return;
-        const candidates = Array.from(parent.querySelectorAll<HTMLElement>(controls));
+        const candidates = Array.from(parent.querySelectorAll<HTMLElement>(focusSelector));
         (candidates.find(element => !previous.has(element)) ?? candidates.at(-1))?.focus();
       });
     };
-  }, []);
+  }, [focusSelector]);
   const manual = recovery || typeof IntersectionObserver === "undefined";
   useEffect(() => {
     const node = footer.current;
@@ -64,7 +66,7 @@ export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }
           if (loading) return;
           const parent = footer.current?.parentElement;
           before.current = parent && event.currentTarget === document.activeElement
-            ? new Set(parent.querySelectorAll(controls)) : null;
+            ? new Set(parent.querySelectorAll(focusSelector)) : null;
           onLoadMore();
         }}
         aria-disabled={loading}

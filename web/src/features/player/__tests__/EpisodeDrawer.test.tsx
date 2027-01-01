@@ -219,11 +219,17 @@ it.each([true, false])("restores season focus only if the retry still owns it (%
   expect(keepFocus ? screen.getByRole("combobox") : close).toHaveFocus();
 });
 
-it("moves keyboard focus to the first newly loaded episode on the final page", async () => {
+it.each([true, false])("focuses the first appended episode on the final page (progress available: %s)", async available => {
   items.mockResolvedValueOnce(apiOk({ offset: 0, total: 0, items: [] }))
     .mockResolvedValueOnce(apiOk({ offset: 0, total: 2, items: [{ id: "one", episode_number: 1 }] }))
     .mockResolvedValueOnce(apiOk({ offset: 1, total: 2, items: [{ id: "two", episode_number: 2, title: "Finale" }] }));
-  progress.mockResolvedValue(apiOk({ items: [] }));
+  if (available) {
+    progress.mockImplementation(({ item_ids }: { item_ids: string[] }) => apiOk({
+      version: 1, items: item_ids.map(media_item_id => ({ media_item_id, snapshot: null })),
+    }));
+  } else {
+    progress.mockRejectedValue(new Error("offline"));
+  }
   open();
   await screen.findByText(strings.player.noEpisodes);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "s2" } });
