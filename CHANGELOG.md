@@ -13,7 +13,7 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
-## [0.6.0]
+## [0.6.0]: 2027-01-01
 
 ### Added
 
@@ -43,7 +43,7 @@ Existing v1 list endpoints keep their array responses. Clients can request bound
 
 To roll back, stop the server, keep the upgraded database separate, restore the pre-upgrade database and configuration together, then start the previous binary. Changes made after the backup will be lost.
 
-## [0.5.0]
+## [0.5.0]: 2026-12-30
 
 ### Added
 

@@ -15,14 +15,28 @@ pub struct PaginationParams {
     pub limit: Option<i64>,
 }
 
-impl PaginationParams {
+/// Paging an embedded collection is opt-in on existing v1 detail endpoints.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EmbeddedPageParams {
+    /// Skip this many rows (default 0). Supplying offset alone requests a page of 20.
+    pub offset: Option<i64>,
+    /// Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100.
+    pub limit: Option<i64>,
+}
+
+impl EmbeddedPageParams {
     /// Existing detail responses embedded every child. Only an explicit
     /// offset or limit opts into a bounded child list.
     pub(crate) fn embedded_window(self) -> PageWindow {
         if self.offset.is_none() && self.limit.is_none() {
             PageWindow::LEGACY_ALL
         } else {
-            self.into()
+            PaginationParams {
+                offset: self.offset,
+                limit: self.limit,
+            }
+            .into()
         }
     }
 }
@@ -51,6 +65,23 @@ impl From<PaginationParams> for PageWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_page_contract_explains_when_limits_apply() {
+        let spec: serde_json::Value =
+            serde_json::from_str(&crate::openapi_json().unwrap()).unwrap();
+        for path in [
+            "/api/v1/artists/{id}",
+            "/api/v1/libraries/{id}/markers-status",
+        ] {
+            let params = spec["paths"][path]["get"]["parameters"].as_array().unwrap();
+            let limit = params.iter().find(|p| p["name"] == "limit").unwrap();
+            let description = limit["description"].as_str().unwrap();
+            for rule in ["all", "offset", "20", "1 to 100"] {
+                assert!(description.contains(rule), "{path}: {description}");
+            }
+        }
+    }
 
     #[test]
     fn page_bounds() {

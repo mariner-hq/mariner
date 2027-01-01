@@ -112,7 +112,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   /* Profile-backed preferences; defaults mirror the registry before the query resolves. */
   const playerPrefs = usePlayerPreferences();
   const { tracks, selected, audioIndex, audioTracks, summary: playbackSummary, choose } =
-    useAudioSelection(activeItemId, technicalInfo, !partyId);
+    useAudioSelection(activeItemId, technicalInfo, !partyId, playback?.reason === "probe_unavailable");
   const {
     subtitle,
     subtitleOffset,
@@ -771,13 +771,13 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   const setAudio = useCallback((id: string) => {
     const next = tracks?.find((track) => String(track.track_index) === id);
-    if (!next || next.track_index === audioIndex || audioIndex === undefined ||
+    if (!next || next.track_index === audioIndex ||
         !playback || !playbackSummary || partyActive || musicQueue || hdrTransitioning) return;
     const nativeSeek = playback.mode === "hls" ? null : pendingSeekRef.current;
     const current = recoveryTarget.current ??
       (nativeSeek ?? videoRef.current?.currentTime ?? positionRef.current) + liveRef.current.startSeconds;
     const wasPlaying = recoveryTarget.current !== null ? autoPlayRef.current : playingRef.current;
-    const replace = (index: number, plan: PlaybackExplanation, target: number, play: boolean) => {
+    const replace = (index: number | undefined, plan: PlaybackExplanation, target: number, play: boolean) => {
       endSessionRef.current();
       autoPlayRef.current = play;
       recoveryTarget.current = target;

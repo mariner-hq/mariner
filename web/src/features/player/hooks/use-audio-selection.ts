@@ -19,12 +19,17 @@ function option(track: Track) {
   return { id: String(track.track_index), label: label || `#${track.track_index}`, channels };
 }
 
-export function useAudioSelection(itemId: string, info: Info | undefined, solo: boolean) {
+export function useAudioSelection(itemId: string, info: Info | undefined, solo: boolean, unmappedFallback: boolean) {
   const tracks = solo && info?.summary?.video_codec && info.audio_tracks.length > 1
     ? info.audio_tracks : undefined;
   const [choice, setChoice] = useState<{ item: string; index: number } | null>(null);
-  const preferred = choice?.item === itemId ? choice.index : info?.preferred_audio_index;
-  const selected = tracks?.find((track) => track.track_index === preferred) ?? info?.audio_tracks[0];
+  // Late metadata can populate the menu, but assigning a track to an already
+  // running fallback would replace its HLS reader at the original anchor.
+  const currentChoice = choice?.item === itemId ? choice.index : undefined;
+  const preferred = currentChoice ?? info?.preferred_audio_index;
+  const selected = unmappedFallback && currentChoice === undefined
+    ? undefined
+    : tracks?.find((track) => track.track_index === preferred) ?? info?.audio_tracks[0];
   const audioIndex = tracks ? selected?.track_index : undefined;
   const audioTracks = useMemo(() => tracks?.map(option) ?? [], [tracks]);
   const summary = useMemo(() => {
@@ -39,7 +44,9 @@ export function useAudioSelection(itemId: string, info: Info | undefined, solo: 
         ? current : { item: itemId, index: audioIndex };
     });
   }, [itemId, audioIndex]);
-  const choose = useCallback((index: number) => setChoice({ item: itemId, index }), [itemId]);
+  const choose = useCallback((index: number | undefined) => {
+    setChoice(index === undefined ? null : { item: itemId, index });
+  }, [itemId]);
   return { tracks, selected, audioIndex, audioTracks, summary, choose };
 }
 

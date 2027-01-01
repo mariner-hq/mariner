@@ -10,7 +10,7 @@ use crate::routes::dto::{
     AnalyzeMarkersRequest, AnalyzeMarkersResponse, FailedMarkerAnalysisDto, MarkerStatusResponse,
     MarkersResponse, UpdateMarkersRequest,
 };
-use crate::routes::pagination::PaginationParams;
+use crate::routes::pagination::EmbeddedPageParams;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -196,9 +196,9 @@ async fn update_markers(
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/{id}/markers-status",
-    params(("id" = String, Path, description = "Library id"), PaginationParams),
+    params(("id" = String, Path, description = "Library id"), EmbeddedPageParams),
     responses(
-        (status = 200, description = "Marker analysis status", body = MarkerStatusResponse),
+        (status = 200, description = "Marker analysis status with all failed seasons unless offset or limit is supplied", body = MarkerStatusResponse),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "Library not found", body = ErrorBody),
@@ -212,7 +212,7 @@ async fn get_markers_status(
     State(analysis): State<Option<MarkerAnalysisService>>,
     auth: AuthUser,
     Path(id): Path<String>,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<EmbeddedPageParams>,
 ) -> Result<Json<MarkerStatusResponse>, ApiError> {
     // Admin-only diagnostic surface, same gate as the analyze trigger.
     require_admin(&auth)?;

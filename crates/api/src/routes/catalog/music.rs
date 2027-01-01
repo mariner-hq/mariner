@@ -9,7 +9,7 @@ use crate::routes::dto::{
     AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse, PageResponse,
     PaginatedItemsResponse,
 };
-use crate::routes::pagination::{PaginationParams, clamp_pagination};
+use crate::routes::pagination::{EmbeddedPageParams, PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -105,7 +105,7 @@ async fn visible_artists(
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}",
-    params(("id" = String, Path, description = "Artist id"), PaginationParams),
+    params(("id" = String, Path, description = "Artist id"), EmbeddedPageParams),
     responses(
         (status = 200, description = "Artist details with albums", body = ArtistDetailResponse),
         (status = 404, description = "Artist not found", body = ErrorBody),
@@ -117,7 +117,7 @@ async fn visible_artists(
 pub async fn get_artist(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<EmbeddedPageParams>,
     Path(id): Path<String>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
     let page = params.embedded_window();

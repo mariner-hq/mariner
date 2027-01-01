@@ -10267,9 +10267,9 @@ export interface operations {
     get_artist: {
         parameters: {
             query?: {
-                /** @description Number of items to skip (default: 0). */
+                /** @description Skip this many rows (default 0). Supplying offset alone requests a page of 20. */
                 offset?: number;
-                /** @description Maximum items to return (default: 20, max: 100). */
+                /** @description Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100. */
                 limit?: number;
             };
             header?: never;
@@ -13635,6 +13635,15 @@ export interface operations {
                     "application/json": components["schemas"]["HlsSessionResponse"];
                 };
             };
+            /** @description Malformed query or both audio_index and audio_track_index supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -15821,9 +15830,9 @@ export interface operations {
     get_markers_status: {
         parameters: {
             query?: {
-                /** @description Number of items to skip (default: 0). */
+                /** @description Skip this many rows (default 0). Supplying offset alone requests a page of 20. */
                 offset?: number;
-                /** @description Maximum items to return (default: 20, max: 100). */
+                /** @description Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100. */
                 limit?: number;
             };
             header?: never;
@@ -15835,7 +15844,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Marker analysis status */
+            /** @description Marker analysis status with all failed seasons unless offset or limit is supplied */
             200: {
                 headers: {
                     [name: string]: unknown;

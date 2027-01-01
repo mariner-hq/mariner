@@ -2328,7 +2328,7 @@
           {
             "name": "offset",
             "in": "query",
-            "description": "Number of items to skip (default: 0).",
+            "description": "Skip this many rows (default 0). Supplying offset alone requests a page of 20.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -2338,7 +2338,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Maximum items to return (default: 20, max: 100).",
+            "description": "Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -6574,6 +6574,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed query or both audio_index and audio_track_index supplied",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -9350,7 +9360,7 @@
           {
             "name": "offset",
             "in": "query",
-            "description": "Number of items to skip (default: 0).",
+            "description": "Skip this many rows (default 0). Supplying offset alone requests a page of 20.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -9360,7 +9370,7 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "Maximum items to return (default: 20, max: 100).",
+            "description": "Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -9370,7 +9380,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Marker analysis status",
+            "description": "Marker analysis status with all failed seasons unless offset or limit is supplied",
             "content": {
               "application/json": {
                 "schema": {

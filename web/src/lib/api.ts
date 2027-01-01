@@ -98,7 +98,7 @@ export function assertSuccess(result: { error?: unknown; response?: Response }):
  * the type system, so this narrows without a non-null assertion.
  */
 export function assertOk<T>(
-  result: { data?: T; error?: ApiErrorBody; response?: Response },
+  result: { data?: T; error?: ApiErrorBody | string; response?: Response },
 ): T {
   assertSuccess(result);
   if (result.data === undefined) {

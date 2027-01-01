@@ -24,6 +24,12 @@ describe("api client", () => {
     expect(isApiError(null)).toBe(false);
   });
 
+  it("assertOk rejects a plain-text HLS query error without exposing server text", () => {
+    const read = () => assertOk({ error: "duplicate field audio_index", response: new Response(null, { status: 400 }) });
+    expect(read).toThrow();
+    expect(read).not.toThrow("duplicate field audio_index");
+  });
+
   it("assertOk returns data when present and no error", () => {
     expect(assertOk({ data: "hello", error: undefined })).toBe("hello");
   });

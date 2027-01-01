@@ -99,6 +99,7 @@ pub(crate) struct HlsEndQuery {
     ),
     responses(
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
+        (status = 400, description = "Malformed query or both audio_index and audio_track_index supplied", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Item not found or file missing"),
         (status = 422, description = "Item restricted, audio index unavailable for this source revision, or source too low-res for any tier", body = crate::error::ErrorBody),
@@ -529,6 +530,22 @@ async fn normalize_hls_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hls_contract_documents_conflicting_audio_parameters() {
+        let spec: serde_json::Value =
+            serde_json::from_str(&crate::openapi_json().unwrap()).unwrap();
+        let response = &spec["paths"]["/api/v1/items/{id}/hls"]["get"]["responses"]["400"];
+        for name in ["audio_index", "audio_track_index"] {
+            assert!(
+                response["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(name)
+            );
+        }
+        assert!(response["content"]["text/plain"].is_object());
+    }
 
     #[test]
     fn tv_and_web_audio_parameters_select_the_same_stream_without_ambiguity() {
