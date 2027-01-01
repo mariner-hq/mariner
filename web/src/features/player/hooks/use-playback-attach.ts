@@ -20,7 +20,9 @@ import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { strings } from "@/lib/strings";
 
 interface PlaybackAttachParams {
+  rollbackAudio?: RefObject<(() => void) | null>;
   recoveryTarget?: RefObject<number | null>;
+  positionRef: RefObject<number>;
   playbackSync: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   hlsRef: RefObject<HlsType | null>;
@@ -59,7 +61,9 @@ interface PlaybackAttachParams {
 /** Attaches the chosen playback mode to the video element, once the resume
  *  choice is made (startSeconds != null) and the mode is decided. */
 export function usePlaybackAttach({
+  rollbackAudio,
   recoveryTarget,
+  positionRef,
   videoRef,
   hlsRef,
   activeItemId,
@@ -88,6 +92,10 @@ export function usePlaybackAttach({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
+    const rollback = rollbackAudio?.current;
+    const acceptAudio = () => {
+      if (rollbackAudio && rollbackAudio.current === rollback) rollbackAudio.current = null;
+    };
 
     if (mode === "direct" || mode === "remux") {
       if (!playbackSync) return;
@@ -97,11 +105,13 @@ export function usePlaybackAttach({
       // same-URL src reassignment may hit the cache.
       dispatch({ type: "preparing", preparing: false });
       setQualityControllable(false);
+      if (rollback) video.addEventListener("canplay", acceptAudio, { once: true });
       video.src =
         mode === "remux"
           ? `${remuxStreamUrl(activeItemId, summary, startSeconds, audioIndex)}&playback_sync=true${remuxFinalizedRef.current ? "&final=1" : ""}`
           : `/api/v1/items/${activeItemId}/stream?playback_sync=true`;
       return () => {
+        video.removeEventListener("canplay", acceptAudio);
         video.removeAttribute("src");
         try {
           video.load();
@@ -236,20 +246,28 @@ export function usePlaybackAttach({
       const recovering = target != null;
       // The server can back off an anchor near the end. Seek within the
       // returned window instead of replaying the backed-off interval.
-      if (target != null && target > windowStartSeconds) {
-        const offset = target - windowStartSeconds;
-        const restore = () => {
-          if (!isDisposed()) video.currentTime = offset;
-        };
-        if (video.readyState >= 1) restore();
-        else video.addEventListener("loadedmetadata", restore, { once: true, signal: abort.signal });
-      }
-      if (recoveryTarget) recoveryTarget.current = null;
-      if (autoPlayRef.current) {
-        void attemptPlay(video)?.catch(() => {
-          if (recovering && !isDisposed() && video.paused) dispatch({ type: "pause" });
-          // Autoplay blocked (or not ready yet) — the play button stays visible.
-        });
+      const offset = target == null ? 0 : Math.max(0, target - windowStartSeconds);
+      const finish = () => {
+        if (isDisposed() || recoveryTarget?.current !== target) return;
+        if (offset > 0) {
+          video.currentTime = offset;
+          positionRef.current = offset;
+        }
+        if (recoveryTarget) recoveryTarget.current = null;
+        acceptAudio();
+        if (autoPlayRef.current) {
+          void attemptPlay(video)?.catch(() => {
+            if (recovering && !isDisposed() && video.paused) dispatch({ type: "pause" });
+          });
+        }
+      };
+      // Keep the content target authoritative through load(), including
+      // pause saves and a second switch before the new source can play.
+      if (rollback || offset > 0) {
+        video.preload = "auto";
+        video.addEventListener("canplay", finish, { once: true, signal: abort.signal });
+      } else {
+        finish();
       }
     };
 
@@ -292,6 +310,8 @@ export function usePlaybackAttach({
     };
   }, [
     activeItemId,
+    rollbackAudio,
+    positionRef,
     recoveryTarget,
     playbackSync,
     mode,

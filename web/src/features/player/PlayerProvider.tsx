@@ -241,7 +241,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     videoError,
     preparingStream,
   } = media;
-  const rollbackAudio = useAudioRollback(activeItemId, videoRef, Boolean(videoError || hlsError));
+  const rollbackAudio = useAudioRollback(activeItemId, Boolean(videoError || hlsError));
 
   /* Seed the volume from the profile preference once it loads, until the user overrides it. */
   useEffect(() => {
@@ -404,7 +404,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       endSessionRef.current();
       setHdrTransitioning(true);
       dispatch({ type: "position", position: capped });
-      pendingSeekRef.current = 0;
+      pendingSeekRef.current = null;
       setHdrRequested(enabled);
       setStartSeconds(capped);
     },
@@ -498,7 +498,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
           autoPlayRef.current = playingRef.current;
           endSessionRef.current();
           dispatch({ type: "position", position: capped });
-          pendingSeekRef.current = 0;
+          pendingSeekRef.current = null;
           setStartSeconds(capped);
         }
       }
@@ -698,8 +698,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     if (musicQueue || playerPrefs.resumeBehaviour === "resume") {
       setResumePosition(null);
       autoPlayRef.current = true;
-      // `0` = anchored-window start (remux/HLS); `null` = no seek — only direct parks a position.
-      pendingSeekRef.current = mode === "direct" ? (position > 0 ? position : null) : 0;
+      pendingSeekRef.current = mode === "remux" ? 0 : mode === "direct" && position > 0 ? position : null;
       setStartSeconds(Math.max(0, position));
       return;
     }
@@ -774,8 +773,9 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     const next = tracks?.find((track) => String(track.track_index) === id);
     if (!next || next.track_index === audioIndex || audioIndex === undefined ||
         !playback || !playbackSummary || partyActive || musicQueue || hdrTransitioning) return;
+    const nativeSeek = playback.mode === "hls" ? null : pendingSeekRef.current;
     const current = recoveryTarget.current ??
-      (pendingSeekRef.current ?? videoRef.current?.currentTime ?? positionRef.current) + liveRef.current.startSeconds;
+      (nativeSeek ?? videoRef.current?.currentTime ?? positionRef.current) + liveRef.current.startSeconds;
     const wasPlaying = recoveryTarget.current !== null ? autoPlayRef.current : playingRef.current;
     const replace = (index: number, plan: PlaybackExplanation, target: number, play: boolean) => {
       endSessionRef.current();
@@ -827,7 +827,9 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   /* Attach playback: direct (native + Range) or HLS (lazy transcode), once the resume choice and mode are decided. */
   usePlaybackAttach({
+    rollbackAudio,
     recoveryTarget,
+    positionRef,
     playbackSync: playbackRevision !== undefined,
     videoRef,
     hlsRef,

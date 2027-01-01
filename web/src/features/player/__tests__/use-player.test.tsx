@@ -517,6 +517,49 @@ describe("PlayerProvider", () => {
     );
   });
 
+  it("switches after HLS resume at the live playhead and applies only the latest near-end seek", async () => {
+    const api = setupApi();
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState) });
+    api("items.technical_info.get").mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 1,
+      audio_tracks: [{ track_index: 1, codec: "aac" }, { track_index: 4, codec: "ac3" }],
+      summary: { container: "matroska", video_codec: "h264", duration_seconds: 2590 },
+    }));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => resultRef.current?.actions.resumeFromPosition(754));
+    await waitForHls(resultRef);
+    fireEvent.canPlay(videoEl());
+    setMediaState(2590, 1834);
+    fireEvent.pause(videoEl());
+    playSpy.mockClear();
+    const starts = api("streaming.items.hls.get");
+    starts.mockImplementation(async () => ({ data: mockHlsSession({ start_seconds: 2580 }) }));
+    const initial = hlsMockRef.current;
+    act(() => resultRef.current?.actions.setAudio("4"));
+    await waitFor(() => expect(starts).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      audio_index: 4, start_seconds: 2588,
+    })));
+    await waitForHls(resultRef);
+    expect(hlsMockRef.current).not.toBe(initial);
+    setMediaState(2590, 0);
+    act(() => resultRef.current?.actions.seek(2586));
+    await waitForHls(resultRef);
+    fireEvent(window, new Event("pagehide"));
+    await waitFor(() => expect(api("playback.items.playback_sync.put")).toHaveBeenCalledWith(
+      "item-1", expect.objectContaining({ position_seconds: 2586 }), { keepalive: true },
+    ));
+    act(() => resultRef.current?.actions.setAudio("1"));
+    await waitFor(() => expect(starts).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      audio_index: 1, start_seconds: 2586,
+    })));
+    await waitForHls(resultRef);
+    fireEvent.canPlay(videoEl());
+    expect(videoEl().currentTime).toBe(6);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+  });
+
   it("switches absolute audio tracks at content time without a new playback launch", async () => {
     const api = setupApi();
     api("items.technical_info.get").mockResolvedValue(apiOk({
@@ -542,6 +585,9 @@ describe("PlayerProvider", () => {
     await waitForHls(resultRef);
     expect(playSpy).not.toHaveBeenCalled();
     expect(resultRef.current?.activeAudio).toBe("1");
+    act(() => resultRef.current?.actions.togglePlay());
+    fireEvent.canPlay(videoEl());
+    expect(playSpy).toHaveBeenCalledOnce();
     expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
   });
 

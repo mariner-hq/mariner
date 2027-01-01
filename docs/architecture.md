@@ -615,7 +615,7 @@ erDiagram
         INTEGER attempt_count "consecutive failures for this source version"
         INTEGER source_mtime "evidence identity"
         INTEGER source_size
-        INTEGER probe_version "bump re-arms failed verdicts"
+        INTEGER probe_version "refreshes old successes and re-arms failures"
         INTEGER checked_at "last attempt / backoff anchor"
         INTEGER created_at
         INTEGER updated_at
@@ -883,8 +883,10 @@ erDiagram
   commentary and visual impairment dispositions. Technical info resolves the
   viewer's `playback.preferred_audio_language` against ordinary tracks, then
   the file default and stream order. The player supplies an absolute
-  `audio_index` for multi-track video; the server validates membership before
-  mapping it. Remux paths add `-a<index>` before `.mp4`, native remux grants
+  `audio_index` when the transport maps a track. The server verifies the
+  index against the successful probe's source size and mtime. The next
+  library scan refreshes old probe versions through the bounded job queue;
+  existing summaries remain readable during refresh. Native remux grants
   bind the selection, and HLS includes the index in producer identity. The
   original URL and cache key remain valid when omitted. Changing tracks
   replaces the transport at content time under the same playback writer.
@@ -1619,9 +1621,9 @@ Key architectural decisions:
 - **Probe decoupling (2026-08-01):** Technical probing moved out of
   `enrich_item`'s success path into `enrich_library`, running for every
   processed item (success, failure, or timeout) outside the per-item timeout.
-  A metadata miss no longer skips the probe. Probe-if-missing: files whose
-  stored probe `updated_at` is ≥ their `mtime` are not re-probed on bulk
-  re-runs. `EnrichmentReport` gains `items_probed` / `probe_failed` /
+  A metadata miss no longer skips the probe. A successful probe is fresh
+  when its version, source size and mtime match and the summary is at least
+  as recent as the file. `EnrichmentReport` gains `items_probed` / `probe_failed` /
   `probe_skipped`. Probing can be disabled entirely via
   `[enrichment].probe_enabled = false`. The probe executable is injectable
   via the `ProbeRunner` trait for tests.
@@ -1972,10 +1974,9 @@ setting) and write the picked device id.
 Stream** cache between direct play and transcode. Sources whose codecs the
 browser can play but whose container it can't (e.g. h264/aac in matroska) are
 stream-copied (`-c copy`, no re-encode) into a fragmented MP4 cached at
-`<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4` (the anchor is part
-of the key: a resume at 42 s and a full play are distinct entries) plus a
-`.done` completion marker. The key is a pure function of the source file and
-playhead, so a changed file gets a fresh remux; the TTL is the second-line
+`<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>[-a<index>].mp4` plus a
+`.done` completion marker. The audio suffix is omitted for legacy requests.
+Source revision, playhead and selected track identify a remux; the TTL is the second-line
 eviction that bounds disk growth (a remuxed fMP4 is ~1× the source size).
 **v2 stream-then-finalize (the agreed contract):** a first play streams the
 GROWING file as a chunked 200 (`Accept-Ranges: none`, seek disabled + "~1
@@ -1984,7 +1985,7 @@ to full Range + real Content-Length (the `.done` marker is the flip, the
 player polls HEAD and re-points `src` at the finalized file, restoring the
 position). `start_seconds` anchors the remux at the playhead (ffmpeg fast
 input seek) so resumes/far-seeks start instantly; a far-seek during growth
-re-anchors (cancels the old job); closing mid-growth keeps the job running
+re-anchors (reclaims abandoned jobs while preserving active readers); closing mid-growth keeps the job running
 for a rewatch cache-hit (hybrid, TTL-bounded). Every later play is an instant
 cache hit. The decision is the core service's (`StreamService::serving_plan`,
  the three-way direct → remux → transcode choice, the growing-vs-complete

@@ -58,6 +58,7 @@ export function SettingField({
 }: SettingFieldProps) {
   const key = setting.key;
   const value = valueString(draft);
+  const region = key === "enrichment.metadata_language" ? value.match(/[-_]([a-z]{2})$/i)?.[1]?.toUpperCase() : undefined;
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
@@ -110,13 +111,13 @@ export function SettingField({
               options={languageOptions}
               value={languageCode(value)}
               placeholder={strings.common.none}
-              onChange={(event) => onDraftChange(event.target.value)}
+              onChange={({ target }) => onDraftChange(target.value && region ? `${target.value}-${region}` : target.value)}
             />
             <Select
               aria-label={`${label}: ${strings.browse.filterCountry}`}
               disabled={!value}
               options={countryOptions}
-              value={value.match(/[-_]([a-z]{2})$/i)?.[1]?.toUpperCase() ?? ""}
+              value={region ?? ""}
               placeholder={strings.common.none}
               onChange={(event) => onDraftChange([languageCode(value), event.target.value].filter(Boolean).join("-"))}
             />

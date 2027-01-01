@@ -236,6 +236,55 @@ async fn anonymous_preflight_is_limited_to_native_media() {
 
 struct AnchorRunner(tokio::sync::mpsc::UnboundedSender<f64>);
 
+struct AudioRunner;
+
+#[async_trait::async_trait]
+impl mariner_core::services::RemuxRunner for AudioRunner {
+    async fn remux(
+        &self,
+        _: &std::path::Path,
+        _: &std::path::Path,
+        _: f64,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<(), mariner_core::services::RemuxRunError> {
+        panic!("selected stream lost its audio map")
+    }
+
+    async fn remux_audio(
+        &self,
+        _: &std::path::Path,
+        output: &std::path::Path,
+        _: f64,
+        index: Option<i64>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<(), mariner_core::services::RemuxRunError> {
+        tokio::fs::write(output, index.unwrap().to_be_bytes())
+            .await
+            .unwrap();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn native_grant_preserves_alternate_audio_on_range_and_rejects_replaced_source() {
+    let db = test_support::test_db().await;
+    let (state, item, token, _cache, dir) =
+        remux_test_state_with_runner(&db, &[9; 1024], std::sync::Arc::new(AudioRunner)).await;
+    let app = crate::create_router(state, vec![]);
+    let (url, _) = mint(&app, &item, &token,
+        r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","audio_index":7}"#).await;
+    let first = send(&app, Request::get(&url), "").await;
+    assert_eq!(
+        to_bytes(first.into_body(), 8).await.unwrap().as_ref(),
+        &7_i64.to_be_bytes()
+    );
+    let range = send(&app, Request::get(&url).header(RANGE, "bytes=7-"), "").await;
+    assert_eq!(range.status(), 206);
+    assert_eq!(to_bytes(range.into_body(), 1).await.unwrap().as_ref(), &[7]);
+    std::fs::write(dir.path().join("movie.mkv"), b"replacement").unwrap();
+    assert_eq!(send(&app, Request::head(&url), "").await.status(), 422);
+}
+
 #[async_trait::async_trait]
 impl mariner_core::services::RemuxRunner for AnchorRunner {
     async fn remux(

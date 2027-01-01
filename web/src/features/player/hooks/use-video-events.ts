@@ -134,6 +134,7 @@ export function useVideoEvents({
       if (modeRef.current === "direct" || modeRef.current === "remux") {
         if (pendingSeekRef.current != null) {
           video.currentTime = pendingSeekRef.current;
+          positionRef.current = pendingSeekRef.current;
           if (recoveryTarget) recoveryTarget.current = null;
           pendingSeekRef.current = null;
         }

@@ -113,7 +113,7 @@ impl TranscodeQuery {
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Item not found or file missing"),
         (status = 416, description = "Range not satisfiable"),
-        (status = 422, description = "Item not viewable due to content restriction"),
+        (status = 422, description = "Item restricted, audio index unavailable for this source revision, or target container or audio codec missing for audio selection", body = crate::error::ErrorBody),
         (status = 500, description = "Internal server error")
     ),
     tag = "streaming"
@@ -160,6 +160,7 @@ pub async fn stream_item(
         StreamService::select_audio(
             &stream.pool(),
             &item_id,
+            StdPath::new(&meta.file_path),
             &mut meta.tech_info,
             query.audio_index,
         )
@@ -993,7 +994,16 @@ mod tests {
             .library_id(lib.id)
             .path(file_path.to_string_lossy().to_string())
             .size(content.len() as i64)
-            .mtime(1)
+            .mtime(
+                file_path
+                    .metadata()
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64,
+            )
             .created_at(1)
             .updated_at(1)
             .build()
@@ -1016,6 +1026,11 @@ mod tests {
                 mariner_core::ProbedAudioTrack {
                     track_index: 4,
                     codec: Some("ac3".into()),
+                    ..Default::default()
+                },
+                mariner_core::ProbedAudioTrack {
+                    track_index: 7,
+                    codec: Some("aac".into()),
                     ..Default::default()
                 },
             ],

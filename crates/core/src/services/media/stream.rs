@@ -146,18 +146,30 @@ impl StreamService {
     pub async fn select_audio(
         pool: &sqlx::SqlitePool,
         item: &ItemId,
+        path: &Path,
         summary: &mut Option<technical_info::MediaTechnicalInfo>,
         index: Option<i64>,
     ) -> Result<(), StreamError> {
         let Some(index) = index else { return Ok(()) };
         let summary = summary.as_mut().ok_or(StreamError::InvalidAudio)?;
-        let track = technical_info::find_audio_tracks_by_media_item_id(pool, item.clone())
-            .await?
-            .into_iter()
-            .find(|t| index >= 0 && t.track_index == index)
-            .ok_or(StreamError::InvalidAudio)?;
-        summary.audio_codec = track.codec;
-        summary.audio_channels = track.channels;
+        if index < 0 {
+            return Err(StreamError::InvalidAudio);
+        }
+        let file = tokio::fs::metadata(path)
+            .await
+            .map_err(|_| StreamError::FileMissing(item.to_string()))?;
+        let mtime = file
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .ok_or(StreamError::InvalidAudio)?
+            .as_secs() as i64;
+        let (codec, channels) =
+            technical_info::selected_audio(pool, item.clone(), index, mtime, file.len() as i64)
+                .await?
+                .ok_or(StreamError::InvalidAudio)?;
+        summary.audio_codec = codec;
+        summary.audio_channels = channels;
         Ok(())
     }
 

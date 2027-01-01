@@ -29,7 +29,7 @@ function attach() {
   const video = document.createElement("video");
   vi.spyOn(video, "load").mockImplementation(() => {});
   const params: Parameters<typeof usePlaybackAttach>[0] = {
-    playbackSync: true, activeItemId: "item", mode: "hls", startSeconds: 0, windowStartSeconds: 0,
+    playbackSync: true, activeItemId: "item", mode: "hls", positionRef: { current: 0 }, startSeconds: 0, windowStartSeconds: 0,
     hlsUrl: "/api/v1/hls/s1/master.m3u8", sessionId: "s1", summary: null, tiers: undefined,
     videoRef: { current: video }, hlsRef: { current: null }, manualLevelRef: { current: null },
     recoveriesRef: { current: 0 }, autoPlayRef: { current: false }, remuxFinalizeTick: 0,

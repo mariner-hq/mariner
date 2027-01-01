@@ -13172,12 +13172,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Item not viewable or source too low-res for any tier */
+            /** @description Item restricted, audio index unavailable for this source revision, or source too low-res for any tier */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Internal server error */
             500: {
@@ -14346,12 +14348,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Item not viewable due to content restriction */
+            /** @description Item restricted, audio index unavailable for this source revision, or target container or audio codec missing for audio selection */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Internal server error */
             500: {

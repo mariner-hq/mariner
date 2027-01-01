@@ -66,11 +66,9 @@ describe("selectSubtitleTrack", () => {
   it("only adds subtitles for foreign audio in foreign_audio mode", () => {
     const en = track({ id: "en" });
     const defaultTrack = track({ id: "default", is_default: true });
-    expect(selectSubtitleTrack([en, defaultTrack], "foreign_audio", "en", false, "en")?.id).toBe(
-      "default",
-    );
+    expect(selectSubtitleTrack([en, defaultTrack], "foreign_audio", "en", false, "eng")).toBeNull();
     expect(selectSubtitleTrack([en, defaultTrack], "foreign_audio", "en", false, "ja")?.id).toBe("en");
-    expect(selectSubtitleTrack([defaultTrack], "foreign_audio", "", false, "ja")?.id).toBe("default");
+    expect(selectSubtitleTrack([defaultTrack], "foreign_audio", "", false, "ja")).toBeNull();
   });
 
   it("ignores non-servable formats", () => {

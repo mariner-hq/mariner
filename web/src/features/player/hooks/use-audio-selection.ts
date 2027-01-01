@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { RefObject } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import { displayLanguage, formatCodec } from "@/lib/format";
 import { languageCode } from "@/lib/media-codes";
@@ -47,20 +46,11 @@ export function useAudioSelection(itemId: string, info: Info | undefined, solo: 
 /** One rollback per explicit change, retired when the replacement can play. */
 export function useAudioRollback(
   itemId: string,
-  video: RefObject<HTMLVideoElement | null>,
   failed: boolean,
 ) {
   const previous = useRef<(() => void) | null>(null);
   const toast = useToast();
-  useEffect(() => {
-    const element = video.current;
-    const clear = () => { previous.current = null; };
-    element?.addEventListener("canplay", clear);
-    return () => {
-      clear();
-      element?.removeEventListener("canplay", clear);
-    };
-  }, [itemId, video]);
+  useEffect(() => () => { previous.current = null; }, [itemId]);
   useEffect(() => {
     if (!failed || !previous.current) return;
     const rollback = previous.current;

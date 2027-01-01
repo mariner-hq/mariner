@@ -6239,7 +6239,14 @@
             "description": "Item not found or file missing"
           },
           "422": {
-            "description": "Item not viewable or source too low-res for any tier"
+            "description": "Item restricted, audio index unavailable for this source revision, or source too low-res for any tier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": "Internal server error"
@@ -7739,7 +7746,14 @@
             "description": "Range not satisfiable"
           },
           "422": {
-            "description": "Item not viewable due to content restriction"
+            "description": "Item restricted, audio index unavailable for this source revision, or target container or audio codec missing for audio selection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": "Internal server error"

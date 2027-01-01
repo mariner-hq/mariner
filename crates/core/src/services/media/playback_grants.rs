@@ -169,6 +169,7 @@ impl Scope {
         StreamService::select_audio(
             &stream.pool(),
             &self.item,
+            std::path::Path::new(&meta.file_path),
             &mut meta.tech_info,
             self.profile.audio_index,
         )

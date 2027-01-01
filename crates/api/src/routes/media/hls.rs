@@ -99,7 +99,7 @@ pub(crate) struct HlsEndQuery {
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Item not found or file missing"),
-        (status = 422, description = "Item not viewable or source too low-res for any tier"),
+        (status = 422, description = "Item restricted, audio index unavailable for this source revision, or source too low-res for any tier", body = crate::error::ErrorBody),
         (status = 500, description = "Internal server error")
     ),
     tag = "streaming"

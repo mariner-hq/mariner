@@ -954,7 +954,14 @@ impl HlsService {
         let mut tech_info = technical_info::find_optional_by_media_item_id(pool, item_id.clone())
             .await
             .map_err(|e| HlsServiceError::Database(e.to_string()))?;
-        StreamService::select_audio(pool, &item_id, &mut tech_info, options.audio_index).await?;
+        StreamService::select_audio(
+            pool,
+            &item_id,
+            file_path,
+            &mut tech_info,
+            options.audio_index,
+        )
+        .await?;
 
         let source_height = tech_info
             .as_ref()

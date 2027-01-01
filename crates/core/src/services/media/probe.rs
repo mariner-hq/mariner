@@ -722,10 +722,16 @@ async fn probe_one(
     write_actor: &WriteActorHandle,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> ProbeOutcome {
-    // The file hasn't changed since it was last probed — skip.
+    // Keep serving old summaries, but refresh them once when probe rules change.
     if let Ok(Some(existing)) =
         models::technical_info::find_optional_by_media_item_id(pool, input.item_id.clone()).await
         && input.mtime <= existing.updated_at
+        && let Ok(Some(state)) =
+            models::probe_state::find_by_media_item_id(pool, input.item_id.clone()).await
+        && state.probe_version == mariner_types::PROBE_VERSION
+        && state.source_mtime == input.mtime
+        && state.source_size == input.size
+        && state.state == models::probe_state::ProbeState::Ok
     {
         return ProbeOutcome::AlreadyFresh;
     }
@@ -1018,6 +1024,48 @@ mod tests {
             .await
             .expect("query");
         assert!(stored.is_some(), "probe row should exist");
+    }
+
+    #[tokio::test]
+    async fn previous_success_is_refreshed_once_without_a_file_change() {
+        let db = test_support::test_db().await;
+        let dir = TempDir::new().unwrap();
+        let (library, item) = setup_item(&db.handle, &dir, "legacy.mkv").await;
+        let (reply, result) = oneshot::channel();
+        db.handle
+            .send_low(WriteCommand::ProbeItem {
+                item_id: item.id.clone(),
+                library_id: library.clone(),
+                probed: Box::default(),
+                source_mtime: item.mtime,
+                source_size: item.size,
+                probe_version: mariner_types::PROBE_VERSION - 1,
+                reply,
+            })
+            .await
+            .unwrap();
+        result.await.unwrap().unwrap();
+        let svc = ProbeService::new_for_test(db.pool.clone(), 1, db.handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        assert_eq!(svc.scan_candidate_count(&library).await.unwrap(), 1);
+        let items = svc
+            .probe_candidates_page(&library, None, 100)
+            .await
+            .unwrap();
+        assert_eq!(items[0].id, item.id);
+        let inputs = [ProbeInput {
+            library_id: library.clone(),
+            item_id: item.id,
+            path: item.path,
+            mtime: item.mtime,
+            size: item.size,
+        }];
+        assert_eq!(svc.probe_batch(&inputs).await.probed, 1);
+        assert_eq!(svc.scan_candidate_count(&library).await.unwrap(), 0);
+        assert_eq!(svc.probe_batch(&inputs).await.already_fresh, 1);
     }
 
     #[tokio::test]
