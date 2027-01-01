@@ -99,7 +99,7 @@ describe("useVideoEvents ended handling", () => {
     expect(onFinished).not.toHaveBeenCalled();
   });
 
-  it("persists the end position in solo mode", () => {
+  it("persists the full duration even when the final media clock is rounded down", () => {
     const persistPosition = vi.fn();
     const { getByTestId } = render(
       <Harness
@@ -111,10 +111,13 @@ describe("useVideoEvents ended handling", () => {
     );
 
     act(() => {
-      getByTestId("video").dispatchEvent(new Event("ended"));
+      const video = getByTestId("video");
+      Object.defineProperty(video, "currentTime", { value: 99.99 });
+      video.dispatchEvent(new Event("ended"));
     });
 
     expect(persistPosition).toHaveBeenCalledWith({
+      naturalEnd: true,
       positionSeconds: 100,
       durationSeconds: 100,
     });

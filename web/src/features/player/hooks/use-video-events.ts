@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
+import type { PositionSample } from "@/features/player/lib/playback-writer";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import type { LiveState } from "@/features/player/lib/player-utils";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
@@ -14,7 +15,7 @@ interface VideoEventsParams {
   /** Only dep that changes with the item — re-wires the listeners per item. */
   activeItemId: string;
   /** Identity-stable (the provider's `savePosition.mutate`), so it never re-wires. */
-  persistPosition: (vars: { positionSeconds: number; durationSeconds: number }) => void;
+  persistPosition: (vars: PositionSample) => void;
   /** Party mode makes the server the single writer; the ended save is suppressed. */
   persistPositionEnabled: boolean;
   onPlaybackStart?: () => void;
@@ -111,8 +112,8 @@ export function useVideoEvents({
         liveRef.current.mediaWindowEnd = d;
         // No probed total (direct play, or an unprobed item) → the element's duration wins.
         if (totalDurationRef.current <= 0) {
-          totalDurationRef.current = d;
-          dispatch({ type: "duration", duration: liveRef.current.startSeconds + d });
+          totalDurationRef.current = liveRef.current.startSeconds + d;
+          dispatch({ type: "duration", duration: totalDurationRef.current });
         }
       }
     };
@@ -156,7 +157,8 @@ export function useVideoEvents({
       const total = totalDurationRef.current;
       if (persistPositionEnabled && total > 0) {
         persistPosition({
-          positionSeconds: video.currentTime + liveRef.current.startSeconds || total,
+          naturalEnd: true,
+          positionSeconds: total,
           durationSeconds: total,
         });
       }

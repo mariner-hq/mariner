@@ -48,8 +48,8 @@ pub fn router() -> Router<crate::AppState> {
 
 /// Update the viewer's resume position for an item.
 ///
-/// Positions below 5% of the duration create no row (204 — nothing changed);
-/// positions at or above 95% flip the row to `completed`. One row per
+/// Positions below the profile minimum (default 5%) change nothing (204);
+/// the profile completion threshold (default 95%) is inclusive. One row per
 /// (user, item) pair — repeated calls upsert, never append.
 #[utoipa::path(
     put,
@@ -123,7 +123,7 @@ pub async fn get_playback_state(
     Ok(Json(PlaybackStateResponse::from_state(&state)))
 }
 
-/// List in-progress items (position at or above the 5% floor, not completed),
+/// List in-progress items (at or above the profile minimum, not completed),
 /// most recently updated first, as card summaries with their saved resume
 /// position.
 #[utoipa::path(
@@ -602,6 +602,52 @@ mod tests {
         let completed = send(Some(progress(Some(4), 95.0, "progress"))).await;
         assert_eq!(completed["state"]["completed"], true);
         assert_eq!(completed["revision"], 5);
+    }
+
+    #[tokio::test]
+    async fn sync_manual_watched_fences_old_saves_and_preserves_credit_on_reset() {
+        use serde_json::json;
+        let (state, token, db) = authenticated_test_state().await;
+        let item = seed_item(&db.handle, "manual").await;
+        let app = router().with_state(state.clone());
+        let send = async |body| {
+            let response = app
+                .clone()
+                .oneshot(sync_request(&token, &item, body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            body_json(response).await
+        };
+        let initial = send(None).await;
+        let viewer = initial["viewer_id"].as_str().unwrap();
+        let action = |intent: &str, base: i64| {
+            json!({"intent":intent, "base_revision":base,
+            "expected_viewer":viewer, "mutation_id":ItemId::new()})
+        };
+        let first = action("watched", 0);
+        let marked = send(Some(first.clone())).await;
+        assert_eq!(marked["state"]["completed"], true);
+        assert_eq!(marked["state"]["duration_seconds"], 0.0);
+        assert_eq!(send(Some(first)).await["outcome"], "duplicate");
+        assert_eq!(send(Some(action("watched", 1))).await["revision"], 2);
+        assert!(send(Some(action("reset", 2))).await["state"].is_null());
+        let progress = |base| {
+            json!({"intent":"progress","base_revision":base,
+            "mutation_id":ItemId::new(), "position_seconds":30.0,"duration_seconds":100.0})
+        };
+        assert_eq!(send(Some(progress(0))).await["outcome"], "conflict");
+        assert_eq!(send(Some(progress(3))).await["outcome"], "applied");
+        let watched = send(Some(action("watched", 4))).await;
+        assert_eq!(watched["state"]["position_seconds"], 100.0);
+        assert_eq!(send(Some(progress(4))).await["outcome"], "conflict");
+        assert!(send(Some(action("reset", 5))).await["state"].is_null());
+        let stats = state
+            .user_service
+            .watch_stats(mariner_core::UserId::parse_str(viewer).unwrap())
+            .await
+            .unwrap();
+        assert_eq!((stats.total_plays, stats.total_watched_seconds), (2, 100));
     }
 
     #[tokio::test]

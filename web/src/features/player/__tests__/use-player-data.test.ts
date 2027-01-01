@@ -5,8 +5,10 @@ import { createElement, type ReactNode } from "react";
 
 import { apiOk } from "@/test/api";
 import { snapshot } from "./playback-snapshot";
+import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
 import { makeItem } from "@/test/factories";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
+import { useHomeFeed, useProgressMap } from "@/hooks/use-items";
 import {
   useHlsSession,
   useNextUp,
@@ -25,6 +27,7 @@ vi.mock("@/lib/client", () => {
   return { client: shape };
 });
 const mocks = createClientMocksFromRef(clientRef);
+vi.mock("@/hooks/use-event-source", () => ({ useSseEvents: vi.fn() }));
 
 const hlsGetMock = mocks("streaming.items.hls.get");
 const subtitlesGetMock = mocks("subtitles.items.subtitles.get");
@@ -252,6 +255,77 @@ describe("useNextUp", () => {
 });
 
 describe("usePlaybackLaunch", () => {
+  it.each([[0, 0], [120, 0], [120, 15]])("saves content time across renders (anchor %i, duration available at %i)", async (startSeconds, late) => {
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const put = mocks("playback.items.playback_sync.put").mockReset();
+    let revision = 0;
+    put.mockImplementation((_id, { position_seconds }) => apiOk({
+      ...snapshot({ ...state, position_seconds, duration_seconds: 300 }, ++revision), outcome: "applied",
+    }));
+    const positionRef = { current: 0 };
+    const totalDurationRef = { current: late ? 0 : 300 };
+    const refs = {
+      positionRef, totalDurationRef, wasPlayingRef: { current: false }, videoRef: { current: null },
+      unmountRef: { current: { itemId: "item-1", duration: 300, startSeconds } },
+      liveRef: { current: { itemId: "item-1", startSeconds, totalDuration: 300, mediaWindowEnd: 0, nextUp: null, nextUpFetched: true } },
+    };
+    const view = renderHook((playing) => {
+      const { writer, query } = usePlaybackLaunch("item-1", "viewer");
+      usePositionPersistence({ ...refs, playing, activeItemId: "item-1", enabled: true,
+        endSession: vi.fn(), savePosition: { mutate: writer.mutate } });
+      return query.isSuccess;
+    }, { initialProps: false, wrapper: wrapper() });
+    await waitFor(() => expect(view.result.current).toBe(true));
+    vi.useFakeTimers();
+    try {
+      view.rerender(true);
+      for (let second = 1; second <= 35; second++) {
+        positionRef.current = second;
+        if (second === late) totalDurationRef.current = 300;
+        view.rerender(true);
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+      }
+      const ticks = [10, 20, 30].filter(t => t >= late);
+      expect(put).toHaveBeenCalledTimes(ticks.length);
+      ticks.forEach((t, i) => expect(put).toHaveBeenNthCalledWith(i + 1, "item-1",
+        expect.objectContaining({ position_seconds: t + startSeconds }), expect.anything()));
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])("refreshes Home after a delayed final save and discards stale results (completed %s)", async (completed) => {
+    const home = mocks("home.list.get").mockReset();
+    let releaseOld = () => {};
+    let releaseSave = () => {};
+    const old = new Promise<void>(resolve => { releaseOld = resolve; });
+    const save = new Promise<void>(resolve => { releaseSave = resolve; });
+    const row = makeItem({ id: "item-1", position_seconds: 31, duration_seconds: 100 });
+    home.mockImplementationOnce(async () => {
+      await old;
+      return apiOk({ continue_watching: [{ ...row, position_seconds: 12 }] });
+    }).mockResolvedValue(apiOk({ continue_watching: completed ? [] : [row] }));
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot()));
+    const put = mocks("playback.items.playback_sync.put").mockReset();
+    put.mockImplementationOnce(async () => {
+      await save;
+      return apiOk({ ...snapshot({ ...state, completed, position_seconds: completed ? 100 : 31 }), outcome: "applied" });
+    });
+    const view = renderHook((id) => ({
+      player: usePlaybackLaunch(id, "viewer"), home: useHomeFeed(), bars: useProgressMap(),
+    }), { initialProps: "item-1", wrapper: wrapper() });
+    await waitFor(() => expect(view.result.current.player.query.isSuccess).toBe(true));
+    view.result.current.player.writer.mutate({ positionSeconds: completed ? 100 : 31, durationSeconds: 100 });
+    view.rerender("");
+    expect(home).toHaveBeenCalledOnce();
+    await act(async () => { releaseSave(); });
+    await waitFor(() => expect(view.result.current.home.isSuccess).toBe(true));
+    await act(async () => { releaseOld(); });
+    expect(view.result.current.bars).toEqual(completed ? {} : { "item-1": 0.31 });
+    expect(view.result.current.home.data?.continue_watching).toEqual(completed ? [] : [row]);
+    expect(home).toHaveBeenCalledTimes(2);
+  });
   it("requires an explicit retry after opening offline, even when connectivity returns", async () => {
     playbackStateGetMock.mockResolvedValue(apiOk({ ...snapshot(), launch_id: "explicit" }));
     onlineManager.setOnline(false);
@@ -274,6 +348,24 @@ describe("usePlaybackLaunch", () => {
     expect(playbackStateGetMock).toHaveBeenCalledOnce();
   });
   const state = { media_item_id: "item-1", completed: false, position_seconds: 31, duration_seconds: 100, updated_at: 1 };
+  it("keeps the confirmed Home position when a newer sample fails", async () => {
+    const home = mocks("home.list.get").mockReset().mockResolvedValue(apiOk({
+      continue_watching: [makeItem({ id: "item-1", position_seconds: 31, duration_seconds: 100 })],
+    }));
+    playbackStateGetMock.mockResolvedValue(apiOk(snapshot(state)));
+    const put = mocks("playback.items.playback_sync.put").mockReset()
+      .mockResolvedValue({ response: new Response(null, { status: 403 }) });
+    const view = renderHook(() => ({
+      player: usePlaybackLaunch("item-1", "viewer"), home: useHomeFeed(), bars: useProgressMap(),
+    }), { wrapper: wrapper() });
+    await waitFor(() => expect(view.result.current.player.query.isSuccess).toBe(true));
+    await act(async () => {
+      view.result.current.player.writer.mutate({ positionSeconds: 100, durationSeconds: 100 });
+    });
+    expect(put).toHaveBeenCalledOnce();
+    expect(home).toHaveBeenCalledOnce();
+    expect(view.result.current.bars).toEqual({ "item-1": 0.31 });
+  });
   it.each(["lost", "applied"])("retires a draining chain on account change (%s acknowledgement)", async (outcome) => {
     let release = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });

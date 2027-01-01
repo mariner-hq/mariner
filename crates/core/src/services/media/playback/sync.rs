@@ -7,6 +7,7 @@ use crate::PlaybackMutationId;
 use mariner_db::models::playback_state::{
     self, PlaybackChange, PlaybackMutation, PlaybackSnapshot,
 };
+use mariner_db::models::{library, technical_info};
 use std::collections::HashSet;
 
 pub const BATCH_LIMIT: usize = 50;
@@ -69,6 +70,7 @@ impl ProgressSample {
 pub enum SyncRequest {
     Progress(PlaybackMutationId, Option<PlaybackRevision>, ProgressSample),
     Replay(PlaybackMutationId, PlaybackRevision, ProgressSample),
+    Watched(PlaybackMutationId, PlaybackRevision),
     Reset(PlaybackMutationId, PlaybackRevision),
 }
 
@@ -76,6 +78,7 @@ impl SyncRequest {
     /// Canonical UUID and exact input bits, before clamping or probe substitution.
     fn receipt(&self) -> (&PlaybackMutationId, String) {
         let (id, base, kind, sample) = match self {
+            Self::Watched(id, base) => return (id, format!("{id}:{}:watched", base.0)),
             Self::Reset(id, base) => return (id, format!("{id}:{}:reset", base.0)),
             Self::Progress(id, base, sample) => (id, *base, "progress", sample),
             Self::Replay(id, base, sample) => (id, Some(*base), "replay", sample),
@@ -106,7 +109,7 @@ impl SyncRequest {
                         || (sample.launch.is_some() && expected < snapshot.revision))
             }
             Self::Replay(_, base, _) => completed && base.0 == snapshot.revision,
-            Self::Reset(_, base) => base.0 == snapshot.revision,
+            Self::Watched(_, base) | Self::Reset(_, base) => base.0 == snapshot.revision,
         }
     }
 }
@@ -249,6 +252,40 @@ impl PlaybackService {
                     return Ok(PlaybackSync::from_snapshot(before, SyncOutcome::Conflict));
                 }
                 PlaybackChange::Save { params, replay }
+            }
+            SyncRequest::Watched(..) => {
+                let kind = library::find_by_id(&self.pool, media.library_id)
+                    .await?
+                    .r#type;
+                if !matches!(kind, library::LibraryType::Movie | library::LibraryType::Tv) {
+                    return Err(ModelError::InvalidModel("expected a movie or episode").into());
+                }
+                // Manual completion uses server-known seconds only. A 0/0
+                // snapshot can be watched without inventing time credit.
+                let duration =
+                    technical_info::find_optional_by_media_item_id(&self.pool, item.clone())
+                        .await?
+                        .and_then(|info| info.duration_seconds)
+                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                        .or_else(|| {
+                            before
+                                .state
+                                .as_ref()
+                                .map(|state| state.duration_seconds)
+                                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                        })
+                        .unwrap_or_default();
+                PlaybackChange::Save {
+                    params: super::UpsertPlaybackState {
+                        user_id: user.clone(),
+                        media_item_id: item.clone(),
+                        position_seconds: duration,
+                        duration_seconds: duration,
+                        completion: super::CompletionUpdate::Set(true),
+                        updated_at: crate::util::now_secs()?,
+                    },
+                    replay: false,
+                }
             }
             SyncRequest::Reset(..) => PlaybackChange::Reset(user.clone(), item.clone()),
         };

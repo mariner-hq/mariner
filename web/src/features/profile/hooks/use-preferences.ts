@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { profileKeys } from "@/lib/query-keys";
+import { refreshPlayback } from "@/lib/playback-cache";
 import type { Preference } from "@/features/profile/lib/preference-model";
 import type { components } from "@/types/api";
 
@@ -50,6 +51,7 @@ export function useSetPreference() {
     // The PUT response is authoritative — write it into the cache instead of a
     // redundant invalidation GET.
     onSuccess: (applied) => {
+      if (applied.key === "playback.save_percent") refreshPlayback(queryClient);
       queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
         old?.map((pref) =>
           pref.key === applied.key
@@ -68,6 +70,7 @@ export function useResetPreference() {
   return useMutation<PreferenceAppliedResponse, ApiErrorBody, string>({
     mutationFn: async (key) => assertOk(await client.me.preferences.deleteById.delete(key)),
     onSuccess: (applied) => {
+      if (applied.key === "playback.save_percent") refreshPlayback(queryClient);
       queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
         old?.map((pref) =>
           pref.key === applied.key

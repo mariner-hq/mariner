@@ -95,6 +95,37 @@ pub const HOME_ORDERING_KEY: &str = "home.ordering";
 /// Per-profile interface language override; `""` means match the device/default.
 pub const UI_LANGUAGE_KEY: &str = "interface.language";
 
+// One literal supplies both the registry's JSON and the typed playback default.
+macro_rules! playback_percent {
+    ($def:ident, $key:literal, $min:literal..=$max:literal, $default:ident = $value:literal) => {
+        pub(crate) const $default: u8 = $value;
+        pub const $def: PreferenceDef = PreferenceDef {
+            key: $key,
+            kind: PreferenceKind::IntRange {
+                min: $min,
+                max: $max,
+            },
+            default_json: stringify!($value),
+            section: PreferenceSection::Playback,
+            hidden: false,
+        };
+    };
+}
+
+// Disjoint ranges guarantee a valid pair even when only one key is reset.
+playback_percent!(
+    SAVE_PERCENT,
+    "playback.save_percent",
+    0..=25,
+    DEFAULT_MINIMUM = 5
+);
+playback_percent!(
+    COMPLETION_PERCENT,
+    "playback.completion_percent",
+    75..=99,
+    DEFAULT_COMPLETION = 95
+);
+
 /// Every preference a profile may store. Order drives UI rendering.
 pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     PreferenceDef {
@@ -132,6 +163,8 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
         section: PreferenceSection::Playback,
         hidden: false,
     },
+    SAVE_PERCENT,
+    COMPLETION_PERCENT,
     PreferenceDef {
         key: "playback.default_volume",
         kind: PreferenceKind::Percent,

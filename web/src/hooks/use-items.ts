@@ -208,8 +208,7 @@ export function useSearchResults(query: string, visible?: (item: LibraryItemResp
 /**
  * The home feed: one request for every home section (featured, continue-watching,
  * favorites, per-library recently added); the server enforces the artwork rules.
- * Continue-watching rows are mirrored into their shared cache key so progress
- * bars elsewhere need no second request.
+ * Progress bars and resume hints subscribe directly to this same snapshot.
  */
 export function useHomeFeed() {
   const queryClient = useQueryClient();
@@ -223,25 +222,21 @@ export function useHomeFeed() {
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
     },
   );
-  const query = useQuery({
+  return useQuery({
     queryKey: homeKeys.feed,
-    queryFn: async () => assertOk(await client.home.list.get()),
+    queryFn: async ({ signal }) => assertOk(await client.home.list.get({ signal })),
   });
-  useEffect(() => {
-    if (query.data) {
-      queryClient.setQueryData(itemKeys.continueWatching, query.data.continue_watching);
-    }
-  }, [query.data, queryClient]);
-  return query;
+}
+
+function useContinueWatchingRows() {
+  return useQueryCacheData<components["schemas"]["HomeResponse"]>(homeKeys.feed)?.continue_watching;
 }
 
 /** Watched-progress fraction per item from the cached continue-watching response.
  *  Reads through `useQueryCacheData` because observers do not re-render on other
  *  keys' cache updates. */
 export function useProgressMap(): Record<string, number> {
-  const continueWatching = useQueryCacheData<components["schemas"]["ItemSummaryResponse"][]>(
-    itemKeys.continueWatching,
-  );
+  const continueWatching = useContinueWatchingRows();
   // Memoized on the cached array reference: a fresh object every render would
   // churn HomePage → MediaRow props.
   return useMemo(() => {
@@ -259,9 +254,7 @@ export function useProgressMap(): Record<string, number> {
 
 /** Cached row for resume affordances; playback discovers its own viewer-bound position. */
 export function useResumeRow(itemId: string) {
-  const continueWatching = useQueryCacheData<components["schemas"]["ItemSummaryResponse"][]>(
-    itemKeys.continueWatching,
-  );
+  const continueWatching = useContinueWatchingRows();
   return useMemo(() => {
     const row = continueWatching?.find((item) => item.id === itemId);
     if (!row) return null;

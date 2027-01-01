@@ -6,13 +6,14 @@ import { client } from "@/lib/client";
 import { selectChapters } from "@/features/player/lib/chapters";
 import { claimHlsReader } from "@/features/player/lib/hls-reader";
 import type { PlaybackMode } from "@/features/player/lib/direct-play";
-import { homeKeys, itemKeys, playerKeys } from "@/lib/query-keys";
+import { itemKeys, playerKeys } from "@/lib/query-keys";
+import { acceptPlayback } from "@/lib/playback-cache";
+import { validSnapshot } from "@/lib/playback-sync";
 import { playbackWriter } from "@/features/player/lib/playback-writer";
 import { useToast } from "@/components/ui/use-toast";
 import { strings } from "@/lib/strings";
 import { useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { useEpisodeNeighbour } from "@/features/player/hooks/use-episodes";
-import type { components } from "@/types/api";
 
 /** Per-item data fetches (session, subtitles, trickplay, up-next, playback state);
  *  split out so the provider owns the playback lifecycle, not the fetching. */
@@ -201,22 +202,6 @@ function viewerOutbox(viewerId: string) {
 
 /** Generated types describe the contract; validate the wire before trusting
  * either an initial base or an acknowledgement to advance a live writer. */
-function validSnapshot(
-  value: components["schemas"]["PlaybackSyncResponse"],
-  viewerId: string,
-  itemId: string,
-) {
-  if (value.viewer_id !== viewerId || value.version !== 1 || value.transport_read_only !== true ||
-      !Number.isSafeInteger(value.revision) || value.revision < 0) return false;
-  const state = value.state;
-  if (state === null) return true;
-  return Boolean(state) && value.revision > 0 && state.media_item_id === itemId &&
-    typeof state.completed === "boolean" && Number.isSafeInteger(state.updated_at) &&
-    Number.isFinite(state.duration_seconds) && state.duration_seconds >= 0 &&
-    state.duration_seconds <= 31_536_000 && Number.isFinite(state.position_seconds) &&
-    state.position_seconds >= 0 && state.position_seconds <= state.duration_seconds;
-}
-
 async function discoverLaunch(itemId: string, viewerId: string) {
   const result = await client.playback.items.playback_sync.post(itemId);
   if (!result.data && result.response.status >= 500) throw new Error("Playback unavailable");
@@ -265,9 +250,8 @@ export function usePlaybackLaunch(itemId: string, viewerId: string) {
       const result = await client.playback.items.playback_sync.put(itemId, { ...body, expected_viewer: outbox.viewerId }, { keepalive: true });
       if (result.response.status >= 500 || [408, 429].includes(result.response.status)) throw new Error("Playback unavailable");
       return result.response.ok && result.data && validSnapshot(result.data, viewerId, itemId) ? result.data : undefined;
-    }, () => {
-      void cache.invalidateQueries({ queryKey: itemKeys.continueWatching });
-      void cache.invalidateQueries({ queryKey: homeKeys.feed });
+    }, (snapshot) => {
+      acceptPlayback(cache, itemId, snapshot);
     }, {
       overflow: () => toast.show(strings.player.syncOverflow),
       failed: () => toast.show(strings.player.syncFailed),

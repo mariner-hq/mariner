@@ -25,7 +25,7 @@ import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeItem, makeLibrary, makeMovieEntry, makeMusicEntry, makeTvEntry, makeUser } from "@/test/factories";
 import { makeImageVariant } from "@/test/factories/image-variant";
-import { itemKeys } from "@/lib/query-keys";
+import { homeKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 
 const resolve = createClientMocks(clientRef.current!);
@@ -102,9 +102,9 @@ describe("ItemDetailPage", () => {
 
   it("opens the player by item id when clicking Resume", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(itemKeys.continueWatching, [
+    queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 754, duration_seconds: 2_590 }),
-    ]);
+    ] });
     itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
 
     const rootRoute = createRootRoute({ component: Outlet });

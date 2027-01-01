@@ -56,6 +56,5 @@ function invalidateOverrideQueries(
   if (fieldName === "title" || fieldName === "year") {
     void queryClient.invalidateQueries({ queryKey: browseKeys.all });
     void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
-    void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
   }
 }

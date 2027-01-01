@@ -218,6 +218,7 @@ export function LibraryPage() {
                 <ItemActionMenu
                   item={item ?? undefined}
                   isShow={show}
+                  canMarkWatched={entry.kind === "movie"}
                   onPlay={
                     !show && item
                       ? () => void navigate({ to: "/player/$id", params: { id: item.id } })

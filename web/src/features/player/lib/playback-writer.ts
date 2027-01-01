@@ -1,20 +1,14 @@
 import type { components } from "@/types/api";
+import { mutationId } from "@/lib/playback-sync";
 
 type Snapshot = components["schemas"]["PlaybackSyncResponse"];
-type Command = Exclude<components["schemas"]["PlaybackSyncRequest"], { intent: "reset" }>;
+type Command = Extract<components["schemas"]["PlaybackSyncRequest"], { intent: "progress" | "replay" }>;
 const MAX_BOUNDARIES = 16;
 export interface PositionSample {
   positionSeconds: number;
   durationSeconds: number;
-}
-
-// randomUUID is unavailable on plain HTTP LAN origins.
-function mutationId() {
-  if (window.isSecureContext) return crypto.randomUUID();
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (digit) => {
-    const value = crypto.getRandomValues(new Uint8Array(1))[0];
-    return (digit === "x" ? value & 15 : (value & 3) | 8).toString(16);
-  });
+  /** Local queue metadata only. The server still decides completion. */
+  naturalEnd?: true;
 }
 
 /** One launch owns one revision chain. Only its own acknowledgements may
@@ -22,7 +16,7 @@ function mutationId() {
 export function playbackWriter(
   initial: Snapshot,
   send: (body: Command) => Promise<Snapshot | undefined>,
-  changed: () => void,
+  changed: (snapshot: Snapshot) => void,
   events?: { overflow: () => void; settled: () => void; failed?: () => void },
 ) {
   let revision = initial.revision;
@@ -137,7 +131,7 @@ export function playbackWriter(
         }
         if (fenced) reportFailure();
         else failureReported = false;
-        changed();
+        if (ack) changed(ack);
       }
     } catch {
       // Another tick, keepalive or online event can retry this identity.
@@ -228,8 +222,18 @@ export function playbackWriter(
       // Offline samples cannot use launch priority to cross a newer revision.
       // Keep any already-dispatched command immutable for receipt matching.
       if (!navigator.onLine) exactOnly = true;
-      if (retired || saturated || completed || ((replay || generation > 0) && !started) ||
-          !(sample.durationSeconds > 0) || !(sample.positionSeconds > 0)) return;
+      // Replacement can emit a pause at zero before the new video plays.
+      // A real zero is eligible only after this viewing actually starts.
+      if (retired || saturated || completed || ((replay || generation > 0 || sample.positionSeconds === 0) && !started) ||
+          !Number.isFinite(sample.durationSeconds) || sample.durationSeconds <= 0 ||
+          !Number.isFinite(sample.positionSeconds) || sample.positionSeconds < 0) return;
+      // Pause, close and teardown may report an older clock after ended.
+      // Restart moves these tails to the prior generation's boundaries.
+      // A late sample can still retry a failed send without replacing the end.
+      if (pending?.sample.naturalEnd || resumedSample?.sample.naturalEnd) {
+        void retry();
+        return;
+      }
       if (renewal) {
         if (!navigator.onLine) resumedOffline = true;
         resumedSample = { sample, generation };

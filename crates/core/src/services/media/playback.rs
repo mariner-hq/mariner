@@ -1,6 +1,10 @@
 //! Playback resume: recorded positions, continue-watching, and TV "next up".
 
 use crate::parental::ContentRestriction;
+use crate::preferences::{
+    COMPLETION_PERCENT, DEFAULT_COMPLETION, DEFAULT_MINIMUM, PreferenceDef, SAVE_PERCENT,
+    validate_preference,
+};
 use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
@@ -23,13 +27,38 @@ pub use sync::{
     SyncRequest,
 };
 
-/// A position at or above this fraction counts as completed — the usual
-/// credits-skipping convention, not 100%.
-pub const COMPLETION_THRESHOLD: f64 = 0.95;
+// Preserve the original public fractions for callers outside this service.
+pub const COMPLETION_THRESHOLD: f64 = DEFAULT_COMPLETION as f64 / 100.0;
+pub const IGNORE_FLOOR: f64 = DEFAULT_MINIMUM as f64 / 100.0;
 
-/// Below this fraction of the duration no resume row is created, so a brief
-/// accidental open never clutters continue-watching.
-pub const IGNORE_FLOOR: f64 = 0.05;
+struct Thresholds {
+    minimum: u8,
+    completion: u8,
+}
+
+impl Thresholds {
+    async fn for_viewer(pool: &SqlitePool, user: &UserId) -> Result<Self, ModelError> {
+        let (minimum, completion) = mariner_db::models::profile_preference::pair_for_user(
+            pool,
+            user,
+            SAVE_PERCENT.key,
+            COMPLETION_PERCENT.key,
+        )
+        .await?;
+        let percent = |stored: Option<String>, def: &PreferenceDef, fallback: u8| {
+            stored
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .filter(|value| validate_preference(def, value).is_ok())
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u8::try_from(value).ok())
+                .unwrap_or(fallback)
+        };
+        Ok(Self {
+            minimum: percent(minimum, &SAVE_PERCENT, DEFAULT_MINIMUM),
+            completion: percent(completion, &COMPLETION_PERCENT, DEFAULT_COMPLETION),
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PositionUpdate {
@@ -284,11 +313,12 @@ impl PlaybackService {
 
         let position = position_seconds.min(effective_duration);
 
-        if position * 100.0 < (IGNORE_FLOOR * 100.0) * effective_duration {
+        let thresholds = Thresholds::for_viewer(&self.pool, user_id).await?;
+        if position * 100.0 < f64::from(thresholds.minimum) * effective_duration {
             return Ok(None);
         }
 
-        let completed = position >= COMPLETION_THRESHOLD * effective_duration;
+        let completed = position * 100.0 >= f64::from(thresholds.completion) * effective_duration;
         let updated_at = util::now_secs()?;
 
         Ok(Some(UpsertPlaybackState {
@@ -413,7 +443,9 @@ impl PlaybackService {
         let states = playback_state::find_continue_watching(
             &self.pool,
             user_id.clone(),
-            IGNORE_FLOOR,
+            playback_state::ProgressFloor::from_percent(
+                Thresholds::for_viewer(&self.pool, &user_id).await?.minimum,
+            ),
             restriction,
         )
         .await?;
@@ -445,9 +477,11 @@ impl PlaybackService {
         is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Vec<UpNextRecommendation>, ServiceError> {
+        let floor = playback_state::ProgressFloor::from_percent(
+            Thresholds::for_viewer(&self.pool, &user_id).await?.minimum,
+        );
         let rows =
-            playback_state::find_up_next(&self.pool, user_id.clone(), IGNORE_FLOOR, restriction)
-                .await?;
+            playback_state::find_up_next(&self.pool, user_id.clone(), floor, restriction).await?;
         if rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -754,6 +788,141 @@ mod tests {
         }
 
         season.id
+    }
+
+    #[tokio::test]
+    async fn profile_thresholds_filter_without_rewriting_history_and_apply_on_sync() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let profiles = crate::services::ProfileService::new(ctx.pool.clone())
+            .with_write_actor(ctx.handle.clone());
+        let user = ctx.user_id;
+        let profile = profiles.find_for_user(user.clone()).await.unwrap().id;
+        let item = insert_movie_item(&ctx.handle, ctx.t, "thresholds").await;
+        let save = async |position| {
+            service
+                .update_position(user.clone(), item.clone(), position, 100.0, true, None)
+                .await
+                .unwrap()
+        };
+        let visible = async || {
+            service
+                .continue_watching(user.clone(), true, None)
+                .await
+                .unwrap()
+        };
+        let set = async |def: PreferenceDef, value: i64| {
+            profiles
+                .set_preference(profile.clone(), def.key, serde_json::json!(value))
+                .await
+        };
+        for (def, invalid) in [
+            (SAVE_PERCENT, -1),
+            (SAVE_PERCENT, 26),
+            (COMPLETION_PERCENT, 74),
+            (COMPLETION_PERCENT, 100),
+        ] {
+            assert!(set(def, invalid).await.is_err());
+        }
+        assert!(
+            profiles
+                .set_preference(profile.clone(), SAVE_PERCENT.key, serde_json::json!(2.5))
+                .await
+                .is_err()
+        );
+        set(SAVE_PERCENT, 0).await.unwrap();
+        save(0.0).await;
+        assert_eq!(visible().await.len(), 1);
+        save(12.0).await;
+        set(SAVE_PERCENT, 25).await.unwrap();
+        assert!(visible().await.is_empty());
+        assert_eq!(save(24.99).await, PositionUpdate::BelowFloor);
+        profiles
+            .reset_preference(profile.clone(), SAVE_PERCENT.key)
+            .await
+            .unwrap();
+        assert_eq!(visible().await[0].position_seconds, 12.0);
+        set(SAVE_PERCENT, 25).await.unwrap();
+        save(25.0).await;
+        assert_eq!(visible().await[0].position_seconds, 25.0);
+        save(85.0).await;
+        let before = playback_state::snapshot(&ctx.pool, &user, &item)
+            .await
+            .unwrap();
+        let offline = SyncRequest::Progress(
+            crate::PlaybackMutationId::new(),
+            Some(PlaybackRevision::new(before.revision).unwrap()),
+            ProgressSample::new(75.0, 100.0).unwrap(),
+        );
+        set(COMPLETION_PERCENT, 75).await.unwrap();
+        assert_eq!(visible().await[0].position_seconds, 85.0);
+        let synced = service
+            .reconcile(user.clone(), item.clone(), true, None, Some(offline))
+            .await
+            .unwrap();
+        assert!(synced.state.unwrap().completed);
+        set(COMPLETION_PERCENT, 99).await.unwrap();
+        assert!(visible().await.is_empty());
+        save(98.99).await;
+        assert_eq!(visible().await.len(), 1);
+        save(99.0).await;
+        profiles
+            .reset_preference(profile, COMPLETION_PERCENT.key)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .get_state(user, item, true, None)
+                .await
+                .unwrap()
+                .unwrap()
+                .play_count,
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn same_party_clock_uses_each_seats_thresholds() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item = insert_movie_item(&ctx.handle, ctx.t, "party_thresholds").await;
+        let other = test_support::seed_user(&ctx.handle, "other", true).await;
+        let profiles = crate::services::ProfileService::new(ctx.pool.clone())
+            .with_write_actor(ctx.handle.clone());
+        let profile = profiles.find_for_user(ctx.user_id.clone()).await.unwrap();
+        profiles
+            .set_preference(profile.id, COMPLETION_PERCENT.key, serde_json::json!(80))
+            .await
+            .unwrap();
+        for (user, completed) in [(ctx.user_id, true), (other.id, false)] {
+            let (launch, initial) = service.register_launch(&user, &item).await.unwrap();
+            service
+                .party_checkpoint(PartyCheckpoint {
+                    launch: &launch,
+                    user: &user,
+                    item: &item,
+                    is_admin: true,
+                    restriction: None,
+                    expected: initial.revision,
+                    membership: &std::sync::Weak::new(),
+                    anchor: false,
+                    sample: PlaybackSessionOptions {
+                        position_seconds: 80.0,
+                        duration_seconds: 100.0,
+                    },
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                service
+                    .get_state(user, item.clone(), true, None)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .completed,
+                completed
+            );
+        }
     }
 
     #[tokio::test]
@@ -1804,6 +1973,60 @@ mod tests {
             up_next.is_empty(),
             "only-in-progress history must not populate up next"
         );
+    }
+
+    #[tokio::test]
+    async fn every_profile_minimum_agrees_at_the_boundary_on_both_home_rails() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let profiles = crate::services::ProfileService::new(ctx.pool.clone())
+            .with_write_actor(ctx.handle.clone());
+        let profile = profiles.find_for_user(ctx.user_id.clone()).await.unwrap();
+        let (_, _, season, _) = seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+        let anchor = episode_by_number(&ctx.pool, &season, 1).await;
+        let next = episode_by_number(&ctx.pool, &season, 2).await;
+        save_state(&ctx, &anchor, 960.0, true, ctx.t).await;
+        for minimum in 0..=25 {
+            profiles
+                .set_preference(
+                    profile.id.clone(),
+                    SAVE_PERCENT.key,
+                    serde_json::json!(minimum),
+                )
+                .await
+                .unwrap();
+            let position = f64::from(minimum);
+            let update = service
+                .update_position(
+                    ctx.user_id.clone(),
+                    next.clone(),
+                    position,
+                    100.0,
+                    true,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(update, PositionUpdate::Saved(_)),
+                "minimum {minimum}%"
+            );
+            let watching = service
+                .continue_watching(ctx.user_id.clone(), true, None)
+                .await
+                .unwrap();
+            assert_eq!(watching.len(), 1, "minimum {minimum}%");
+            assert_eq!(watching[0].media_item_id, next);
+            assert_eq!(watching[0].position_seconds, position);
+            assert!(
+                service
+                    .up_next(ctx.user_id.clone(), true, None)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "minimum {minimum}%"
+            );
+        }
     }
 
     #[tokio::test]

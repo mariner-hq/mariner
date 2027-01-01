@@ -258,6 +258,8 @@ export const enStrings = {
         "interface.language": "Interface language",
         "playback.autoplay_next": "Autoplay next episode",
         "playback.next_up_wait": "Wait before next episode",
+        "playback.save_percent": "Start saving progress at",
+        "playback.completion_percent": "Mark as watched at",
         "playback.resume_behaviour": "When resuming",
         "playback.default_volume": "Default volume",
         "playback.on_finish": "When a title finishes",
@@ -270,6 +272,8 @@ export const enStrings = {
         "interface.language": "Choose the language for menus and labels. Match my device follows your browser and the server default.",
         "playback.autoplay_next": "Start the next episode when one finishes.",
         "playback.next_up_wait": "Seconds before the next episode starts. At 0 it plays right away.",
+        "playback.save_percent": "Also sets the minimum for Continue Watching. Changing it keeps your saved positions.",
+        "playback.completion_percent": "Applies to future saves. Existing watched status stays the same.",
         "playback.resume_behaviour": "What to do when you open something you've already started.",
         "playback.default_volume": "The volume the player starts at.",
         "playback.on_finish": "What happens when a movie or the last episode of a show ends.",
@@ -281,6 +285,8 @@ export const enStrings = {
       /** Value suffixes for integer preferences, keyed by registry key. */
       units: {
         "playback.next_up_wait": "s",
+        "playback.save_percent": "%",
+        "playback.completion_percent": "%",
       },
       /** Friendly labels for `oneof` tokens; unknown tokens fall back to raw. */
       tokenLabels: {
@@ -955,6 +961,11 @@ export const enStrings = {
     share: "Share",
     removeFavorite: "Remove from favorites",
     addFavorite: "Add to favorites",
+    markWatched: "Mark as watched",
+    markUnwatched: "Mark as unwatched",
+    watchedFailed: "Couldn't update watched status.",
+    watched: "Marked as watched",
+    unwatched: "Marked as unwatched",
     playTitle: (title: string) => `Play ${title}`,
     openDetails: (title: string) => `Open ${title} details`,
     moreActions: (title: string) => `More actions for ${title}`,
