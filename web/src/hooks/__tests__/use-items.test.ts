@@ -15,7 +15,6 @@ import {
   useProgressMap,
   useRelatedItems,
   useRelatedShows,
-  useResumeRow,
   useSearchResults,
   useSeason,
   useSeasonItems,
@@ -561,30 +560,28 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
   });
 });
 
-describe("useResumeRow (continue-watching cache)", () => {
-  it("returns the row's raw position and duration for a resumable item", () => {
+describe("resume hints from useProgressMap", () => {
+  it("projects saved progress for a resumable item", () => {
     const { queryClient, wrapper } = sharedClient();
     queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 754, duration_seconds: 2_590 }),
     ] });
 
-    const { result } = renderHook(() => useResumeRow("item-1"), { wrapper });
-    expect(result.current).toEqual({ positionSeconds: 754, durationSeconds: 2_590 });
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current["item-1"]).toBeCloseTo(754 / 2_590);
   });
 
-  it("returns null when the item has no row or a non-positive position", () => {
+  it("only offers positive progress for a saved non-zero position", () => {
     const { queryClient, wrapper } = sharedClient();
     queryClient.setQueryData(homeKeys.feed, { continue_watching: [
       makeItem({ id: "item-1", position_seconds: 0, duration_seconds: 2_590 }),
       makeItem({ id: "item-2", position_seconds: 754, duration_seconds: 2_590 }),
     ] });
 
-    const { result: none } = renderHook(() => useResumeRow("item-unknown"), { wrapper });
-    expect(none.current).toBeNull();
-    const { result: zero } = renderHook(() => useResumeRow("item-1"), { wrapper });
-    expect(zero.current).toBeNull();
-    const { result: ok } = renderHook(() => useResumeRow("item-2"), { wrapper });
-    expect(ok.current).not.toBeNull();
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current["item-unknown"]).toBeUndefined();
+    expect(result.current["item-1"]).toBe(0);
+    expect(result.current["item-2"]).toBeGreaterThan(0);
   });
 });
 

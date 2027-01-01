@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { MusicPlaybackContext } from "@/features/player/hooks/use-music-playback";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 
@@ -25,7 +26,7 @@ import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeItem, makeLibrary, makeMovieEntry, makeMusicEntry, makeTvEntry, makeUser } from "@/test/factories";
 import { makeImageVariant } from "@/test/factories/image-variant";
-import { homeKeys, itemKeys } from "@/lib/query-keys";
+import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 import { snapshot } from "@/features/player/__tests__/playback-snapshot";
 
@@ -69,7 +70,7 @@ beforeEach(() => {
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell → item/$id,
 // so the page's `useParams({ from: "/auth-guard/shell/item/$id" })` resolves.
-function renderItemDetailPage(id = "item-1", cache?: QueryClient) {
+function renderItemDetailPage(id = "item-1", cache?: QueryClient, play?: () => void) {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
@@ -80,12 +81,38 @@ function renderItemDetailPage(id = "item-1", cache?: QueryClient) {
     defaultNotFoundComponent: NotFoundStub,
   });
   const view = cache
-    ? render(<QueryClientProvider client={cache}><RouterProvider router={router} /></QueryClientProvider>)
+    ? render(<QueryClientProvider client={cache}>
+        <MusicPlaybackContext.Provider value={play ? { play, activeId: null, playing: false, toggle: vi.fn() } : null}>
+          <RouterProvider router={router} />
+        </MusicPlaybackContext.Provider>
+      </QueryClientProvider>)
     : renderWithProvider(<RouterProvider router={router} />);
   return { ...view, router };
 }
 
 describe("ItemDetailPage", () => {
+  it("resumes a directly opened track after a partial save without visiting Home", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const id = "track-1";
+    const play = vi.fn();
+    authMeMock.mockResolvedValue(apiOk(makeUser({ id: "viewer" })));
+    const library = makeLibrary({ id: "lib-1", type: "music" });
+    cache.setQueryData(libraryKeys.detail(library.id), library);
+    libraryGetMock.mockResolvedValue(apiOk(library));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id, library_id: "lib-1" })));
+    renderItemDetailPage(id, cache, play);
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.play }));
+    expect(play).toHaveBeenCalledWith([id], 0, false);
+    act(() => {
+      cache.setQueryData(itemKeys.playback(id, "viewer"), snapshot({
+        media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 100, updated_at: 1,
+      }, 1));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.resume }));
+    expect(play).toHaveBeenLastCalledWith([id], 0, true);
+    expect(cache.getQueryData(homeKeys.feed)).toBeUndefined();
+  });
+
   it.each([1, 3])("uses revision 2 from detail over older cache but yields to newer reset at cache revision %i", async revision => {
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const id = "item-1";

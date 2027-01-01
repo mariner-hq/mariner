@@ -10,7 +10,7 @@ import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useShowRating } from "@/features/profile/hooks/use-show-rating";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
-import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { useLibrary } from "@/hooks/use-libraries";
 import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
@@ -64,9 +64,6 @@ export function ItemDetailPage() {
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
-  // The row selects music queue resume intent only. The player discovers
-  // the actual position for the authenticated viewer.
-  const resume = useResumeRow(item?.id ?? "");
 
   // The item's own art is always the ambient backdrop here — card hovers in the
   // related row must not repaint it. Missing art falls back to season, then show.
@@ -91,6 +88,7 @@ export function ItemDetailPage() {
     technical?.summary?.duration_seconds != null ? Math.round(technical.summary.duration_seconds / 60) : null;
   const effectiveYear = item.year ?? extractYear(item.release_date);
   const progress = progressMap[item.id];
+  const resume = typeof progress === "number" && progress > 0;
   const visibleCast = castExpanded ? item.cast : item.cast.slice(0, CAST_COLLAPSED);
   const visibleCrew = crewExpanded ? item.crew : item.crew.slice(0, CREW_COLLAPSED);
   const isEpisode = item.season_id != null;
@@ -174,14 +172,14 @@ export function ItemDetailPage() {
               disabled={item.missing_since != null}
               onClick={() => {
                 if (isMusic && musicPlayback) {
-                  musicPlayback.play([item.id], 0, Boolean(resume));
+                  musicPlayback.play([item.id], 0, resume);
                   return;
                 }
                 void navigate({ to: "/player/$id", params: { id: item.id } });
               }}
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
+              {resume ? strings.detail.resume : strings.detail.play}
             </Button>
             {/* Watch together — video items only (music tracks can't join a shared session). */}
             {canHaveSubtitles && item.missing_since == null && <WatchTogetherButton itemId={item.id} />}

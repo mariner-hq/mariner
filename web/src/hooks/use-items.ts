@@ -304,20 +304,5 @@ export function useProgressMap(viewer = "", detail?: ItemResponse): Record<strin
   }, [continueWatching, detail, hints, viewer]);
 }
 
-/** Cached row for resume affordances; playback discovers its own viewer-bound position. */
-export function useResumeRow(itemId: string) {
-  const continueWatching = useContinueWatchingRows();
-  return useMemo(() => {
-    const row = continueWatching?.find((item) => item.id === itemId);
-    if (!row) return null;
-    const pos = row.position_seconds;
-    if (typeof pos !== "number" || pos <= 0) return null;
-    return {
-      positionSeconds: pos,
-      durationSeconds: typeof row.duration_seconds === "number" ? row.duration_seconds : 0,
-    };
-  }, [continueWatching, itemId]);
-}
-
 /** Entry id for navigation — show id for shows, item id otherwise. */
 export { entryId };
