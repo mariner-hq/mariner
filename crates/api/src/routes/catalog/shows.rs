@@ -58,6 +58,7 @@ pub fn router() -> Router<crate::AppState> {
     ),
     responses(
         (status = 200, description = "Show summary cards", body = PageResponse<ShowSummaryResponse>),
+        (status = 400, description = "Malformed query, including invalid offset or limit", body = String, content_type = "text/plain"),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"

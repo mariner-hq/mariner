@@ -51,7 +51,8 @@ export const browseKeys = {
 };
 
 export const itemKeys = {
-  playback: (id: string, viewer: string) => ["playback", viewer, id] as const,
+  viewerPlayback: (viewer: string) => ["playback", viewer] as const,
+  playback: (id: string, viewer: string) => [...itemKeys.viewerPlayback(viewer), id] as const,
   watchedChange: (id: string, viewer: string) => ["watched-change", viewer, id] as const,
   all: ["items"] as const,
   detail: (id: string) => ["items", id] as const,

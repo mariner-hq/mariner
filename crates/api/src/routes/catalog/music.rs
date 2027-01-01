@@ -37,6 +37,7 @@ pub fn router() -> Router<crate::AppState> {
     params(PaginationParams),
     responses(
         (status = 200, description = "List of artists with album counts", body = PageResponse<ArtistResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -69,6 +70,7 @@ pub async fn list_artists(
     params(("id" = String, Path, description = "Artist id"), PaginationParams),
     responses(
         (status = 200, description = "Artist details with albums", body = ArtistDetailResponse),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 404, description = "Artist not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -107,6 +109,7 @@ pub async fn get_artist(
     params(("id" = String, Path, description = "Artist id"), PaginationParams),
     responses(
         (status = 200, description = "List of albums", body = PageResponse<AlbumResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 404, description = "Artist not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),

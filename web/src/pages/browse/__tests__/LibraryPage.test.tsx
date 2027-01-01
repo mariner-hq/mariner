@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { acceptPlayback } from "@/lib/playback-cache";
+import { homeKeys } from "@/lib/query-keys";
+import { snapshot } from "@/features/player/__tests__/playback-snapshot";
 
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { makeLibrary, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
@@ -91,6 +94,31 @@ function renderLibraryPage(initialPath = "/library") {
 }
 
 describe("LibraryPage", () => {
+  it.each(["watched", "reset"])("clears a filtered card's cached progress after %s without more requests", async intent => {
+    const id = "i1";
+    const partial = { media_item_id: id, completed: false, position_seconds: 45, duration_seconds: 100, updated_at: 1 };
+    browseListMock.mockResolvedValue(apiOk({
+      items: [makeMovieEntry({ id, title: "Test Movie" })], limit: BROWSE_PAGE_SIZE, offset: 0, total: 1,
+    }));
+    const read = mocks("playback.items.playback_sync.get").mockReset();
+    const launch = mocks("playback.items.playback_sync.post").mockReset();
+    const { queryClient } = renderLibraryPage("/library?kind_in=movie");
+    const loadHome = vi.fn(async () => ({ continue_watching: [{ id, position_seconds: 45, duration_seconds: 100 }] }));
+    await act(async () => { await queryClient.fetchQuery({ queryKey: homeKeys.feed, queryFn: loadHome }); });
+    expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
+    act(() => { acceptPlayback(queryClient, id, { ...snapshot(null, 9), viewer_id: "other" }); });
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
+    const state = intent === "watched" ? { ...partial, completed: true, position_seconds: 100 } : null;
+    act(() => { acceptPlayback(queryClient, id, { ...snapshot(state, 2), viewer_id: "u1" }); });
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    act(() => { acceptPlayback(queryClient, id, { ...snapshot(partial, 1), viewer_id: "u1" }); });
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(loadHome).toHaveBeenCalledOnce();
+    expect(browseListMock).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
   it.each(["movie", "tv"] as const)("keeps %s scoped when filtering and can return to Libraries", async (section) => {
     listGetMock.mockResolvedValue(apiOk([...LIBRARIES, makeLibrary({ id: "archive", name: "Archive", type: section })]));
     browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total: 0 }));

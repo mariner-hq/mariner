@@ -2,6 +2,63 @@
 
 use super::*;
 
+const PAGED_GETS: [&str; 9] = [
+    "/api/v1/shows",
+    "/api/v1/artists",
+    "/api/v1/artists/{id}/albums",
+    "/api/v1/downloads",
+    "/api/v1/admin/downloads",
+    "/api/v1/sessions",
+    "/api/v1/me/sessions",
+    "/api/v1/artists/{id}",
+    "/api/v1/libraries/{id}/markers-status",
+];
+
+#[tokio::test]
+async fn malformed_pagination_returns_plain_text_bad_request() {
+    let fixture = seed_fixture().await;
+    let app = app(&fixture.state);
+    for template in PAGED_GETS {
+        let id = if template.starts_with("/api/v1/libraries/") {
+            fixture.tv_library.id.as_str()
+        } else {
+            fixture.artist_id.as_str()
+        };
+        let path = template.replace("{id}", id);
+        for field in ["offset", "limit"] {
+            let uri = format!("{path}?{field}=invalid");
+            let request = Request::get(&uri)
+                .header("cookie", format!("mariner_session={}", fixture.token))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+            let content_type = response.headers()["content-type"].to_str().unwrap();
+            assert_eq!(content_type.split(';').next(), Some("text/plain"), "{uri}");
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let message = std::str::from_utf8(&body).unwrap();
+            assert!(
+                message.starts_with("Failed to deserialize"),
+                "{uri}: {message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_pagination_is_documented_as_plain_text() {
+    let spec: Value = serde_json::from_str(&crate::openapi_json().unwrap()).unwrap();
+    for path in PAGED_GETS {
+        let response = &spec["paths"][path]["get"]["responses"]["400"];
+        assert_eq!(
+            response["content"]["text/plain"]["schema"]["type"], "string",
+            "{path}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn v1_listings_return_bounded_pages_by_default() {
     let fixture = seed_fixture().await;

@@ -61,7 +61,7 @@ export function LibraryPage() {
   const { items: entries, total, showFooter, loadMore, recovery, isLoading, isFetching, isError, refetch } =
     useBrowseEntries(section && current ? { kind: "all" } : { kind: "library", id: libraryId },
       sort, section ? { ...filters, kind_in: section } : filters, visit);
-  const progressMap = useProgressMap();
+  const progressMap = useProgressMap(user?.id);
   const startScan = useStartScan();
   const [scanError, setScanError] = useState<string | null>(null);
 

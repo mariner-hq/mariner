@@ -105,6 +105,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "403": {
             "description": "Admin only",
             "content": {
@@ -2227,6 +2237,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -2285,6 +2305,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ArtistDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -2367,6 +2397,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_AlbumResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -3926,6 +3966,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_DownloadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -9232,6 +9282,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -10135,6 +10195,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_SessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -11936,6 +12006,16 @@
               }
             }
           },
+          "400": {
+            "description": "Malformed offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -13367,6 +13447,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PageResponse_ShowSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query, including invalid offset or limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }

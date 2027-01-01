@@ -47,7 +47,7 @@ export function ItemDetailPage() {
   const showRating = useShowRating();
   // Art curation and per-field metadata overrides are admin-only (the server refuses both).
   const isAdmin = currentUser?.is_admin === true;
-  const progressMap = useProgressMap();
+  const progressMap = useProgressMap(currentUser?.id, item);
   const { data: technical } = useTechnicalInfo(id);
   const { related: relatedItems } = useRelatedItems(item, library?.type, currentUser?.profile);
   // Episodes recommend shows; the containing show is excluded (resolved via its season).

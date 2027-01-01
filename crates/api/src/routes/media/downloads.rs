@@ -275,6 +275,7 @@ async fn serve_download(
     params(PaginationParams),
     responses(
         (status = 200, description = "The caller's downloads", body = PageResponse<DownloadResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
     )
 )]
 async fn list_downloads(
@@ -482,6 +483,7 @@ async fn delete_download(
     params(PaginationParams),
     responses(
         (status = 200, description = "All downloads with owning user", body = PageResponse<AdminDownloadResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 403, description = "Admin only", body = ErrorBody),
     )
 )]

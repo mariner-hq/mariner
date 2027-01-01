@@ -8048,6 +8048,15 @@ export interface operations {
                     "application/json": components["schemas"]["PageResponse_AdminDownloadResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Admin only */
             403: {
                 headers: {
@@ -10083,6 +10092,15 @@ export interface operations {
                     "application/json": components["schemas"]["PageResponse_ArtistResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -10118,6 +10136,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtistDetailResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Artist not found */
@@ -10173,6 +10200,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_AlbumResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Artist not found */
@@ -11563,6 +11599,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_DownloadResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
         };
@@ -15613,6 +15658,15 @@ export interface operations {
                     "application/json": components["schemas"]["MarkerStatusResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -16402,6 +16456,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_SessionResponse"];
+                };
+            };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Authentication required */
@@ -17812,6 +17875,15 @@ export interface operations {
                     "application/json": components["schemas"]["PageResponse_SessionResponse"];
                 };
             };
+            /** @description Malformed offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Authentication required */
             401: {
                 headers: {
@@ -19138,6 +19210,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageResponse_ShowSummaryResponse"];
+                };
+            };
+            /** @description Malformed query, including invalid offset or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Internal server error */

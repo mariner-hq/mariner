@@ -287,6 +287,7 @@ async fn get_stats(
     params(PaginationParams),
     responses(
         (status = 200, description = "The caller's sessions", body = PageResponse<dto::SessionResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
     ),
     tag = "me"

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from "react";
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { queryOptions, replaceEqualDeep, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { validSnapshot } from "@/lib/playback-sync";
 import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
@@ -233,13 +234,48 @@ function useContinueWatchingRows() {
   return useQueryCacheData<components["schemas"]["HomeResponse"]>(homeKeys.feed)?.continue_watching;
 }
 
-/** Watched-progress fraction per item from the cached continue-watching response.
- *  Reads through `useQueryCacheData` because observers do not re-render on other
- *  keys' cache updates. */
-export function useProgressMap(): Record<string, number> {
+type Snapshot = components["schemas"]["PlaybackSyncResponse"];
+
+/** One cache subscription for the grid, with no per-card queries or network reads. */
+function usePlaybackHints(viewer: string, itemId?: string) {
+  const cache = useQueryClient();
+  const store = useMemo(() => {
+    const prefix = itemId ? itemKeys.playback(itemId, viewer) : itemKeys.viewerPlayback(viewer);
+    let previous: Record<string, Snapshot> = {};
+    let dirty = true;
+    return {
+      subscribe: (notify: () => void) => {
+        // Recheck for writes between render and subscription. Subsequent
+        // unrelated renders can reuse the projection without scanning the cache.
+        dirty = true;
+        return cache.getQueryCache().subscribe(({ query, type }) => {
+          if (type !== "added" && type !== "removed" && type !== "updated") return;
+          if (!prefix.every((part, index) => query.queryKey[index] === part)) return;
+          dirty = true;
+          notify();
+        });
+      },
+      read: () => {
+        if (!viewer || !dirty) return previous;
+        dirty = false;
+        const next: Record<string, Snapshot> = {};
+        for (const [key, value] of cache.getQueriesData<Snapshot>({ queryKey: prefix })) {
+          const id = key[2];
+          if (typeof id === "string" && value && validSnapshot(value, viewer, id)) next[id] = value;
+        }
+        previous = replaceEqualDeep(previous, next);
+        return previous;
+      },
+    };
+  }, [cache, itemId, viewer]);
+  return useSyncExternalStore(store.subscribe, store.read);
+}
+
+/** Home has no revision. Prefer the latest authenticated snapshot, including
+ * a reset or completion, without changing Home membership or lifetime plays. */
+export function useProgressMap(viewer = "", detail?: ItemResponse): Record<string, number> {
   const continueWatching = useContinueWatchingRows();
-  // Memoized on the cached array reference: a fresh object every render would
-  // churn HomePage → MediaRow props.
+  const hints = usePlaybackHints(viewer, detail?.id);
   return useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of continueWatching ?? []) {
@@ -249,8 +285,23 @@ export function useProgressMap(): Record<string, number> {
         map[item.id] = Math.min(pos / dur, 1);
       }
     }
+    function project(id: string, { state }: Snapshot) {
+      if (state && !state.completed && state.position_seconds > 0 && state.duration_seconds > 0) {
+        map[id] = state.position_seconds / state.duration_seconds;
+      } else {
+        delete map[id];
+      }
+    }
+    for (const [id, hint] of Object.entries(hints)) project(id, hint);
+    if (detail?.watched?.eligible) {
+      const { id } = detail;
+      const seed = detail.watched.snapshot;
+      if (seed?.outcome === "current" && validSnapshot(seed, viewer, id)) {
+        if (!hints[id] || seed.revision > hints[id].revision) project(id, seed);
+      } else if (!hints[id]) delete map[id];
+    }
     return map;
-  }, [continueWatching]);
+  }, [continueWatching, detail, hints, viewer]);
 }
 
 /** Cached row for resume affordances; playback discovers its own viewer-bound position. */

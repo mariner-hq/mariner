@@ -199,6 +199,7 @@ async fn update_markers(
     params(("id" = String, Path, description = "Library id"), PaginationParams),
     responses(
         (status = 200, description = "Marker analysis status", body = MarkerStatusResponse),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "Library not found", body = ErrorBody),

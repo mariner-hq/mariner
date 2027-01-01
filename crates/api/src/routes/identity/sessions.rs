@@ -35,6 +35,7 @@ pub fn router() -> Router<crate::AppState> {
     params(PaginationParams),
     responses(
         (status = 200, description = "All sessions with owning user", body = PageResponse<SessionResponse>),
+        (status = 400, description = "Malformed offset or limit", body = String, content_type = "text/plain"),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
     )
