@@ -5,6 +5,27 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 #[derive(Serialize, ToSchema)]
+pub(crate) struct AuthResponse {
+    user: UserResponse,
+    /// Opaque session token for `Authorization: Bearer <token>`. Login and
+    /// registration also set a session cookie. Device polling sets no cookies.
+    token: String,
+}
+
+impl AuthResponse {
+    pub(crate) fn new(
+        user: &mariner_core::User,
+        profile: &mariner_core::Profile,
+        token: &str,
+    ) -> Self {
+        Self {
+            user: UserResponse::from_user_and_profile(user, profile),
+            token: token.to_owned(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct DeviceStartResponse {
     /// Private polling credential. Never display, log or include in a URL.
     device_code: String,
@@ -22,8 +43,8 @@ impl From<mariner_core::services::identity::pairing::Codes> for DeviceStartRespo
     fn from(codes: mariner_core::services::identity::pairing::Codes) -> Self {
         use mariner_core::services::identity::pairing::{INTERVAL, LIFETIME};
         Self {
-            device_code: codes.device_code,
-            user_code: codes.user_code,
+            device_code: codes.device_code.into_string(),
+            user_code: codes.user_code.into_string(),
             verification_uri: "/connect".into(),
             expires_in: LIFETIME.as_secs(),
             interval: INTERVAL.as_secs(),

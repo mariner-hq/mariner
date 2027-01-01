@@ -10096,12 +10096,33 @@
         ],
         "summary": "End all sessions for this account, including this request's session. Retain device records.",
         "operationId": "logout_everywhere",
+        "parameters": [
+          {
+            "name": "X-Mariner-Expected-User",
+            "in": "header",
+            "description": "Account ID displayed at confirmation. Refresh the account and reconfirm on conflict.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "Signed out everywhere"
           },
           "401": {
             "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Missing or mismatched account confirmation",
             "content": {
               "application/json": {
                 "schema": {
@@ -15670,7 +15691,7 @@
         "properties": {
           "token": {
             "type": "string",
-            "description": "Opaque session token. Send it as `Authorization: Bearer <token>` on API\nrequests or rely on the `mariner_session` cookie set by the same response."
+            "description": "Opaque session token for `Authorization: Bearer <token>`. Login and\nregistration also set a session cookie. Device polling sets no cookies."
           },
           "user": {
             "$ref": "#/components/schemas/UserResponse"

@@ -1,7 +1,7 @@
 //! Short-lived TV sign-in challenges. No lock is held across database work.
 
-use super::auth::AuthService;
-use crate::{SessionId, UserId, services::ServiceError};
+use super::auth::{AuthService, ValidatedSession};
+use crate::{ModelError, SessionId, UserId, services::ServiceError};
 use rand_core::{OsRng, RngCore};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -24,8 +24,64 @@ pub enum PairingError {
 }
 
 pub struct Codes {
-    pub user_code: String,
-    pub device_code: String,
+    pub user_code: UserCode,
+    pub device_code: DeviceCode,
+}
+
+// Neither code implements Debug or Display. Only the start response exposes them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UserCode(String);
+
+impl UserCode {
+    // Exactly 32 symbols, excluding easily confused 0/O and 1/I.
+    const SYMBOLS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+    fn generate() -> Self {
+        let mut bytes = [0; 8];
+        OsRng.fill_bytes(&mut bytes);
+        let mut code: String = bytes
+            .iter()
+            .map(|b| Self::SYMBOLS[(b & 31) as usize] as char)
+            .collect();
+        code.insert(4, '-');
+        Self(code)
+    }
+
+    pub fn parse(code: String) -> Result<Self, PairingError> {
+        if code.len() != 9
+            || !code.bytes().enumerate().all(|(i, b)| {
+                if i == 4 {
+                    b == b'-'
+                } else {
+                    Self::SYMBOLS.contains(&b)
+                }
+            })
+        {
+            return Err(PairingError::Invalid);
+        }
+        Ok(Self(code))
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+pub struct DeviceCode(Uuid);
+
+impl DeviceCode {
+    pub fn parse(code: &str) -> Result<Self, PairingError> {
+        let uuid = Uuid::parse_str(code).map_err(|_| PairingError::Invalid)?;
+        if uuid.to_string() != code {
+            return Err(PairingError::Invalid);
+        }
+        Ok(Self(uuid))
+    }
+
+    pub fn into_string(self) -> String {
+        self.0.to_string()
+    }
 }
 
 struct Approval {
@@ -40,7 +96,7 @@ enum Decision {
 }
 
 struct Challenge {
-    user_code: String,
+    user_code: UserCode,
     deadline: Instant,
     next_poll: Instant,
     decision: Decision,
@@ -48,20 +104,7 @@ struct Challenge {
 
 #[derive(Default)]
 pub struct PairingService {
-    challenges: Mutex<HashMap<String, Challenge>>,
-}
-
-fn display_code() -> String {
-    // Exactly 32 symbols, excluding easily confused 0/O and 1/I.
-    const SYMBOLS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut bytes = [0; 8];
-    OsRng.fill_bytes(&mut bytes);
-    let mut code: String = bytes
-        .iter()
-        .map(|b| SYMBOLS[(b & 31) as usize] as char)
-        .collect();
-    code.insert(4, '-');
-    code
+    challenges: Mutex<HashMap<DeviceCode, Challenge>>,
 }
 
 impl PairingService {
@@ -72,14 +115,14 @@ impl PairingService {
         if active.len() >= MAX_CHALLENGES {
             return Err(PairingError::Limited);
         }
-        let mut user_code = display_code();
+        let mut user_code = UserCode::generate();
         while active.values().any(|c| c.user_code == user_code) {
-            user_code = display_code();
+            user_code = UserCode::generate();
         }
-        let device_code = Uuid::new_v4().to_string();
+        let device_code = DeviceCode(Uuid::new_v4());
         // Keep both codes reserved until expiry, including after a denial.
         active.insert(
-            device_code.clone(),
+            device_code,
             Challenge {
                 user_code: user_code.clone(),
                 deadline: now + LIFETIME,
@@ -95,7 +138,7 @@ impl PairingService {
 
     pub fn decide(
         &self,
-        code: &str,
+        code: &UserCode,
         account: UserId,
         session: SessionId,
         approve: bool,
@@ -103,7 +146,7 @@ impl PairingService {
         let mut active = self.challenges.lock().unwrap_or_else(|e| e.into_inner());
         let challenge = active
             .values_mut()
-            .find(|c| c.user_code == code)
+            .find(|c| &c.user_code == code)
             .filter(|c| c.deadline > Instant::now() && matches!(c.decision, Decision::Pending))
             .ok_or(PairingError::Invalid)?;
         challenge.decision = if approve {
@@ -114,7 +157,7 @@ impl PairingService {
         Ok(())
     }
 
-    fn claim(&self, code: &str) -> Result<Option<(Approval, Instant)>, PairingError> {
+    fn claim(&self, code: &DeviceCode) -> Result<Option<(Approval, Instant)>, PairingError> {
         let mut active = self.challenges.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let challenge = active
@@ -140,22 +183,65 @@ impl PairingService {
 
     pub async fn poll(
         &self,
-        code: &str,
+        code: &DeviceCode,
         auth: &AuthService,
-    ) -> Result<Option<String>, PairingError> {
+    ) -> Result<Option<(String, ValidatedSession)>, PairingError> {
         let Some((approval, deadline)) = self.claim(code)? else {
             return Ok(None);
         };
         let token = auth
             .redeem_device(approval.account, approval.session, deadline)
-            .await?;
-        token.map(Some).ok_or(PairingError::Invalid)
+            .await?
+            .ok_or(PairingError::Invalid)?;
+        // Account-wide logout can commit between issuance and this read.
+        let viewer = auth
+            .validate_session(&token)
+            .await
+            .map_err(|error| match error {
+                ServiceError::Repository(ModelError::InvalidCredentials) => PairingError::Invalid,
+                other => PairingError::Service(other),
+            })?;
+        Ok(Some((token, viewer)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pending_poll_preserves_approval_until_cooldown_then_redeems_once() {
+        let db = crate::test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let user = crate::test_support::seed_user(&db.handle, "viewer", false).await;
+        let phone = auth.create_session(user.id.clone()).await.unwrap();
+        let session = auth.validate_session(&phone).await.unwrap();
+        let service = PairingService::default();
+        let codes = service.start().unwrap();
+        let code = &codes.device_code;
+        assert!(service.poll(code, &auth).await.unwrap().is_none());
+        service
+            .decide(&codes.user_code, user.id.clone(), session.session_id, true)
+            .unwrap();
+        assert!(matches!(
+            service.poll(code, &auth).await,
+            Err(PairingError::Limited)
+        ));
+        service
+            .challenges
+            .lock()
+            .unwrap()
+            .get_mut(code)
+            .unwrap()
+            .next_poll -= INTERVAL;
+        let (token, viewer) = service.poll(code, &auth).await.unwrap().unwrap();
+        assert_eq!(viewer.user.id, user.id);
+        assert_ne!(token, phone);
+        assert!(matches!(
+            service.poll(code, &auth).await,
+            Err(PairingError::Invalid)
+        ));
+    }
 
     #[test]
     fn expiry_applies_before_and_after_approval_and_releases_capacity() {

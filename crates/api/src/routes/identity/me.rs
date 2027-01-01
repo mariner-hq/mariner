@@ -9,7 +9,7 @@ use crate::routes::dto;
 use crate::routes::dto::PageResponse;
 use crate::routes::pagination::PaginationParams;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -39,12 +39,21 @@ pub fn router() -> Router<crate::AppState> {
 
 /// End all sessions for this account, including this request's session. Retain device records.
 #[utoipa::path(delete, path = "/api/v1/me/sessions", tag = "me",
+    params(("X-Mariner-Expected-User" = String, Header, description = "Account ID displayed at confirmation. Refresh the account and reconfirm on conflict.")),
     responses((status = 204, description = "Signed out everywhere"), (status = 401, body = ErrorBody),
+              (status = 409, description = "Missing or mismatched account confirmation", body = ErrorBody),
               (status = 500, body = ErrorBody), (status = 503, body = ErrorBody)))]
 async fn logout_everywhere(
     auth: AuthUser,
     State(state): State<crate::AppState>,
+    headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
+    let expected = headers
+        .get("x-mariner-expected-user")
+        .and_then(|v| v.to_str().ok());
+    if expected != Some(auth.id().as_str()) {
+        return Err(ApiError::Conflict("Account changed. Confirm again.".into()));
+    }
     state.auth_service.destroy_user_sessions(auth.id()).await?;
     Ok(StatusCode::NO_CONTENT)
 }

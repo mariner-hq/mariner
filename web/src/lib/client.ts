@@ -528,8 +528,8 @@ export const client = {
     sessions: {
       get: (query: paths["/api/v1/me/sessions"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/me/sessions", { params: { query }, ...init }),
-      delete: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.DELETE("/api/v1/me/sessions", { ...init }),
+      delete: (header: paths["/api/v1/me/sessions"]["delete"]["parameters"]["header"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.DELETE("/api/v1/me/sessions", { params: { header }, ...init }),
       deleteById: {
         delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/me/sessions/{id}", { params: { path: { id } }, ...init }),

@@ -1,15 +1,14 @@
 //! Device sign-in: the viewer decides, only the initiating TV receives a bearer.
 
-use super::auth::AuthResponse;
 use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{AuthUser, ClientIpExtractor};
-use crate::routes::dto::DeviceStartResponse;
+use crate::routes::dto::{AuthResponse, DeviceStartResponse};
 use axum::extract::{State, rejection::JsonRejection};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::post};
-use mariner_core::services::identity::pairing::PairingError;
+use mariner_core::services::identity::pairing::{DeviceCode, PairingError, UserCode};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -93,7 +92,7 @@ async fn approve(
         return Err(ApiError::Conflict("Account changed. Confirm again.".into()));
     }
     state.pairing.decide(
-        &decision.user_code,
+        &UserCode::parse(decision.user_code)?,
         auth.id(),
         auth.session_id,
         decision.approve,
@@ -112,13 +111,15 @@ async fn poll(
     body: Result<Json<DevicePoll>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(request) = body.map_err(|_| PairingError::Invalid)?;
-    let Some(token) = state
+    let Some((token, viewer)) = state
         .pairing
-        .poll(&request.device_code, &state.auth_service)
+        .poll(
+            &DeviceCode::parse(&request.device_code)?,
+            &state.auth_service,
+        )
         .await?
     else {
         return Ok(StatusCode::ACCEPTED.into_response());
     };
-    let viewer = state.auth_service.validate_session(&token).await?;
     Ok(Json(AuthResponse::new(&viewer.user, &viewer.profile, &token)).into_response())
 }

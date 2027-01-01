@@ -25,7 +25,6 @@ fn app(state: crate::AppState) -> Router {
 async fn request(app: &Router, path: &str, token: &str, body: Value) -> Response {
     let method = match path {
         ME | DEVICES => "GET",
-        "/api/v1/me/sessions" => "DELETE",
         _ => "POST",
     };
     let mut req = Request::builder().method(method).uri(path);
@@ -48,6 +47,23 @@ async fn request(app: &Router, path: &str, token: &str, body: Value) -> Response
         assert!(!response.headers().contains_key("set-cookie"));
     }
     response
+}
+
+async fn logout_everywhere(app: &Router, token: &str, expected: Option<&str>) -> StatusCode {
+    let mut request = Request::delete("/api/v1/me/sessions");
+    request = if token.starts_with("Bearer ") {
+        request.header("authorization", token)
+    } else {
+        request.header("cookie", format!("mariner_session={token}"))
+    };
+    if let Some(id) = expected {
+        request = request.header("X-Mariner-Expected-User", id);
+    }
+    app.clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
 }
 
 async fn start(app: &Router) -> Value {
@@ -168,12 +184,11 @@ async fn logout_before_and_after_redemption_and_account_wide_signout() {
     assert_eq!(request(&app, ME, &tv, Value::Null).await.status(), 200);
     let remaining = start(&app).await;
     assert_eq!(decide(&app, &laptop, &remaining, true).await, 204);
-    assert_eq!(
-        request(&app, "/api/v1/me/sessions", &tv, Value::Null)
-            .await
-            .status(),
-        204
-    );
+    let displayed = account.to_string();
+    assert_eq!(logout_everywhere(&app, &other, Some(&displayed)).await, 409);
+    assert_eq!(logout_everywhere(&app, &laptop, None).await, 409);
+    assert_eq!(request(&app, ME, &laptop, Value::Null).await.status(), 200);
+    assert_eq!(logout_everywhere(&app, &tv, Some(&displayed)).await, 204);
     assert_eq!(
         request(&app, POLL, "", poll(&remaining)).await.status(),
         400

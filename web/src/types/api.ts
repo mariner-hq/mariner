@@ -4466,8 +4466,8 @@ export interface components {
         };
         AuthResponse: {
             /**
-             * @description Opaque session token. Send it as `Authorization: Bearer <token>` on API
-             *     requests or rely on the `mariner_session` cookie set by the same response.
+             * @description Opaque session token for `Authorization: Bearer <token>`. Login and
+             *     registration also set a session cookie. Device polling sets no cookies.
              */
             token: string;
             user: components["schemas"]["UserResponse"];
@@ -16361,7 +16361,10 @@ export interface operations {
     logout_everywhere: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Account ID displayed at confirmation. Refresh the account and reconfirm on conflict. */
+                "X-Mariner-Expected-User": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -16375,6 +16378,15 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing or mismatched account confirmation */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

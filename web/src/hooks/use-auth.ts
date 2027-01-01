@@ -60,21 +60,16 @@ export function useLogin() {
 
 export const SignOutContext = createContext<(() => void) | null>(null);
 
-export function useLogout(
-  onSignedOut: (outcome: "expired" | "signed-out") => void,
-  scope: "current" | "everywhere" = "current",
-) {
+export function useLogout(onSignedOut: (outcome: "expired" | "signed-out") => void) {
   const queryClient = useQueryClient();
-  return useMutation<"expired" | "signed-out", unknown, void>({
+  return useMutation<"expired" | "signed-out", unknown, void | { everywhereFor: string }>({
     networkMode: "always",
-    mutationFn: async () => {
-      const result = scope === "everywhere"
-        ? await client.me.sessions.delete()
-        : await client.auth.logout.post();
-      if (scope === "everywhere") {
-        assertSuccess(result);
+    mutationFn: async (target) => {
+      if (target) {
+        assertSuccess(await client.me.sessions.delete({ "X-Mariner-Expected-User": target.everywhereFor }));
         return "signed-out";
       }
+      const result = await client.auth.logout.post();
       if (result.response?.status === 401) return "expired";
       assertSuccess(result);
       return "signed-out";

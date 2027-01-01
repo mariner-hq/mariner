@@ -53,6 +53,8 @@ const PREFS = {
 };
 
 beforeEach(() => {
+  vi.mocked(assignDocument).mockClear();
+  mocks("me.sessions.delete").mockReset();
   prefsGet.mockReset();
   statsGet.mockReset();
   devicesGet.mockReset();
@@ -91,7 +93,23 @@ describe("ProfilePage", () => {
     const dialog = within(await screen.findByRole("dialog"));
     fireEvent.click(dialog.getByRole("button", { name: strings.connect.everywhere }));
     await waitFor(() => expect(assignDocument).toHaveBeenCalledWith("/login"));
+    expect(revoke).toHaveBeenCalledExactlyOnceWith({ "X-Mariner-Expected-User": "u1" });
+  });
+
+  it("requires a fresh confirmation if another tab changes accounts", async () => {
+    const revoke = mocks("me.sessions.delete").mockResolvedValue({
+      error: { code: "conflict", message: "Account changed" },
+    });
+    renderWithProvider(<ProfilePage />);
+    fireEvent.click(await screen.findByText(strings.connect.everywhere));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/@alice/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: strings.connect.everywhere }));
+    await screen.findByText(strings.connect.changed);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(strings.connect.everywhere)).toBeDisabled();
     expect(revoke).toHaveBeenCalledOnce();
+    expect(assignDocument).not.toHaveBeenCalled();
   });
 
   it("renders every registered preference, including an unlabelled one", async () => {

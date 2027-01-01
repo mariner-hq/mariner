@@ -618,7 +618,7 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::auth::LoginRequest,
             routes::auth::RegisterRequest,
             routes::auth::PinOverrideRequest,
-            routes::auth::AuthResponse,
+            routes::dto::AuthResponse,
             routes::dto::DeviceStartResponse,
             routes::identity::pairing::DeviceDecision,
             routes::identity::pairing::DevicePoll,
