@@ -8,7 +8,7 @@ const { useChangelogMock } = vi.hoisted(() => ({ useChangelogMock: vi.fn() }));
 
 vi.mock("@/hooks/use-meta", () => ({ useChangelog: useChangelogMock }));
 
-import { ChangelogList } from "@/components/ChangelogList";
+import { ChangelogFeed } from "@/pages/meta/ChangelogPage";
 
 const RELEASES: Release[] = [
   {
@@ -31,7 +31,7 @@ describe("ChangelogList", () => {
       refetch: vi.fn(),
     });
 
-    renderWithProvider(<ChangelogList />);
+    renderWithProvider(<ChangelogFeed />);
 
     expect(screen.getByText("Party mode")).toBeVisible();
     expect(screen.getByText("HLS audio fix")).not.toBeVisible();
@@ -52,7 +52,7 @@ describe("ChangelogList", () => {
       refetch,
     });
 
-    renderWithProvider(<ChangelogList />);
+    renderWithProvider(<ChangelogFeed />);
 
     expect(screen.getByText(strings.changelog.loadError)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: strings.changelog.retry }));
@@ -67,7 +67,7 @@ describe("ChangelogList", () => {
       refetch: vi.fn(),
     });
 
-    renderWithProvider(<ChangelogList />);
+    renderWithProvider(<ChangelogFeed />);
 
     expect(screen.getByText(strings.changelog.empty)).toBeInTheDocument();
   });
@@ -80,7 +80,7 @@ describe("ChangelogList", () => {
       refetch: vi.fn(),
     });
 
-    const { container } = renderWithProvider(<ChangelogList />);
+    const { container } = renderWithProvider(<ChangelogFeed />);
 
     expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
     expect(screen.queryByText(strings.changelog.latest)).not.toBeInTheDocument();

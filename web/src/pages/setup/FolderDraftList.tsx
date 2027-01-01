@@ -3,6 +3,7 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { languageOptions } from "@/lib/media-codes";
+import { Select } from "@/components/ui/Select";
 import {
   LIBRARY_TYPES,
   LIBRARY_TYPE_LABELS,
@@ -89,21 +90,16 @@ export function FolderDraftList({
                   <label htmlFor={`folder-language-${draft.path}`} className="text-xs text-on-surface-variant">
                     {strings.admin.libraries.language}
                   </label>
-                  <select
+                  <Select
+                    options={languageOptions}
+                    placeholder={strings.admin.libraries.languageDefault}
                     id={`folder-language-${draft.path}`}
                     aria-label={`${strings.admin.libraries.language}: ${draft.path}`}
                     value={draft.language ?? ""}
                     disabled={creating || state.status === "created"}
                     onChange={(event) => onLanguageChange(draft.path, event.target.value)}
                     className="rounded border border-outline-variant/30 bg-surface-container px-2 py-1 text-xs text-on-surface"
-                  >
-                    <option value="">{strings.admin.libraries.languageDefault}</option>
-                    {languageOptions.map(({ value, label }) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               )}
 
