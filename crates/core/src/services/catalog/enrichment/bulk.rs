@@ -213,7 +213,7 @@ impl EnrichmentService {
         Ok(rows)
     }
 
-    /// One v1 page. Zero retains the original bulk read contract.
+    /// One bounded page. Bulk jobs select targets independently of the UI.
     pub async fn pending_page(
         &self,
         filter: PendingMetadataFilter,
@@ -221,7 +221,7 @@ impl EnrichmentService {
         limit: u64,
     ) -> Result<PendingEnrichmentPage, EnrichmentError> {
         let total = pending_metadata::count(self.pool(), &filter).await?;
-        let limit = limit.min(200);
+        let limit = limit.clamp(1, crate::PageWindow::MAX_LIMIT as u64);
         let offset = page
             .saturating_sub(1)
             .saturating_mul(limit)

@@ -6,10 +6,10 @@ import { renderHookWithProvider } from "@/test/render-page";
 
 const { artists, detail } = vi.hoisted(() => ({ artists: vi.fn(), detail: vi.fn() }));
 vi.mock("@/lib/client", () => ({
-  client: { music: { artists: { page: { get: artists }, getById: { get: detail } } } },
+  client: { music: { artists: { get: artists, getById: { get: detail } } } },
 }));
 
-it("uses the artist page route and explicitly pages embedded albums", async () => {
+it("pages artists and embedded albums on the original routes", async () => {
   artists.mockResolvedValueOnce(apiOk({ items: [{ id: "a" }], offset: 0, limit: 1, has_more: true }))
     .mockResolvedValueOnce(apiOk({ items: [{ id: "b" }], offset: 1, limit: 1, has_more: false }));
   detail.mockResolvedValue(apiOk({ artist: { album_count: 1 }, albums: [{ id: "album" }], offset: 0 }));

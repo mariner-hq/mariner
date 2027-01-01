@@ -39,7 +39,6 @@ pub struct ShowsQuery {
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/shows", get(list_shows))
-        .route("/api/v1/shows/page", get(list_shows_page))
         .route("/api/v1/shows/:id", get(get_show))
         .route("/api/v1/shows/:id/related", get(related_shows))
         .route("/api/v1/shows/:id/seasons", get(get_show_seasons))
@@ -55,35 +54,6 @@ pub fn router() -> Router<crate::AppState> {
     path = "/api/v1/shows",
     params(
         ("library_id" = Option<String>, Query, description = "Restrict to shows in this library"),
-        ("limit" = Option<i64>, Query, description = "Maximum shows to return (1-100). Absent = every matching show"),
-    ),
-    responses(
-        (status = 200, description = "Show summary cards", body = [ShowSummaryResponse]),
-        (status = 500, description = "Internal server error", body = ErrorBody),
-    ),
-    tag = "shows"
-)]
-pub async fn list_shows(
-    State(state): State<crate::AppState>,
-    auth: AuthUser,
-    Query(query): Query<ShowsQuery>,
-) -> Result<Json<Vec<ShowSummaryResponse>>, ApiError> {
-    let window = query
-        .limit
-        .map_or(mariner_core::PageWindow::LEGACY_ALL, |limit| {
-            mariner_core::PageWindow::new(0, limit)
-        });
-    let mut cards = visible_shows(&state, &auth, query.library_id, window).await?;
-    cards.truncate(window.limit() as usize);
-    Ok(Json(cards))
-}
-
-/// One bounded page of show summaries.
-#[utoipa::path(
-    get,
-    path = "/api/v1/shows/page",
-    params(
-        ("library_id" = Option<String>, Query, description = "Restrict to shows in this library"),
         PaginationParams,
     ),
     responses(
@@ -92,7 +62,7 @@ pub async fn list_shows(
     ),
     tag = "shows"
 )]
-pub async fn list_shows_page(
+pub async fn list_shows(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(query): Query<ShowsQuery>,
@@ -101,22 +71,13 @@ pub async fn list_shows_page(
         offset: query.offset,
         limit: query.limit,
     });
-    let cards = visible_shows(&state, &auth, query.library_id, page).await?;
-    Ok(Json(PageResponse::from_rows(cards, page)))
-}
-
-async fn visible_shows(
-    state: &crate::AppState,
-    auth: &AuthUser,
-    library_id: Option<String>,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<ShowSummaryResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let library_id = library_id
+    let library_id = query
+        .library_id
         .as_deref()
         .map(LibraryId::parse_str)
         .transpose()?;
@@ -141,7 +102,7 @@ async fn visible_shows(
         .list_shows(library_id, page, allowed.as_deref(), restriction.as_ref())
         .await?;
     let Json(cards) = show_cards(&state.show_service, &shows, &auth.ui_language).await?;
-    Ok(cards)
+    Ok(Json(PageResponse::from_rows(cards, page)))
 }
 
 /// Up to twenty related series in relevance order, across visible libraries.
@@ -623,8 +584,8 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["title"], "The Show");
+        assert_eq!(body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(body["items"][0]["title"], "The Show");
 
         let res = app
             .clone()

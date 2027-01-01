@@ -21,7 +21,7 @@ vi.mock("@/lib/client", () => {
 });
 const mocks = createClientMocksFromRef(clientRef);
 
-const adminListGetMock = mocks("downloads.admin.page.get");
+const adminListGetMock = mocks("downloads.admin.list.get");
 const adminDeleteMock = mocks("downloads.admin.deleteById.delete");
 
 const DOWNLOADS: AdminDownloadResponse[] = [

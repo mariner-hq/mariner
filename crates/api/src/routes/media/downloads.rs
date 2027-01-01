@@ -54,14 +54,6 @@ pub fn router() -> Router<crate::AppState> {
         )
         .route("/api/v1/downloads", axum::routing::get(list_downloads))
         .route(
-            "/api/v1/downloads/page",
-            axum::routing::get(list_downloads_page),
-        )
-        .route(
-            "/api/v1/admin/downloads/page",
-            axum::routing::get(list_admin_downloads_page),
-        )
-        .route(
             "/api/v1/admin/downloads",
             axum::routing::get(list_admin_downloads),
         )
@@ -280,48 +272,21 @@ async fn serve_download(
     get,
     path = "/api/v1/downloads",
     tag = "downloads",
-    responses(
-        (status = 200, description = "All downloads of the caller", body = [DownloadResponse]),
-    )
-)]
-async fn list_downloads(
-    State(service): State<DownloadService>,
-    auth: AuthUser,
-) -> Result<Json<Vec<DownloadResponse>>, ApiError> {
-    own_downloads(&service, &auth, mariner_core::PageWindow::LEGACY_ALL)
-        .await
-        .map(Json)
-}
-
-/// One page of the caller's downloads.
-#[utoipa::path(
-    get,
-    path = "/api/v1/downloads/page",
-    tag = "downloads",
     params(PaginationParams),
     responses(
         (status = 200, description = "The caller's downloads", body = PageResponse<DownloadResponse>),
     )
 )]
-async fn list_downloads_page(
+async fn list_downloads(
     State(service): State<DownloadService>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<DownloadResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let rows = own_downloads(&service, &auth, page).await?;
-    Ok(Json(PageResponse::from_rows(rows, page)))
-}
-
-async fn own_downloads(
-    service: &DownloadService,
-    auth: &AuthUser,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<DownloadResponse>, ApiError> {
     let views = service
         .list_for_user(
             auth.user.id.clone(),
-            restriction(auth).as_ref(),
+            restriction(&auth).as_ref(),
             auth.is_admin(),
             page,
         )
@@ -331,16 +296,19 @@ async fn own_downloads(
         .map(|view| view.download.media_item_id.clone())
         .collect();
     let titles = service.titles_for_item_ids(&item_ids).await?;
-    Ok(views
-        .iter()
-        .map(|view| {
-            let title = titles
-                .get(&view.download.media_item_id)
-                .map(String::as_str)
-                .unwrap_or("download");
-            DownloadResponse::from_view(view, title)
-        })
-        .collect())
+    Ok(Json(PageResponse::from_rows(
+        views
+            .iter()
+            .map(|view| {
+                let title = titles
+                    .get(&view.download.media_item_id)
+                    .map(String::as_str)
+                    .unwrap_or("download");
+                DownloadResponse::from_view(view, title)
+            })
+            .collect(),
+        page,
+    )))
 }
 
 /// Cancel a queued/running preparation. Idempotent for terminal jobs.
@@ -511,47 +479,19 @@ async fn delete_download(
     get,
     path = "/api/v1/admin/downloads",
     tag = "downloads",
-    responses(
-        (status = 200, description = "All downloads with owning user", body = [AdminDownloadResponse]),
-        (status = 403, description = "Admin only", body = ErrorBody),
-    )
-)]
-async fn list_admin_downloads(
-    State(service): State<DownloadService>,
-    auth: AuthUser,
-) -> Result<Json<Vec<AdminDownloadResponse>>, ApiError> {
-    admin_downloads(&service, &auth, mariner_core::PageWindow::LEGACY_ALL)
-        .await
-        .map(Json)
-}
-
-/// One page of downloads across all users. Admin only.
-#[utoipa::path(
-    get,
-    path = "/api/v1/admin/downloads/page",
-    tag = "downloads",
     params(PaginationParams),
     responses(
         (status = 200, description = "All downloads with owning user", body = PageResponse<AdminDownloadResponse>),
         (status = 403, description = "Admin only", body = ErrorBody),
     )
 )]
-async fn list_admin_downloads_page(
+async fn list_admin_downloads(
     State(service): State<DownloadService>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<AdminDownloadResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let rows = admin_downloads(&service, &auth, page).await?;
-    Ok(Json(PageResponse::from_rows(rows, page)))
-}
-
-async fn admin_downloads(
-    service: &DownloadService,
-    auth: &AuthUser,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<AdminDownloadResponse>, ApiError> {
-    require_admin(auth)?;
+    require_admin(&auth)?;
     let downloads = service.list_all_admin(page).await?;
     let paths: Vec<Option<std::path::PathBuf>> = downloads
         .iter()
@@ -571,17 +511,20 @@ async fn admin_downloads(
         .map(|download| download.media_item_id.clone())
         .collect();
     let titles = service.titles_for_item_ids(&item_ids).await?;
-    Ok(downloads
-        .iter()
-        .zip(exists)
-        .map(|(download, file_exists)| {
-            let title = titles
-                .get(&download.media_item_id)
-                .map(String::as_str)
-                .unwrap_or("untitled");
-            AdminDownloadResponse::from_download(download, title, file_exists)
-        })
-        .collect())
+    Ok(Json(PageResponse::from_rows(
+        downloads
+            .iter()
+            .zip(exists)
+            .map(|(download, file_exists)| {
+                let title = titles
+                    .get(&download.media_item_id)
+                    .map(String::as_str)
+                    .unwrap_or("untitled");
+                AdminDownloadResponse::from_download(download, title, file_exists)
+            })
+            .collect(),
+        page,
+    )))
 }
 
 /// Delete any download (owner check bypassed) and its artifact. Admin only.
@@ -951,7 +894,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/downloads/page")
+                    .uri("/api/v1/downloads")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -983,7 +926,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/downloads/page")
+                    .uri("/api/v1/downloads")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

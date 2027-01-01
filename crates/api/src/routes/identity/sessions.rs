@@ -22,7 +22,6 @@ pub fn router() -> Router<crate::AppState> {
             get(list_sessions).delete(revoke_all_sessions),
         )
         .route("/api/v1/sessions/:id", delete(revoke_session))
-        .route("/api/v1/sessions/page", get(list_sessions_page))
 }
 
 /// List every session (expired included) with its owning user. Admin only.
@@ -33,26 +32,6 @@ pub fn router() -> Router<crate::AppState> {
     get,
     path = "/api/v1/sessions",
     tag = "sessions",
-    responses(
-        (status = 200, description = "All sessions with owning user", body = [SessionResponse]),
-        (status = 401, description = "Authentication required"),
-        (status = 403, description = "Admin only"),
-    )
-)]
-async fn list_sessions(
-    State(service): State<AuthService>,
-    auth: AuthUser,
-) -> Result<Json<Vec<SessionResponse>>, ApiError> {
-    admin_sessions(&service, auth, mariner_core::PageWindow::LEGACY_ALL)
-        .await
-        .map(Json)
-}
-
-/// One page of sessions with owning users. Admin only.
-#[utoipa::path(
-    get,
-    path = "/api/v1/sessions/page",
-    tag = "sessions",
     params(PaginationParams),
     responses(
         (status = 200, description = "All sessions with owning user", body = PageResponse<SessionResponse>),
@@ -60,29 +39,23 @@ async fn list_sessions(
         (status = 403, description = "Admin only"),
     )
 )]
-async fn list_sessions_page(
+async fn list_sessions(
     State(service): State<AuthService>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<SessionResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let rows = admin_sessions(&service, auth, page).await?;
-    Ok(Json(PageResponse::from_rows(rows, page)))
-}
-
-async fn admin_sessions(
-    service: &AuthService,
-    auth: AuthUser,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<SessionResponse>, ApiError> {
     require_admin(&auth)?;
 
     let sessions = service.list_sessions(page).await?;
     let current_session_id = auth.session_id;
-    Ok(sessions
-        .iter()
-        .map(|s| SessionResponse::from_session(s, &current_session_id))
-        .collect())
+    Ok(Json(PageResponse::from_rows(
+        sessions
+            .iter()
+            .map(|s| SessionResponse::from_session(s, &current_session_id))
+            .collect(),
+        page,
+    )))
 }
 
 /// Revoke every session except the caller's own — the settings page's
@@ -191,7 +164,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let sessions = body.as_array().unwrap();
+        let sessions = body["items"].as_array().unwrap();
         assert_eq!(sessions.len(), 2);
         let mine = sessions
             .iter()
@@ -299,7 +272,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(
-            body.as_array().unwrap().len(),
+            body["items"].as_array().unwrap().len(),
             1,
             "only the caller's session remains"
         );

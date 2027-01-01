@@ -29,7 +29,7 @@ export function useMusicArtists() {
     enabled: true,
     identity: rowId,
     queryFn: async (offset, _cursor, signal) =>
-      assertOk(await client.music.artists.page.get({ offset }, { signal })),
+      assertOk(await client.music.artists.get({ offset }, { signal })),
   });
 }
 

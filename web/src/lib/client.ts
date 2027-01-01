@@ -215,12 +215,8 @@ export const client = {
           api.DELETE("/api/v1/admin/downloads/{id}", { params: { path: { id } }, ...init }),
       },
       list: {
-        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/admin/downloads", { ...init }),
-      },
-      page: {
-        get: (query: paths["/api/v1/admin/downloads/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/admin/downloads/page", { params: { query }, ...init }),
+        get: (query: paths["/api/v1/admin/downloads"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/downloads", { params: { query }, ...init }),
       },
     },
     cancel: {
@@ -278,12 +274,8 @@ export const client = {
       },
     },
     list: {
-      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/downloads", { ...init }),
-    },
-    page: {
-      get: (query: paths["/api/v1/downloads/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/downloads/page", { params: { query }, ...init }),
+      get: (query: paths["/api/v1/downloads"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/downloads", { params: { query }, ...init }),
     },
     retry: {
       post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -534,17 +526,13 @@ export const client = {
         api.PUT("/api/v1/me/profile", { body, ...init }),
     },
     sessions: {
-      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/me/sessions", { ...init }),
+      get: (query: paths["/api/v1/me/sessions"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/me/sessions", { params: { query }, ...init }),
       delete: (header: paths["/api/v1/me/sessions"]["delete"]["parameters"]["header"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/me/sessions", { params: { header }, ...init }),
       deleteById: {
         delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/me/sessions/{id}", { params: { path: { id } }, ...init }),
-      },
-      page: {
-        get: (query: paths["/api/v1/me/sessions/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/me/sessions/page", { params: { query }, ...init }),
       },
     },
     stats: {
@@ -580,15 +568,11 @@ export const client = {
       },
     },
     artists: {
-      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/artists", { ...init }),
+      get: (query: paths["/api/v1/artists"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/artists", { params: { query }, ...init }),
       albums: {
-        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/artists/{id}/albums", { params: { path: { id } }, ...init }),
-        page: {
-          get: (id: string, query: paths["/api/v1/artists/{id}/albums/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-            api.GET("/api/v1/artists/{id}/albums/page", { params: { path: { id }, query }, ...init }),
-        },
+        get: (id: string, query: paths["/api/v1/artists/{id}/albums"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/artists/{id}/albums", { params: { path: { id }, query }, ...init }),
       },
       getById: {
         get: (id: string, query: paths["/api/v1/artists/{id}"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -597,10 +581,6 @@ export const client = {
       items: {
         get: (id: string, query: paths["/api/v1/artists/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/artists/{id}/items", { params: { path: { id }, query }, ...init }),
-      },
-      page: {
-        get: (query: paths["/api/v1/artists/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.GET("/api/v1/artists/page", { params: { query }, ...init }),
       },
     },
   },
@@ -742,14 +722,10 @@ export const client = {
         api.DELETE("/api/v1/sessions/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/sessions", { ...init }),
+      get: (query: paths["/api/v1/sessions"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/sessions", { params: { query }, ...init }),
       delete: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/sessions", { ...init }),
-    },
-    page: {
-      get: (query: paths["/api/v1/sessions/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/sessions/page", { params: { query }, ...init }),
     },
   },
   settings: {
@@ -884,10 +860,6 @@ export const client = {
     list: {
       get: (query: paths["/api/v1/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows", { params: { query }, ...init }),
-    },
-    page: {
-      get: (query: paths["/api/v1/shows/page"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-        api.GET("/api/v1/shows/page", { params: { query }, ...init }),
     },
     related: {
       get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

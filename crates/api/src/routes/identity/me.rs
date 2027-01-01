@@ -27,7 +27,6 @@ pub fn router() -> Router<crate::AppState> {
             put(set_preference).delete(reset_preference),
         )
         .route("/api/v1/me/stats", get(get_stats))
-        .route("/api/v1/me/sessions/page", get(list_own_sessions_page))
         .route(
             "/api/v1/me/sessions",
             get(list_own_sessions).delete(logout_everywhere),
@@ -285,25 +284,6 @@ async fn get_stats(
 #[utoipa::path(
     get,
     path = "/api/v1/me/sessions",
-    responses(
-        (status = 200, description = "All sessions of the caller", body = [dto::SessionResponse]),
-        (status = 401, description = "Authentication required"),
-    ),
-    tag = "me"
-)]
-async fn list_own_sessions(
-    State(state): State<crate::AppState>,
-    auth: AuthUser,
-) -> Result<Json<Vec<dto::SessionResponse>>, ApiError> {
-    own_sessions(&state, auth, mariner_core::PageWindow::LEGACY_ALL)
-        .await
-        .map(Json)
-}
-
-/// One page of the caller's sessions.
-#[utoipa::path(
-    get,
-    path = "/api/v1/me/sessions/page",
     params(PaginationParams),
     responses(
         (status = 200, description = "The caller's sessions", body = PageResponse<dto::SessionResponse>),
@@ -311,30 +291,24 @@ async fn list_own_sessions(
     ),
     tag = "me"
 )]
-async fn list_own_sessions_page(
+async fn list_own_sessions(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<dto::SessionResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let rows = own_sessions(&state, auth, page).await?;
-    Ok(Json(PageResponse::from_rows(rows, page)))
-}
-
-async fn own_sessions(
-    state: &crate::AppState,
-    auth: AuthUser,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<dto::SessionResponse>, ApiError> {
     let sessions = state
         .auth_service
         .list_sessions_for_user(auth.id(), page)
         .await?;
     let current_session_id = auth.session_id;
-    Ok(sessions
-        .iter()
-        .map(|s| dto::SessionResponse::from_session(s, &current_session_id))
-        .collect())
+    Ok(Json(PageResponse::from_rows(
+        sessions
+            .iter()
+            .map(|s| dto::SessionResponse::from_session(s, &current_session_id))
+            .collect(),
+        page,
+    )))
 }
 
 /// Revoke one of the caller's own sessions by its opaque id. A foreign id is
@@ -787,10 +761,10 @@ mod tests {
 
         let (status, body) = call(&app, "GET", "/api/v1/me/sessions", Some(&first), None).await;
         assert_eq!(status, StatusCode::OK);
-        let sessions = body.as_array().unwrap();
+        let sessions = body["items"].as_array().unwrap();
         assert_eq!(sessions.len(), 2, "only the caller's sessions");
         for (index, expected) in sessions.iter().enumerate() {
-            let path = format!("/api/v1/me/sessions/page?offset={index}&limit=1");
+            let path = format!("/api/v1/me/sessions?offset={index}&limit=1");
             let (status, page) = call(&app, "GET", &path, Some(&first), None).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(page["items"], serde_json::json!([expected]));

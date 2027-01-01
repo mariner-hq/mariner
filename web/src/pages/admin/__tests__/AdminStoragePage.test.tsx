@@ -30,7 +30,7 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocks(clientRef.current!);
 
 const storageGetMock = mocks("system.storage.get");
-const downloadsGetMock = mocks("downloads.admin.page.get");
+const downloadsGetMock = mocks("downloads.admin.list.get");
 const downloadsDeleteMock = mocks("downloads.admin.deleteById.delete");
 
 const STORAGE: StorageResponse = {

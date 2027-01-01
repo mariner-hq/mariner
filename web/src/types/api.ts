@@ -39,23 +39,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/downloads/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One page of downloads across all users. Admin only. */
-        get: operations["list_admin_downloads_page"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/downloads/{id}": {
         parameters: {
             query?: never;
@@ -801,23 +784,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/artists/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One page of artists with album counts. */
-        get: operations["list_artists_page"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/artists/{id}": {
         parameters: {
             query?: never;
@@ -825,7 +791,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get an artist with all albums, or pass offset or limit to page the albums. */
+        /** Get an artist with their albums. */
         get: operations["get_artist"];
         put?: never;
         post?: never;
@@ -844,23 +810,6 @@ export interface paths {
         };
         /** List an artist's albums, ordered by year then title. */
         get: operations["get_artist_albums"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/artists/{id}/albums/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One page of albums for an artist. */
-        get: operations["get_artist_albums_page"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1341,23 +1290,6 @@ export interface paths {
         };
         /** The caller's downloads, newest first, with live preparation state. */
         get: operations["list_downloads"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/downloads/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One page of the caller's downloads. */
-        get: operations["list_downloads_page"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2827,23 +2759,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/sessions/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One page of the caller's sessions. */
-        get: operations["list_own_sessions_page"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/me/sessions/{id}": {
         parameters: {
             query?: never;
@@ -3364,23 +3279,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One page of sessions with owning users. Admin only. */
-        get: operations["list_sessions_page"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{id}": {
         parameters: {
             query?: never;
@@ -3849,23 +3747,6 @@ export interface paths {
         };
         /** List shows — optionally filtered to one library — ordered by title. */
         get: operations["list_shows"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/shows/page": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One bounded page of show summaries. */
-        get: operations["list_shows_page"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8108,7 +7989,7 @@ export interface operations {
             query?: {
                 /** @description 0-based page number */
                 page?: number;
-                /** @description Page size, default 50. Zero returns no rows. */
+                /** @description Page size, default 20, max 100 */
                 per_page?: number;
             };
             header?: never;
@@ -8138,35 +8019,6 @@ export interface operations {
         };
     };
     list_admin_downloads: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description All downloads with owning user */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminDownloadResponse"][];
-                };
-            };
-            /** @description Admin only */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    list_admin_downloads_page: {
         parameters: {
             query?: {
                 /** @description Number of items to skip (default: 0). */
@@ -8453,7 +8305,7 @@ export interface operations {
                 bucket?: string;
                 /** @description 1-based page (default 1) */
                 page?: number;
-                /** @description Page size (default 25, max 200); 0 = all */
+                /** @description Page size (default 20, max 100) */
                 limit?: number;
             };
             header?: never;
@@ -8638,7 +8490,7 @@ export interface operations {
                 kind?: string;
                 /** @description Owning user id */
                 owner_user_id?: string;
-                /** @description Page size (default 50, max 200) */
+                /** @description Page size (default 20, max 100) */
                 limit?: number;
                 /** @description Page offset */
                 offset?: number;
@@ -8842,7 +8694,7 @@ export interface operations {
     list_job_runs: {
         parameters: {
             query?: {
-                /** @description Max rows (default 20, max 200) */
+                /** @description Max rows (default 20) */
                 limit?: number;
             };
             header?: never;
@@ -9190,7 +9042,7 @@ export interface operations {
                 type: string;
                 /** @description 1-based page number (default 1) */
                 page: number;
-                /** @description Rows per page, 1..=100 (default 25) */
+                /** @description Rows per page, 1..=100 (default 20) */
                 limit: number;
             };
             header?: never;
@@ -10203,35 +10055,6 @@ export interface operations {
     };
     list_artists: {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description All visible artists */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtistResponse"][];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    list_artists_page: {
-        parameters: {
             query?: {
                 /** @description Number of items to skip (default: 0). */
                 offset?: number;
@@ -10267,9 +10090,9 @@ export interface operations {
     get_artist: {
         parameters: {
             query?: {
-                /** @description Skip this many rows (default 0). Supplying offset alone requests a page of 20. */
+                /** @description Number of items to skip (default: 0). */
                 offset?: number;
-                /** @description Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100. */
+                /** @description Maximum items to return (default: 20, max: 100). */
                 limit?: number;
             };
             header?: never;
@@ -10320,56 +10143,6 @@ export interface operations {
         };
     };
     get_artist_albums: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Artist id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description All visible albums */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AlbumResponse"][];
-                };
-            };
-            /** @description Artist not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Invalid id */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_artist_albums_page: {
         parameters: {
             query?: {
                 /** @description Number of items to skip (default: 0). */
@@ -11763,26 +11536,6 @@ export interface operations {
         };
     };
     list_downloads: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description All downloads of the caller */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DownloadResponse"][];
-                };
-            };
-        };
-    };
-    list_downloads_page: {
         parameters: {
             query?: {
                 /** @description Number of items to skip (default: 0). */
@@ -15830,9 +15583,9 @@ export interface operations {
     get_markers_status: {
         parameters: {
             query?: {
-                /** @description Skip this many rows (default 0). Supplying offset alone requests a page of 20. */
+                /** @description Number of items to skip (default: 0). */
                 offset?: number;
-                /** @description Omit both offset and limit to return all rows. Pages default to 20 rows. Limits are clamped to the range 1 to 100. */
+                /** @description Maximum items to return (default: 20, max: 100). */
                 limit?: number;
             };
             header?: never;
@@ -15844,7 +15597,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Marker analysis status with all failed seasons unless offset or limit is supplied */
+            /** @description Marker analysis status */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16623,20 +16376,25 @@ export interface operations {
     };
     list_own_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description All sessions of the caller */
+            /** @description The caller's sessions */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionResponse"][];
+                    "application/json": components["schemas"]["PageResponse_SessionResponse"];
                 };
             };
             /** @description Authentication required */
@@ -16699,38 +16457,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
-            };
-        };
-    };
-    list_own_sessions_page: {
-        parameters: {
-            query?: {
-                /** @description Number of items to skip (default: 0). */
-                offset?: number;
-                /** @description Maximum items to return (default: 20, max: 100). */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The caller's sessions */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PageResponse_SessionResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -18058,7 +17784,12 @@ export interface operations {
     };
     list_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Number of items to skip (default: 0). */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100). */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18071,7 +17802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionResponse"][];
+                    "application/json": components["schemas"]["PageResponse_SessionResponse"];
                 };
             };
             /** @description Authentication required */
@@ -18105,45 +17836,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Admin only */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    list_sessions_page: {
-        parameters: {
-            query?: {
-                /** @description Number of items to skip (default: 0). */
-                offset?: number;
-                /** @description Maximum items to return (default: 20, max: 100). */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description All sessions with owning user */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PageResponse_SessionResponse"];
-                };
             };
             /** @description Authentication required */
             401: {
@@ -19417,40 +19109,6 @@ export interface operations {
         };
     };
     list_shows: {
-        parameters: {
-            query?: {
-                /** @description Restrict to shows in this library */
-                library_id?: string;
-                /** @description Maximum shows to return (1-100). Absent = every matching show */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Show summary cards */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ShowSummaryResponse"][];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    list_shows_page: {
         parameters: {
             query?: {
                 /** @description Restrict to shows in this library */

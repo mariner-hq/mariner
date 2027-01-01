@@ -9,7 +9,7 @@ use crate::routes::dto::{
     AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse, PageResponse,
     PaginatedItemsResponse,
 };
-use crate::routes::pagination::{EmbeddedPageParams, PaginationParams, clamp_pagination};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -24,13 +24,8 @@ use crate::error::ErrorBody;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/artists", get(list_artists))
-        .route("/api/v1/artists/page", get(list_artists_page))
         .route("/api/v1/artists/:id", get(get_artist))
         .route("/api/v1/artists/:id/albums", get(get_artist_albums))
-        .route(
-            "/api/v1/artists/:id/albums/page",
-            get(get_artist_albums_page),
-        )
         .route("/api/v1/artists/:id/items", get(get_artist_items))
         .route("/api/v1/albums/:id", get(get_album))
         .route("/api/v1/albums/:id/items", get(get_album_items))
@@ -40,25 +35,6 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/artists",
-    responses(
-        (status = 200, description = "All visible artists", body = [ArtistResponse]),
-        (status = 500, description = "Internal server error", body = ErrorBody),
-    ),
-    tag = "music"
-)]
-pub async fn list_artists(
-    State(state): State<crate::AppState>,
-    auth: AuthUser,
-) -> Result<Json<Vec<ArtistResponse>>, ApiError> {
-    visible_artists(&state, &auth, mariner_core::PageWindow::LEGACY_ALL)
-        .await
-        .map(Json)
-}
-
-/// One page of artists with album counts.
-#[utoipa::path(
-    get,
-    path = "/api/v1/artists/page",
     params(PaginationParams),
     responses(
         (status = 200, description = "List of artists with album counts", body = PageResponse<ArtistResponse>),
@@ -66,21 +42,12 @@ pub async fn list_artists(
     ),
     tag = "music"
 )]
-pub async fn list_artists_page(
+pub async fn list_artists(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<ArtistResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let rows = visible_artists(&state, &auth, page).await?;
-    Ok(Json(PageResponse::from_rows(rows, page)))
-}
-
-async fn visible_artists(
-    state: &crate::AppState,
-    auth: &AuthUser,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<ArtistResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -98,14 +65,14 @@ async fn visible_artists(
         .iter()
         .map(|a| ArtistResponse::from_artist(&a.artist, a.album_count))
         .collect();
-    Ok(result)
+    Ok(Json(PageResponse::from_rows(result, page)))
 }
 
-/// Get an artist with all albums, or pass offset or limit to page the albums.
+/// Get an artist with their albums.
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}",
-    params(("id" = String, Path, description = "Artist id"), EmbeddedPageParams),
+    params(("id" = String, Path, description = "Artist id"), PaginationParams),
     responses(
         (status = 200, description = "Artist details with albums", body = ArtistDetailResponse),
         (status = 404, description = "Artist not found", body = ErrorBody),
@@ -117,10 +84,10 @@ async fn visible_artists(
 pub async fn get_artist(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Query(params): Query<EmbeddedPageParams>,
+    Query(params): Query<PaginationParams>,
     Path(id): Path<String>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
-    let page = params.embedded_window();
+    let page = mariner_core::PageWindow::from(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -151,29 +118,6 @@ pub async fn get_artist(
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}/albums",
-    params(("id" = String, Path, description = "Artist id")),
-    responses(
-        (status = 200, description = "All visible albums", body = [AlbumResponse]),
-        (status = 404, description = "Artist not found", body = ErrorBody),
-        (status = 422, description = "Invalid id", body = ErrorBody),
-        (status = 500, description = "Internal server error", body = ErrorBody),
-    ),
-    tag = "music"
-)]
-pub async fn get_artist_albums(
-    State(state): State<crate::AppState>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
-    visible_albums(&state, &auth, &id, mariner_core::PageWindow::LEGACY_ALL)
-        .await
-        .map(Json)
-}
-
-/// One page of albums for an artist.
-#[utoipa::path(
-    get,
-    path = "/api/v1/artists/{id}/albums/page",
     params(("id" = String, Path, description = "Artist id"), PaginationParams),
     responses(
         (status = 200, description = "List of albums", body = PageResponse<AlbumResponse>),
@@ -183,23 +127,13 @@ pub async fn get_artist_albums(
     ),
     tag = "music"
 )]
-pub async fn get_artist_albums_page(
+pub async fn get_artist_albums(
     State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(params): Query<PaginationParams>,
     Path(id): Path<String>,
 ) -> Result<Json<PageResponse<AlbumResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let rows = visible_albums(&state, &auth, &id, page).await?;
-    Ok(Json(PageResponse::from_rows(rows, page)))
-}
-
-async fn visible_albums(
-    state: &crate::AppState,
-    auth: &AuthUser,
-    id: &str,
-    page: mariner_core::PageWindow,
-) -> Result<Vec<AlbumResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -212,14 +146,14 @@ async fn visible_albums(
     let (_, albums) = state
         .music_service
         .artist_albums(
-            ArtistId::parse_str(id)?,
+            ArtistId::parse_str(&id)?,
             restriction.as_ref(),
             allowed.as_deref(),
             page,
         )
         .await?;
     let result = albums.iter().map(AlbumResponse::from_album).collect();
-    Ok(result)
+    Ok(Json(PageResponse::from_rows(result, page)))
 }
 
 /// List every track by an artist (across albums), paginated as summary cards,
@@ -440,7 +374,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/artists/page")
+                    .uri("/api/v1/artists")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -473,7 +407,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/artists/{artist_id}/albums/page"))
+                    .uri(format!("/api/v1/artists/{artist_id}/albums"))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -569,7 +503,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/artists/page")
+                    .uri("/api/v1/artists")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

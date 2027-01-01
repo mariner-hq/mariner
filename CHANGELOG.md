@@ -39,7 +39,7 @@ the section is still expected to exist before the tag is cut (see the
 
 Back up the database and configuration before starting 0.6.0. Startup applies migrations automatically. Administrators with no libraries may be asked to finish or skip setup.
 
-Existing v1 list endpoints keep their array responses. Clients can request bounded results by appending `/page` to the shows, artists, artist albums, downloads and session list URLs.
+**Breaking API change:** The v1 lists for shows, artists, artist albums, downloads (user and admin) and sessions (personal and admin) now return `items`, `offset`, `limit` and `has_more`. Update clients that expect arrays before upgrading. Request subsequent pages until `has_more` is false. Artist details and marker failures are also paginated. Pending enrichment no longer accepts zero to fetch all rows.
 
 To roll back, stop the server, keep the upgraded database separate, restore the pre-upgrade database and configuration together, then start the previous binary. Changes made after the backup will be lost.
 

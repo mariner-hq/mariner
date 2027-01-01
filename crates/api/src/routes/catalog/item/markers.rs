@@ -10,7 +10,7 @@ use crate::routes::dto::{
     AnalyzeMarkersRequest, AnalyzeMarkersResponse, FailedMarkerAnalysisDto, MarkerStatusResponse,
     MarkersResponse, UpdateMarkersRequest,
 };
-use crate::routes::pagination::EmbeddedPageParams;
+use crate::routes::pagination::PaginationParams;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -196,9 +196,9 @@ async fn update_markers(
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/{id}/markers-status",
-    params(("id" = String, Path, description = "Library id"), EmbeddedPageParams),
+    params(("id" = String, Path, description = "Library id"), PaginationParams),
     responses(
-        (status = 200, description = "Marker analysis status with all failed seasons unless offset or limit is supplied", body = MarkerStatusResponse),
+        (status = 200, description = "Marker analysis status", body = MarkerStatusResponse),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "Library not found", body = ErrorBody),
@@ -212,7 +212,7 @@ async fn get_markers_status(
     State(analysis): State<Option<MarkerAnalysisService>>,
     auth: AuthUser,
     Path(id): Path<String>,
-    Query(params): Query<EmbeddedPageParams>,
+    Query(params): Query<PaginationParams>,
 ) -> Result<Json<MarkerStatusResponse>, ApiError> {
     // Admin-only diagnostic surface, same gate as the analyze trigger.
     require_admin(&auth)?;
@@ -221,7 +221,7 @@ async fn get_markers_status(
     let analysis = analysis.ok_or_else(|| {
         ApiError::ServiceUnavailable("marker analysis is not configured on this server".into())
     })?;
-    let page = params.embedded_window();
+    let page = mariner_core::PageWindow::from(params);
     let failed_seasons = analysis
         .failed_by_library(library_id, page)
         .await?
@@ -846,12 +846,12 @@ mod tests {
         let failed = body["failed_seasons"]
             .as_array()
             .expect("failed_seasons array");
-        assert_eq!(failed.len(), 21);
+        assert_eq!(failed.len(), 20);
         assert_eq!(failed[0]["show_title"], "Failing Show");
-        assert!(failed.iter().any(|row| row["season_number"] == 1));
+        assert!(failed.iter().all(|row| row["season_number"].is_number()));
         assert_eq!(failed[0]["last_error"], "ffmpeg failed");
-        assert_eq!(body["limit"], 21);
-        assert_eq!(body["has_more"], false);
+        assert_eq!(body["limit"], 20);
+        assert_eq!(body["has_more"], true);
 
         let res = app
             .clone()
