@@ -18,6 +18,7 @@ pub use catalog::{
     markers, music, overrides, people, scan, search, shows, smart_playlists, technical_info,
 };
 pub use identity::{auth, devices, me, sessions, users};
+pub use media::playback_grants;
 pub use media::{downloads, hls, playback, serve, stream, subtitles, trickplay};
 pub use ops::{
     activity_feed, admin, backups, events, jobs, metrics, scheduled_tasks, settings, system,
@@ -153,6 +154,7 @@ fn long_running_router() -> Router<crate::AppState> {
 fn streaming_router() -> Router<crate::AppState> {
     Router::new()
         .merge(stream::router())
+        .merge(playback_grants::router())
         .merge(hls::router())
         .merge(subtitles::router())
         .merge(downloads::router())

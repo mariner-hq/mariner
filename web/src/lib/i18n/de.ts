@@ -1886,6 +1886,8 @@ export const deStrings: LocaleBundle = {
       streamingStartupTimeout: "Streaming-Startzeitlimit (Sekunden)",
       streamingStartupTimeoutHint: "Obergrenze für das Warten auf die erste Ausgabe (HLS-Masterplaylist oder erstes Byte der Direkttranskodierung); kehrt zurück, sobald die Ausgabe bereit ist. Gilt nach einem Neustart.",
       streamingStallTimeout: "Produzenten-Stillstand (Sekunden)",
+      grantRenewal: "Intervall zur Erneuerung der Wiedergabeberechtigung (Sekunden)",
+      grantRenewalHint: "Native Player erneuern die Berechtigung alle 60–1800 Sekunden, mit 60 zusätzlichen Sekunden für Wiederholungsversuche. Gilt ab der nächsten Erteilung oder Erneuerung.",
       streamingStallTimeoutHint: "Beendet einen laufenden Produzenten (HLS, Remux oder Direkttranskodierung), der weder Ausgabe- noch CPU-Fortschritt über diese Dauer macht. 30–3600 Sekunden. Gilt nach einem Neustart.",
       streamingDirectTranscodeMaxConcurrent: "Max. gleichzeitige Direkttranskodierungen",
       streamingDirectTranscodeMaxConcurrentHint: "Direkte HTTP-/stream-Transkodierungen, die gleichzeitig laufen dürfen. HLS und Remux behalten ihre eigenen Grenzen. Gilt nach einem Neustart.",

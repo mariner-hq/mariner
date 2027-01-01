@@ -75,6 +75,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS",
     "MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS",
     "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS",
+    "MARINER_STREAMING__PLAYBACK_GRANT_RENEWAL_SECONDS",
     "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT",
     "MARINER_STREAMING__TONEMAP_ENABLED",
     "MARINER_TRICKPLAY__CACHE_DIR",
@@ -336,6 +337,7 @@ fn test_defaults() {
         assert_eq!(config.streaming.acquire_timeout_seconds, 15);
         assert_eq!(config.streaming.startup_timeout_seconds, 10);
         assert_eq!(config.streaming.producer_stall_timeout_seconds, 300);
+        assert_eq!(config.streaming.playback_grant_renewal_seconds, 300);
         assert_eq!(config.streaming.direct_transcode_max_concurrent, 2);
         assert!(config.streaming.tonemap_enabled);
 
@@ -908,6 +910,21 @@ fn test_hls_env_vars() {
         assert!(format!("{err}").contains("MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS"));
     });
     with_env_var(
+        "MARINER_STREAMING__PLAYBACK_GRANT_RENEWAL_SECONDS",
+        "60",
+        || {
+            let config = Config::load(None).expect("minimum grant interval");
+            assert_eq!(config.streaming.playback_grant_renewal_seconds, 60);
+        },
+    );
+    with_env_var(
+        "MARINER_STREAMING__PLAYBACK_GRANT_RENEWAL_SECONDS",
+        "59",
+        || {
+            assert!(Config::load(None).is_err());
+        },
+    );
+    with_env_var(
         "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS",
         "600",
         || {
@@ -1309,6 +1326,7 @@ ttl_seconds = 1209600
 acquire_timeout_seconds = 25
 startup_timeout_seconds = 20
 producer_stall_timeout_seconds = 420
+playback_grant_renewal_seconds = 180
 direct_transcode_max_concurrent = 4
 tonemap_enabled = false
 
@@ -1646,6 +1664,7 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(config.streaming.acquire_timeout_seconds, 25);
         assert_eq!(config.streaming.startup_timeout_seconds, 20);
         assert_eq!(config.streaming.producer_stall_timeout_seconds, 420);
+        assert_eq!(config.streaming.playback_grant_renewal_seconds, 180);
         assert_eq!(config.streaming.direct_transcode_max_concurrent, 4);
         assert!(!config.streaming.tonemap_enabled);
 
@@ -2087,6 +2106,10 @@ fn every_editable_setting_round_trips_get_and_set() {
             ("streaming.acquire_timeout_seconds", serde_json::json!(20)),
             ("streaming.startup_timeout_seconds", serde_json::json!(15)),
             (
+                "streaming.playback_grant_renewal_seconds",
+                serde_json::json!(1800),
+            ),
+            (
                 "streaming.producer_stall_timeout_seconds",
                 serde_json::json!(600),
             ),
@@ -2190,6 +2213,14 @@ fn registry_validates_ranges_and_types() {
         ("remux.ttl_seconds", serde_json::json!(30)),
         ("streaming.acquire_timeout_seconds", serde_json::json!(0)),
         ("streaming.startup_timeout_seconds", serde_json::json!(61)),
+        (
+            "streaming.playback_grant_renewal_seconds",
+            serde_json::json!(59),
+        ),
+        (
+            "streaming.playback_grant_renewal_seconds",
+            serde_json::json!(1801),
+        ),
         (
             "streaming.producer_stall_timeout_seconds",
             serde_json::json!(10),

@@ -17,8 +17,8 @@ pub use catalog::{
 };
 pub use identity::{access, auth, device, oidc, parental, profile, user, viewer};
 pub use media::{
-    download, hls, markers, playback, probe, probe_state, remux, stream, subtitle, transcode,
-    trickplay,
+    download, hls, markers, playback, playback_grants, probe, probe_state, remux, stream, subtitle,
+    transcode, trickplay,
 };
 pub use ops::{
     activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance,

@@ -1927,6 +1927,8 @@ export const arStrings: LocaleBundle = {
       streamingStartupTimeout: "مهلة بدء البث (ثوانٍ)",
       streamingStartupTimeoutHint: "الحد الأقصى لانتظار أول إخراج (قائمة HLS الرئيسية أو أول بايت من الترميز المباشر)؛ يعود فور جاهزية الإخراج. تنطبق بعد إعادة التشغيل.",
       streamingStallTimeout: "مهلة توقف المنتج (ثوانٍ)",
+      grantRenewal: "فترة تجديد إذن التشغيل (بالثواني)",
+      grantRenewalHint: "تجدد المشغلات الأصلية الإذن كل 60 إلى 1800 ثانية، مع 60 ثانية إضافية لإعادة المحاولة. يُطبّق التغيير عند الإصدار أو التجديد التالي.",
       streamingStallTimeoutHint: "يوقف منتجًا نشطًا (HLS أو remux أو الترميز المباشر) لا يتقدم في الإخراج أو المعالج خلال هذه المدة. من 30 إلى 3600 ثانية. تنطبق بعد إعادة التشغيل.",
       streamingDirectTranscodeMaxConcurrent: "الحد الأقصى للترميز المباشر المتزامن",
       streamingDirectTranscodeMaxConcurrentHint: "طلبات الترميز المباشر عبر HTTP /stream التي يمكن تشغيلها في الوقت نفسه. يحتفظ HLS وremux بحدودهما الخاصة. تنطبق بعد إعادة التشغيل.",

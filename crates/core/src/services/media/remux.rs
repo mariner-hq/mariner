@@ -82,6 +82,8 @@ pub struct RemuxService {
     /// shares this entry (and its cancel token) instead of starting a second
     /// ffmpeg.
     in_flight: Arc<Mutex<HashMap<PathBuf, Arc<InFlightRemux>>>>,
+    /// Only contenders for the same target serialize cache inspection and launch.
+    starts: Arc<Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<()>>>>>,
     /// Each job's token is a child of the root token, so shutdown cancels every
     /// in-flight remux and the coordinator awaits their run tasks.
     shutdown: Option<crate::shutdown::ShutdownCoordinator>,
@@ -194,7 +196,10 @@ impl GrowingRemux {
                 match tokio::fs::File::open(&path).await {
                     Ok(f) => break f,
                     Err(_) if self.exited() => return,
-                    Err(_) => tokio::time::sleep(REMUX_GROW_POLL).await,
+                    Err(_) => tokio::select! {
+                        _ = tx.closed() => return,
+                        _ = tokio::time::sleep(REMUX_GROW_POLL) => {}
+                    },
                 }
             };
 
@@ -302,6 +307,7 @@ impl RemuxService {
             }),
             acquire_timeout: DEFAULT_ACQUIRE_TIMEOUT,
             in_flight: Arc::new(Mutex::new(HashMap::new())),
+            starts: Arc::default(),
             shutdown: None,
         }
     }
@@ -482,6 +488,25 @@ impl RemuxService {
             return Ok(RemuxTarget::Complete { path: target });
         }
 
+        // A cancelled request releases this lock without exposing an orphaned
+        // job. The weak index retains no owners once the last contender exits.
+        let start = {
+            let mut starts = self.starts.lock().await;
+            starts.retain(|_, lock| lock.strong_count() > 0);
+            starts
+                .get(&target)
+                .and_then(std::sync::Weak::upgrade)
+                .unwrap_or_else(|| {
+                    let lock = Arc::new(Mutex::new(()));
+                    starts.insert(target.clone(), Arc::downgrade(&lock));
+                    lock
+                })
+        };
+        let deadline = tokio::time::Instant::now() + self.acquire_timeout;
+        let _start = tokio::time::timeout_at(deadline, start.lock())
+            .await
+            .map_err(|_| RemuxError::Busy)?;
+
         // A job is already running for this exact target — share it.
         let existing = self.in_flight.lock().await.get(&target).cloned();
         if let Some(entry) = existing {
@@ -490,6 +515,10 @@ impl RemuxService {
             });
         }
 
+        // The previous owner can finish while we wait for the startup lock.
+        if self.is_complete(&target).await {
+            return Ok(RemuxTarget::Complete { path: target });
+        }
         // A file with no marker and no job is a stale partial — never serve it.
         if file_exists(&target).await {
             tracing::info!(
@@ -501,83 +530,50 @@ impl RemuxService {
             let _ = tokio::fs::remove_file(Self::failed_marker_for(&target)).await;
         }
 
-        let permit =
-            tokio::time::timeout(self.acquire_timeout, self.semaphore.clone().acquire_owned())
-                .await
-                .map_err(|_| RemuxError::Busy)?
-                .map_err(|_| RemuxError::Io("remux semaphore closed".into()))?;
+        let permit = tokio::time::timeout_at(deadline, self.semaphore.clone().acquire_owned())
+            .await
+            .map_err(|_| RemuxError::Busy)?
+            .map_err(|_| RemuxError::Io("remux semaphore closed".into()))?;
 
-        // Claim the run atomically: two requests that both passed the earlier
-        // checks must not both run — the loser shares the winner's entry. The
-        // post-claim check below covers the remaining races.
-        let entry = {
-            let mut map = self.in_flight.lock().await;
-            match map.get(&target) {
-                Some(existing) => {
-                    return Ok(RemuxTarget::Growing {
-                        handle: growing_handle(target, existing),
-                    });
-                }
-                None => {
-                    let entry = Arc::new(InFlightRemux::new(InFlightRemux::job_cancel_token(
-                        self.shutdown.as_ref(),
-                    )));
-                    map.insert(target.clone(), entry.clone());
-                    entry
-                }
-            }
-        };
-
-        // Final TOCTOU close: a leader that completed between the recheck and
-        // the claim already produced the file, so withdraw and serve it.
-        if self.is_complete(&target).await {
-            let mut map = self.in_flight.lock().await;
-            if map
-                .get(&target)
-                .is_some_and(|existing| Arc::ptr_eq(&existing.notify, &entry.notify))
-            {
-                map.remove(&target);
-            }
-            return Ok(RemuxTarget::Complete { path: target });
-        }
-
-        // A new anchored job for the same item cancels in-flight jobs at other
-        // anchors: that file is dead weight and its stream must stop. Same-target
-        // requests share this entry and are excluded.
-        self.cancel_prior_for_item(item_id, &target).await;
-
+        // No suspension between launching and publishing. Settlement takes
+        // this same lock, so even a fast producer cannot race publication.
+        let mut map = self.in_flight.lock().await;
+        let entry = Arc::new(InFlightRemux::new(InFlightRemux::job_cancel_token(
+            self.shutdown.as_ref(),
+        )));
         let handle = growing_handle(target.clone(), &entry);
+        let owner = Arc::clone(&entry);
+        let key = target.clone();
         let service = self.clone();
         let source = source.to_path_buf();
         let task = async move {
             service
-                .run_remux(source, target, start_seconds, entry, permit)
+                .run_remux(source, target, start_seconds, owner, permit)
                 .await;
         };
         match &self.shutdown {
-            Some(coordinator) => coordinator.spawn("remux", task),
+            Some(coordinator) => {
+                if !coordinator.try_spawn("remux", task) {
+                    return Err(RemuxError::ShuttingDown);
+                }
+            }
             None => {
                 tokio::spawn(task);
             }
         }
 
-        Ok(RemuxTarget::Growing { handle })
-    }
-
-    /// Cancel in-flight jobs for `item_id` whose target differs from
-    /// `except_target`. Cancelled jobs kill ffmpeg and remove their partials.
-    async fn cancel_prior_for_item(&self, item_id: &ItemId, except_target: &Path) {
         let prefix = self.cache_dir.join(item_id.to_string());
-        let cancels: Vec<CancellationToken> = {
-            let map = self.in_flight.lock().await;
-            map.iter()
-                .filter(|(path, _)| path.starts_with(&prefix) && path.as_path() != except_target)
-                .map(|(_, entry)| entry.cancel.clone())
-                .collect()
-        };
+        let cancels: Vec<_> = map
+            .iter()
+            .filter(|(path, _)| path.starts_with(&prefix))
+            .map(|(_, entry)| entry.cancel.clone())
+            .collect();
+        map.insert(key, entry);
+        drop(map);
         for cancel in cancels {
             cancel.cancel();
         }
+        Ok(RemuxTarget::Growing { handle })
     }
 
     /// Run the subprocess, then settle the target: `.done` on success, remove
@@ -964,6 +960,43 @@ mod tests {
             spins += 1;
         }
         assert!(handle.exited(), "job did not exit");
+    }
+
+    #[tokio::test]
+    async fn dropping_a_start_before_launch_leaves_the_target_retryable() {
+        let cache = tempfile::tempdir().unwrap();
+        let runner = Arc::new(CopyRemuxRunner::default());
+        let (service, source, _dir) = service_with(runner.clone(), cache.path()).await;
+        let id = item_id();
+        let target = service.remux_path(&id, 12, 1, 0.0);
+        let slots = service
+            .semaphore
+            .clone()
+            .acquire_many_owned(2)
+            .await
+            .unwrap();
+        let start = service.ensure_remuxed(&id, &source, 12, 1, 0.0);
+        tokio::select! {
+            result = start => panic!("unexpected startup result: {}", result.is_ok()),
+            result = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if service.starts.lock().await.contains_key(&target) { break; }
+                    tokio::task::yield_now().await;
+                }
+            }) => result.unwrap(),
+        }
+        assert!(service.in_flight_handle(&target).await.is_none());
+        drop(slots);
+        let RemuxTarget::Growing { handle } = service
+            .ensure_remuxed(&id, &source, 12, 1, 0.0)
+            .await
+            .unwrap()
+        else {
+            panic!("retry must launch a producer");
+        };
+        settle(&handle).await;
+        assert!(handle.succeeded());
+        assert_eq!(runner.call_count(), 1);
     }
 
     #[tokio::test]

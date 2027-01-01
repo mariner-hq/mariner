@@ -1941,6 +1941,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/playback-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a reusable URL with a signed-in viewer's bearer. Send the native
+         *     player's negotiated profile. Transport is always playback_sync read-only:
+         *     keep one authenticated progress writer across retries and HLS fallback.
+         *     Renew even while paused. After expiry or restart mint again and resume.
+         */
+        post: operations["issue_playback_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/playback-state": {
         parameters: {
             query?: never;
@@ -1961,6 +1983,29 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/playback-stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reuse the issued URL for native video, reconnects and Range seeks. Change
+         *     only start_seconds for a distant remux seek (media time zero is the anchor).
+         *     Growing remux is sequential. On delivery failure use authenticated HLS;
+         *     never treat authorization denial as a delivery failure.
+         */
+        get: operations["play_granted_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /** Probe for Accept-Ranges: bytes without starting a remux or writing progress. */
+        head: operations["probe_granted_stream"];
         patch?: never;
         trace?: never;
     };
@@ -2993,6 +3038,43 @@ export interface paths {
         get: operations["get_person_image"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback-grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop the originating session's grant and active responses. Idempotent. */
+        delete: operations["revoke_playback_grant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback-grants/{grant_id}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew with the original bearer session. The media URL stays valid without
+         *     reattaching it. Media traffic never renews the grant. Retry window: 60s.
+         */
+        post: operations["renew_playback_grant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6423,6 +6505,36 @@ export interface components {
         PinOverrideRequest: {
             /** @description The short numeric PIN set by the admin on this account. */
             pin: string;
+        };
+        /** @enum {string} */
+        PlaybackGrantMode: "direct" | "remux";
+        PlaybackGrantRequest: {
+            audio_codec?: string | null;
+            /** @description A native container token for direct play, or mp4 for remux. */
+            container: string;
+            mode: components["schemas"]["PlaybackGrantMode"];
+            /**
+             * Format: double
+             * @description Remux anchor. Direct players seek with Range.
+             */
+            start_seconds?: number | null;
+            video_codec: string;
+        };
+        PlaybackGrantResponse: {
+            /** Format: int64 */
+            expires_in_seconds: number;
+            /** @description Management identifier, never accepted as a media credential. */
+            grant_id: string;
+            /** @description Relative secret URL for this server only. Never log or persist it. */
+            playback_url: string;
+            /** Format: int64 */
+            renew_after_seconds: number;
+        };
+        PlaybackRenewalResponse: {
+            /** Format: int64 */
+            expires_in_seconds: number;
+            /** Format: int64 */
+            renew_after_seconds: number;
         };
         PlaybackSnapshotItem: {
             media_item_id: string;
@@ -13489,6 +13601,78 @@ export interface operations {
             };
         };
     };
+    issue_playback_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Playback URL and relative timing in seconds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackGrantResponse"];
+                };
+            };
+            /** @description Invalid anchor or request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Session bearer required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item missing or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid item ID or incompatible profile; use authenticated HLS for unsupported delivery */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Grant capacity reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_playback_state: {
         parameters: {
             query?: never;
@@ -13588,6 +13772,170 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    play_granted_stream: {
+        parameters: {
+            query?: {
+                /** @description Remux anchor in seconds */
+                start_seconds?: number;
+            };
+            header?: {
+                /** @description Single byte range */
+                Range?: string | null;
+            };
+            path: {
+                /** @description Item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full media or growing remux */
+            200: {
+                headers: {
+                    "Accept-Ranges"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Partial media */
+            206: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Invalid media query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid grant or parent session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item missing or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unsatisfiable range */
+            416: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid item ID or native delivery unavailable */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Streaming busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    probe_granted_stream: {
+        parameters: {
+            query?: {
+                /** @description Remux anchor in seconds */
+                start_seconds?: number;
+            };
+            header?: {
+                /** @description Single byte range */
+                Range?: string | null;
+            };
+            path: {
+                /** @description Item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Media metadata */
+            200: {
+                headers: {
+                    "Accept-Ranges"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Partial media metadata */
+            206: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid media query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid grant or parent session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item missing or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unsatisfiable range */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid item ID or native delivery unavailable */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -16674,6 +17022,95 @@ export interface operations {
             };
             /** @description Cache unavailable or thumbnail queue full */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_playback_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Management ID */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No matching active grant remains for this session */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session bearer required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid grant ID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    renew_playback_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Management ID */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New timing from now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackRenewalResponse"];
+                };
+            };
+            /** @description Invalid session or inactive grant */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item missing or inaccessible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid grant ID or native delivery unavailable */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

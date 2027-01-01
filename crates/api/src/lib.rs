@@ -47,7 +47,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tower::ServiceBuilder;
 use tower_http::ServiceBuilderExt;
 use tower_http::classify::ServerErrorsFailureClass;
-use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, RequestId};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
@@ -216,6 +215,13 @@ impl utoipa::Modify for SessionSecurityAddon {
         };
 
         let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "playbackGrant",
+            SecurityScheme::ApiKey(ApiKey::Query(ApiKeyValue::with_description(
+                "grant",
+                "Opaque per-item playback secret. Keep the URL out of logs.",
+            ))),
+        );
         for (scheme, description) in [
             (
                 "downloadReadiness",
@@ -365,6 +371,11 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::trickplay::get_trickplay_sprite,
         routes::trickplay::get_trickplay_status,
         routes::stream::stream_item,
+        routes::playback_grants::issue,
+        routes::playback_grants::renew,
+        routes::playback_grants::revoke,
+        routes::playback_grants::play,
+        routes::playback_grants::probe,
         routes::hls::start_hls_session,
         routes::hls::end_hls_session,
         routes::hls::serve_hls_file,
@@ -556,6 +567,10 @@ impl utoipa::Modify for SessionSecurityAddon {
             routes::dto::PlaybackSyncResponse,
             routes::dto::PlaybackSyncOutcome,
             routes::playback::sync::PlaybackSyncRequest,
+            routes::playback_grants::PlaybackGrantRequest,
+            routes::playback_grants::PlaybackGrantMode,
+            routes::dto::PlaybackGrantResponse,
+            routes::dto::PlaybackRenewalResponse,
             routes::playback::sync::PlaybackSnapshotsRequest,
             routes::dto::PlaybackSnapshotItem,
             routes::dto::PlaybackSnapshotsResponse,
@@ -819,6 +834,7 @@ pub struct AppState {
     pub oidc_service: Option<OidcService>,
     /// Direct-play streaming: item lookup, content-type, range parsing.
     pub stream_service: StreamService,
+    pub playback_grants: mariner_core::services::playback_grants::PlaybackGrants,
     /// Software transcoding: capability decision, ffmpeg orchestration.
     pub transcode_service: TranscodeService,
     /// Subtitle discovery + extraction + WebVTT conversion.
@@ -1017,6 +1033,9 @@ impl AppState {
             device_service: DeviceService::new(pool.clone()),
             share_service: ShareService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
+            playback_grants: mariner_core::services::playback_grants::PlaybackGrants::new(
+                StreamService::new(pool.clone()),
+            ),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service,
@@ -1853,7 +1872,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 ),
             ),
         )
-        .layer(CorsLayer::new())
+        .layer(axum::middleware::from_fn(routes::playback_grants::cors))
         .layer(axum::middleware::from_fn(
             move |request: Request<Body>, next: axum::middleware::Next| {
                 let metrics = metrics.clone();
