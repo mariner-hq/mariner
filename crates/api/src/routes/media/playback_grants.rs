@@ -114,7 +114,7 @@ pub struct PlaybackGrantRequest {
     audio_codec: Option<String>,
     /// Absolute audio stream index for remux delivery.
     audio_index: Option<i64>,
-    /// Remux anchor. Direct players seek with Range.
+    /// Remux anchor in seconds, capped at 315576000. Direct players seek with Range.
     start_seconds: Option<f64>,
 }
 

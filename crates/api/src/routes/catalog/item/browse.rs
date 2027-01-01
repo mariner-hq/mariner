@@ -84,11 +84,10 @@ pub async fn browse_entries(
 }
 
 /// List the viewer's favorited media items for a compound query.
-/// The request must include a valid scope. A valid scope never narrows the
-/// result: the route always searches the viewer's favorites.
 ///
-/// Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes
-/// surface directly rather than rolling up into their show.
+/// The request must include a valid scope. The route always searches the
+/// viewer's favorites regardless of that scope. Episodes appear as individual
+/// `ItemSummaryResponse` entries.
 #[utoipa::path(
     post,
     path = "/api/v1/browse/favorites",

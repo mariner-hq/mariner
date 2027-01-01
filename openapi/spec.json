@@ -3243,7 +3243,7 @@
           "browse"
         ],
         "summary": "List the viewer's favorited media items for a compound query.",
-        "description": "Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes\nsurface directly rather than rolling up into their show.",
+        "description": "The request must include a valid scope. The route always searches the\nviewer's favorites regardless of that scope. Episodes appear as individual\n`ItemSummaryResponse` entries.",
         "operationId": "browse_favorites",
         "requestBody": {
           "content": {
@@ -3267,7 +3267,7 @@
             }
           },
           "422": {
-            "description": "Invalid filter or sort",
+            "description": "Invalid scope, filter, or sort",
             "content": {
               "application/json": {
                 "schema": {
@@ -21111,7 +21111,7 @@
               "null"
             ],
             "format": "double",
-            "description": "Remux anchor. Direct players seek with Range."
+            "description": "Remux anchor in seconds, capped at 315576000. Direct players seek with Range."
           },
           "video_codec": {
             "type": "string"

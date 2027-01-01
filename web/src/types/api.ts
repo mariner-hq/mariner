@@ -1130,8 +1130,9 @@ export interface paths {
         put?: never;
         /**
          * List the viewer's favorited media items for a compound query.
-         * @description Flat `ItemSummaryResponse` entries — favorites are file-level, so episodes
-         *     surface directly rather than rolling up into their show.
+         * @description The request must include a valid scope. The route always searches the
+         *     viewer's favorites regardless of that scope. Episodes appear as individual
+         *     `ItemSummaryResponse` entries.
          */
         post: operations["browse_favorites"];
         delete?: never;
@@ -6609,7 +6610,7 @@ export interface components {
             mode: components["schemas"]["PlaybackGrantMode"];
             /**
              * Format: double
-             * @description Remux anchor. Direct players seek with Range.
+             * @description Remux anchor in seconds, capped at 315576000. Direct players seek with Range.
              */
             start_seconds?: number | null;
             video_codec: string;
@@ -11030,7 +11031,7 @@ export interface operations {
                     "application/json": components["schemas"]["PaginatedItemsResponse"];
                 };
             };
-            /** @description Invalid filter or sort */
+            /** @description Invalid scope, filter, or sort */
             422: {
                 headers: {
                     [name: string]: unknown;
