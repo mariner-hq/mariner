@@ -1,5 +1,6 @@
 import { Download, FolderPlus, Heart, Play, Share2 } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/DropdownMenu";
+import { WatchedAction } from "@/components/media/WatchedAction";
 import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -11,6 +12,7 @@ export interface ItemActionMenuProps {
    *  playable file) and only offer container actions. */
   item?: ItemSummaryResponse;
   isShow?: boolean;
+  canMarkWatched?: boolean;
   onPlay?: () => void;
   onToggleFavorite?: () => void;
   onAddToCollection?: () => void;
@@ -18,7 +20,7 @@ export interface ItemActionMenuProps {
   onShare?: () => void;
 }
 
-export function ItemActionMenu({ item, isShow, onPlay, onToggleFavorite, onAddToCollection, onDownload, onShare }: ItemActionMenuProps) {
+export function ItemActionMenu({ item, isShow, canMarkWatched, onPlay, onToggleFavorite, onAddToCollection, onDownload, onShare }: ItemActionMenuProps) {
   const favorited = item?.favorited ?? false;
   return (
     <>
@@ -28,6 +30,7 @@ export function ItemActionMenu({ item, isShow, onPlay, onToggleFavorite, onAddTo
           {strings.itemActions.play}
         </DropdownMenuItem>
       )}
+      {canMarkWatched && item && !isShow && <WatchedAction itemId={item.id} menu />}
       {onToggleFavorite && (
         <DropdownMenuItem onSelect={onToggleFavorite}>
           <Heart className={cn("h-4 w-4", favorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />

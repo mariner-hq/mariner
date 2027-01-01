@@ -42,6 +42,8 @@ const PREFS = {
     { key: "interface.language", value: "", source: "default", kind: "language", section: "interface" },
     { key: "playback.autoplay_next", value: true, source: "default", kind: "bool", section: "playback" },
     { key: "playback.next_up_wait", value: 10, source: "default", kind: "int", section: "playback", min: 0, max: 30 },
+    { key: "playback.save_percent", value: 5, source: "default", kind: "int", section: "playback", min: 0, max: 25 },
+    { key: "playback.completion_percent", value: 95, source: "default", kind: "int", section: "playback", min: 75, max: 99 },
     { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback", options: ["ask", "resume", "restart"] },
     { key: "playback.default_volume", value: 70, source: "default", kind: "percent", section: "playback" },
     { key: "playback.on_finish", value: "stay", source: "default", kind: "oneof", section: "playback", options: ["stay", "home", "details"] },
@@ -121,6 +123,19 @@ describe("ProfilePage", () => {
     expect(screen.getByText("Prefer forced subtitles")).toBeInTheDocument();
     // A new backend key is shown raw — never dropped.
     expect(screen.getByText("playback.future_key")).toBeInTheDocument();
+  });
+
+  it("uses the profile bounds and percentage units for both thresholds", async () => {
+    renderWithProvider(<ProfilePage />);
+    for (const [name, min, max, value] of [
+      ["Start saving progress at", "0", "25", "5"],
+      ["Mark as watched at", "75", "99", "95"],
+    ]) {
+      const control = await screen.findByRole("slider", { name });
+      expect(control).toHaveAttribute("min", min);
+      expect(control).toHaveAttribute("max", max);
+      expect(screen.getByText(`${value}%`)).toBeInTheDocument();
+    }
   });
 
   it("disables the next-episode wait control while autoplay is off", async () => {

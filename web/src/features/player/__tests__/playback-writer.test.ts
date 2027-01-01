@@ -12,6 +12,43 @@ const accepted = (position: number, revision: number) => ({
 });
 
 describe("playbackWriter", () => {
+  it.each([false, true])("protects a natural end from a late pause before replay (renewing: %s)", async (renewing) => {
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const send = vi.fn().mockImplementationOnce(async () => {
+      await held;
+      return accepted(90, 1);
+    }).mockResolvedValueOnce(accepted(100, 2)).mockResolvedValueOnce(accepted(12, 3));
+    const writer = playbackWriter({ ...snapshot(), launch_id: "first" }, send, vi.fn());
+    writer.begin();
+    writer.mutate(sample(90));
+    if (renewing) writer.resume(async () => ({ ...snapshot(), launch_id: "next" }));
+    writer.mutate({ ...sample(100), naturalEnd: true });
+    writer.mutate(sample(98));
+    writer.restart(true);
+    writer.mutate(sample(12));
+    release();
+    await writer.retry();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      intent: "progress", position_seconds: 100, base_revision: 1,
+    }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      intent: "replay", position_seconds: 12, base_revision: 2,
+    }));
+  });
+
+  it("lets the server apply a zero percent floor", async () => {
+    const send = vi.fn().mockResolvedValue(accepted(0, 1));
+    const writer = playbackWriter(snapshot(), send, vi.fn());
+    writer.mutate(sample(0));
+    expect(send).not.toHaveBeenCalled();
+    writer.begin();
+    writer.mutate(sample(0));
+    await writer.retry();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ position_seconds: 0 }));
+  });
+
   it("reports an outage once while keeping the original command for retry", async () => {
     const send = vi.fn().mockRejectedValue(new TypeError("offline"));
     const events = { failed: vi.fn(), settled: vi.fn(), overflow: vi.fn() };

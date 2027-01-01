@@ -58,6 +58,14 @@ pub enum PlaybackSyncRequest {
         #[schema(exclusive_minimum = 0, maximum = 31536000)]
         duration_seconds: f64,
     },
+    Watched {
+        #[schema(format = "uuid")]
+        expected_viewer: Option<String>,
+        #[schema(format = "uuid")]
+        mutation_id: String,
+        #[schema(minimum = 0)]
+        base_revision: i64,
+    },
     Reset {
         #[schema(format = "uuid")]
         expected_viewer: Option<String>,
@@ -105,6 +113,14 @@ impl TryFrom<PlaybackSyncRequest> for SyncRequest {
                         .map(mariner_core::PlaybackLaunchId::parse_str)
                         .transpose()?,
                 ),
+            ),
+            PlaybackSyncRequest::Watched {
+                mutation_id,
+                base_revision,
+                ..
+            } => SyncRequest::Watched(
+                PlaybackMutationId::parse_str(&mutation_id)?,
+                PlaybackRevision::new(base_revision)?,
             ),
             PlaybackSyncRequest::Reset {
                 mutation_id,
@@ -226,7 +242,11 @@ pub async fn launch_playback_sync(
 /// returning null state while retaining lifetime plays, watch statistics and revision. Never
 /// reset on ordinary restart or download removal. Use a fresh mutation UUID per
 /// immutable request and retry with exactly the same payload. Probed duration wins;
-/// below 5% is ignored, at least 95% completes. An identical last accepted mutation
+/// profile save and completion thresholds apply when received (defaults 5% and 95%).
+/// Use watched for explicit movie/episode completion and reset for unwatched.
+/// Both require the current revision and supersede earlier playback starts.
+/// Watched credits one transition, with zero seconds if duration is unknown.
+/// An identical last accepted mutation
 /// returns duplicate; stale or unsafe writes return conflict. Consume the returned
 /// snapshot, never rebase an obsolete mutation. Ordering ignores device clocks.
 /// For every intent, send expected_viewer from discovery to fence account changes.
@@ -259,6 +279,9 @@ pub async fn put_playback_sync(
             expected_viewer, ..
         }
         | PlaybackSyncRequest::Replay {
+            expected_viewer, ..
+        }
+        | PlaybackSyncRequest::Watched {
             expected_viewer, ..
         }
         | PlaybackSyncRequest::Reset {

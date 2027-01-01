@@ -418,7 +418,7 @@ erDiagram
         TEXT media_item_id FK
         REAL position_seconds "fractional"
         REAL duration_seconds "fractional"
-        INTEGER completed "≥95% of duration"
+        INTEGER completed "profile threshold reached or explicitly watched"
         INTEGER play_count "lifetime completed viewings"
         INTEGER has_progress "current progress exists"
         INTEGER created_at "first-seen, preserved on upsert"
@@ -849,7 +849,32 @@ erDiagram
 - **CASCADE on join tables:** `collection_items` and `media_item_genres` use `ON DELETE CASCADE` -- a deliberate exception to the RESTRICT-everywhere default. Losing a join-row when the parent or child is deleted is not meaningful data loss.
 - **Collections are owner-private.** `collection_items` stores a pure membership marker -- an item id or a whole-show id, no ordering (the engine owns order, ADR-070). Every by-id entry point (`get`/rename/delete/list items/add/remove) resolves the row through one `owned_collection` guard: a foreign id and a missing id are the same 404, so an id alone can never enumerate or mutate another account's collections. Targets are checked with `access::assert_item_visible`/`access::assert_show_visible`, so an ungranted library is a 404 rather than an existence oracle.
 - **Favorites/watchlist:** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` -- deliberately different from `collections.owner_user_id`'s `RESTRICT`. A collection has its own identity worth preserving (a name, a curated membership) even if its owner is deleted, which is why the design chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column). Both the favorites page and the home rail read through the engine's viewer-gated flat path (ADR-070), so a favorite in an ungranted or over-ceiling library never appears.
-- **Playback resume state:** `playback_state` holds one row per (user, media_item) pair -- the "where did this user leave off" record that streaming tasks write to via periodic player updates (upsert, not an append log). Both FKs use `ON DELETE CASCADE` -- the same deliberate exception to ADR-074 as the favorites: a resume position has no identity of its own. `position_seconds`/`duration_seconds` are REAL (fractional, consistent with `media_technical_info`). Business thresholds live in `PlaybackService`: position updates below 5% of duration create no row (ignore floor -- brief opens don't clutter continue-watching); updates at/above 95% flip `completed` (credits-skipping convention) and the row drops out of continue-watching (which is `completed = 0` + SQL-pushed floor, ordered `updated_at DESC`, and excludes items whose file is marked `missing_since` while keeping the row so a reappearing file returns). `play_count` makes rewatches countable: a completion on a not-yet-completed row increments it (a duplicate end-of-item report while still completed does not), so watch stats sum `play_count` and the same title watched three times reads as three plays while distinct titles stay `COUNT(*)`. Starting a stream resets the row's position/duration to the session anchor without clearing `completed` or `play_count`; only a progress update past the 5% floor can clear completion (a rewatch abandoned below the floor stays watched), and crossing 95% increments `play_count` once. The floor/threshold math uses the item's **probed** duration (`media_technical_info`) when one exists, a lazy HLS player reports the growing transcode window as its duration, and trusting that value would mark a 30s-in position of a 2h movie as 95% complete (the pre-2026-08-18 bug). The player-sent duration is only a fallback for unprobed items, and positions are clamped to the probed duration. "Next up" resolves the next episode after a completed one -- same season, falling back to the next season -- and skips files the scanner marked missing. The home feed's **up next** rail aggregates that per show: anchored on the furthest finished episode by sequence position (a missing finished anchor still counts as history), walking forward past files the scanner marked missing, dropped when the first candidate is already on the continue-watching surface (the same 5% floor predicate) or is filtered by the session's parental restriction, which for TV means the **show's** rating, since episodes carry none, never a skip-ahead to the episode after it, ordered by the anchor's `updated_at` DESC; the repository fetches a 50-row window and the service applies the grant filter and the rail's 12-card cap to it, each payload carrying the show title and season number for the card's `Show · S2E5` label. Multi-user landed: `user_id` is the authenticated user's id, favorites, collections, smart playlists, and playback state are per-account, and the synthetic `owner` account was removed (2026-08-14). API endpoints deferred.
+- **Playback resume state:** `playback_state` holds one row per authenticated
+  user and media item. Both foreign keys cascade under ADR-074. Position and
+  duration are fractional seconds. Session anchors preserve completion and
+  lifetime plays. `PlaybackService` clamps positions to the probed duration,
+  using the player's duration only on unprobed items because a growing HLS
+  window can be shorter than the title.
+- **Thresholds:** Solo, offline and party checkpoints read the viewer's
+  `playback.save_percent` (0–25, default 5) and `playback.completion_percent`
+  (75–99, default 95) together when processed. Both bounds are inclusive.
+  Saves and Home queries compare `position × 100` with `duration × percent`
+  using the registry's whole percentages to avoid rounding at the boundary.
+  Below-minimum samples leave history untouched. Changing preferences never
+  rewrites progress. Continue Watching uses the current minimum, omits completed
+  and missing rows and orders by latest activity. Up Next uses the same minimum
+  to exclude episodes already in progress. Each show starts from its furthest
+  completed episode, even if missing, and advances in season order past missing
+  files. A blocked candidate drops the show; the parental check uses the show's
+  rating. The service filters the 50 newest anchors by grants and returns up to
+  12 cards with show title and season number.
+- **Web playback:** One ten-second interval samples solo playback in content
+  time. Ticks without a usable duration are skipped. The writer refreshes the
+  Home feed after acknowledgement, cancelling older reads. Progress bars and
+  resume hints subscribe to that feed. Opening an item menu reads playback
+  status without registering a launch. The `watched` and `reset` sync intents
+  require the observed revision and fence older launches. Manual completion
+  credits the probed duration, then the saved duration, or zero if unknown.
 - **Episode navigation:** Next Up and Previous share the show's season/episode
   ordering. Both skip missing files and stop at a restricted neighbour. The
   solo player's episode drawer requests `presentable_only=true` on season
@@ -893,8 +918,10 @@ erDiagram
   snapshot conveys no history information. The web player binds each launch
   to the authenticated account and discovery revision, serializes immutable
   mutations, and stops saving on conflict or lost access. On transport
-  failure it retains the ambiguous command and latest sample in memory;
-  later ticks or reconnect retry the same identity before advancing. An
+  failure it retains the ambiguous command and latest sample in memory.
+  A natural end queues the full content duration. A later pause or teardown
+  cannot replace that sample, and an explicit replay starts a new viewing.
+  Later ticks or reconnect retry the same identity before advancing. An
   online event during a send arms one extra attempt only if the automatic
   retry also fails and the viewer is still active. The
   viewer provider retains up to 16 unsettled items across navigation, drains

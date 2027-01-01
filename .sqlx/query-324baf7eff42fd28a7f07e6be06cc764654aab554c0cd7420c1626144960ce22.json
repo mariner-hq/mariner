@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.value AS \"first?: String\", b.value AS \"second?: String\"\n           FROM profiles p\n           LEFT JOIN profile_preferences a ON a.profile_id = p.id AND a.key = ?2\n           LEFT JOIN profile_preferences b ON b.profile_id = p.id AND b.key = ?3\n           WHERE p.user_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "first?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_preferences",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "name": "second?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_preferences",
+            "name": "value"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "324baf7eff42fd28a7f07e6be06cc764654aab554c0cd7420c1626144960ce22"
+}

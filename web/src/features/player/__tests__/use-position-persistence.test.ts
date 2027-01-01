@@ -1,5 +1,4 @@
 import { act, renderHook } from "@testing-library/react";
-import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
@@ -16,10 +15,9 @@ function makeParts() {
   const totalDurationRef = { current: 100 };
   const wasPlayingRef = { current: false };
   const unmountRef = { current: { itemId: "item-1", duration: 100, startSeconds: 0 } };
-  const queryClient = new QueryClient();
   const savePosition = { mutate: playbackStatePutMock };
   const endSession = vi.fn();
-  return { videoRef, liveRef, positionRef, totalDurationRef, wasPlayingRef, unmountRef, queryClient, savePosition, endSession };
+  return { videoRef, liveRef, positionRef, totalDurationRef, wasPlayingRef, unmountRef, savePosition, endSession };
 }
 
 function setup(overrides: { playing?: boolean; itemActive?: boolean; enabled?: boolean } = {}) {
@@ -33,8 +31,7 @@ function setup(overrides: { playing?: boolean; itemActive?: boolean; enabled?: b
       wasPlayingRef: parts.wasPlayingRef,
       unmountRef: parts.unmountRef,
       savePosition: parts.savePosition,
-      queryClient: parts.queryClient,
-      itemActive: overrides.itemActive ?? false,
+      activeItemId: overrides.itemActive === false ? "" : "item-1",
       enabled: overrides.enabled ?? true,
       endSession: parts.endSession,
       playing: overrides.playing ?? false,
@@ -54,15 +51,32 @@ afterEach(() => {
 });
 
 describe("usePositionPersistence", () => {
-  it("persistNow saves the current position and invalidates continue-watching", () => {
-    const { view, queryClient } = setup();
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  it("persistNow submits the current position to the writer", () => {
+    const { view } = setup();
 
     act(() => view.result.current.persistNow());
     expect(playbackStatePutMock).toHaveBeenCalledWith(
       { positionSeconds: 42, durationSeconds: 100 },
     );
-    expect(invalidate).toHaveBeenCalled();
+  });
+
+  it("starts a fresh interval on replacement and stops it on pause and teardown", () => {
+    const parts = makeParts();
+    const view = renderHook(({ activeItemId, playing }) =>
+      usePositionPersistence({ ...parts, activeItemId, playing, enabled: true }),
+    { initialProps: { activeItemId: "item-1", playing: true } });
+    vi.advanceTimersByTime(9000);
+    parts.liveRef.current.itemId = "item-2";
+    view.rerender({ activeItemId: "item-2", playing: true });
+    vi.advanceTimersByTime(9000);
+    expect(playbackStatePutMock).not.toHaveBeenCalled();
+    view.rerender({ activeItemId: "item-2", playing: false });
+    vi.advanceTimersByTime(20000);
+    expect(playbackStatePutMock).toHaveBeenCalledOnce();
+    view.rerender({ activeItemId: "item-2", playing: true });
+    view.unmount();
+    vi.advanceTimersByTime(20000);
+    expect(playbackStatePutMock).toHaveBeenCalledTimes(2);
   });
 
   it("persists every 10s while playing", async () => {
@@ -87,8 +101,7 @@ describe("usePositionPersistence", () => {
         wasPlayingRef: parts.wasPlayingRef,
         unmountRef: parts.unmountRef,
         savePosition: parts.savePosition,
-        queryClient: parts.queryClient,
-        itemActive: false,
+        activeItemId: "item-1",
         enabled: true,
         endSession: parts.endSession,
         playing: playing.value,
@@ -112,8 +125,7 @@ describe("usePositionPersistence", () => {
         wasPlayingRef: parts.wasPlayingRef,
         unmountRef: parts.unmountRef,
         savePosition: parts.savePosition,
-        queryClient: parts.queryClient,
-        itemActive: false,
+        activeItemId: "item-1",
         enabled: true,
         endSession: parts.endSession,
         playing: playing.value,

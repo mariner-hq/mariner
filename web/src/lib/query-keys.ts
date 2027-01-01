@@ -40,11 +40,11 @@ export const browseKeys = {
 };
 
 export const itemKeys = {
+  playback: (id: string) => ["playback", id] as const,
   all: ["items"] as const,
   detail: (id: string) => ["items", id] as const,
   search: (query: string) => ["search", query] as const,
   searchAll: ["search"] as const,
-  continueWatching: ["playback", "continue-watching"] as const,
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
   images: (id: string) => ["items", id, "images"] as const,
   metadata: (id: string) => ["items", id, "metadata"] as const,
@@ -160,6 +160,8 @@ export const playerKeys = {
   seasons: (showId: string) => ["shows", showId, "player-seasons"] as const,
   episodes: (seasonId: string) => ["seasons", seasonId, "player-episodes"] as const,
   episodeProgress: (ids: string[]) => ["player", "episode-progress", ids] as const,
+  includesEpisodeProgress: (key: readonly unknown[], id: string) =>
+    key[0] === "player" && key[1] === "episode-progress" && Array.isArray(key[2]) && key[2].includes(id),
   isEpisodeNeighbour: (key: readonly unknown[]) =>
     key[0] === "player" && (key[2] === "next-up" || key[2] === "previous-episode"),
   playbackLaunch: (itemId: string, viewerId: string, launch: number) => ["player", itemId, "launch", viewerId, launch] as const,

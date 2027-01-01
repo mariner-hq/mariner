@@ -1234,7 +1234,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List in-progress items (position at or above the 5% floor, not completed),
+         * List in-progress items (at or above the profile minimum, not completed),
          *     most recently updated first, as card summaries with their saved resume
          *     position.
          */
@@ -2025,8 +2025,8 @@ export interface paths {
         get: operations["get_playback_state"];
         /**
          * Update the viewer's resume position for an item.
-         * @description Positions below 5% of the duration create no row (204 — nothing changed);
-         *     positions at or above 95% flip the row to `completed`. One row per
+         * @description Positions below the profile minimum (default 5%) change nothing (204);
+         *     the profile completion threshold (default 95%) is inclusive. One row per
          *     (user, item) pair — repeated calls upsert, never append.
          */
         put: operations["update_playback_state"];
@@ -2078,7 +2078,11 @@ export interface paths {
          *     returning null state while retaining lifetime plays, watch statistics and revision. Never
          *     reset on ordinary restart or download removal. Use a fresh mutation UUID per
          *     immutable request and retry with exactly the same payload. Probed duration wins;
-         *     below 5% is ignored, at least 95% completes. An identical last accepted mutation
+         *     profile save and completion thresholds apply when received (defaults 5% and 95%).
+         *     Use watched for explicit movie/episode completion and reset for unwatched.
+         *     Both require the current revision and supersede earlier playback starts.
+         *     Watched credits one transition, with zero seconds if duration is unknown.
+         *     An identical last accepted mutation
          *     returns duplicate; stale or unsafe writes return conflict. Consume the returned
          *     snapshot, never rebase an obsolete mutation. Ordering ignores device clocks.
          *     For every intent, send expected_viewer from discovery to fence account changes.
@@ -6675,6 +6679,15 @@ export interface components {
             mutation_id: string;
             /** Format: double */
             position_seconds: number;
+        } | {
+            /** Format: int64 */
+            base_revision: number;
+            /** Format: uuid */
+            expected_viewer?: string | null;
+            /** @enum {string} */
+            intent: "watched";
+            /** Format: uuid */
+            mutation_id: string;
         } | {
             /** Format: int64 */
             base_revision: number;

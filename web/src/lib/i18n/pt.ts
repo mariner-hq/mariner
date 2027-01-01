@@ -272,6 +272,8 @@ export const ptStrings: LocaleBundle = {
         "interface.language": "Idioma da interface",
         "playback.autoplay_next": "Reproduzir próximo episódio automaticamente",
         "playback.next_up_wait": "Espera antes do próximo episódio",
+        "playback.save_percent": "Salvar progresso a partir de",
+        "playback.completion_percent": "Marcar como assistido em",
         "playback.resume_behaviour": "Ao retomar",
         "playback.default_volume": "Volume padrão",
         "playback.on_finish": "Ao terminar um título",
@@ -281,6 +283,8 @@ export const ptStrings: LocaleBundle = {
         "home.ordering": "Ordem da tela inicial",
       },
       hints: {
+        "playback.save_percent": "Também define o mínimo para continuar assistindo. As posições salvas são mantidas.",
+        "playback.completion_percent": "Vale para os próximos salvamentos e mantém o status atual.",
         "interface.language": "No modo automático, o Mariner usa o idioma do navegador, se disponível. Caso contrário, usa o idioma padrão do servidor.",
         "playback.autoplay_next": "Inicia o próximo episódio quando um termina.",
         "playback.next_up_wait": "Segundos antes de o próximo episódio começar. Em 0, ele começa na hora.",
@@ -294,6 +298,8 @@ export const ptStrings: LocaleBundle = {
       },
       units: {
         "playback.next_up_wait": "s",
+        "playback.save_percent": "%",
+        "playback.completion_percent": "%",
       },
       tokenLabels: {
         ask: "Perguntar sempre",
@@ -949,6 +955,11 @@ export const ptStrings: LocaleBundle = {
     share: "Compartilhar",
     removeFavorite: "Remover dos favoritos",
     addFavorite: "Adicionar aos favoritos",
+    markWatched: "Marcar como assistido",
+    markUnwatched: "Marcar como não assistido",
+    watchedFailed: "Não foi possível atualizar o status de visualização.",
+    watched: "Marcado como assistido",
+    unwatched: "Marcado como não assistido",
     playTitle: (title: string) => `Assistir ${title}`,
     openDetails: (title: string) => `Abrir detalhes de ${title}`,
     moreActions: (title: string) => `Mais ações para ${title}`,

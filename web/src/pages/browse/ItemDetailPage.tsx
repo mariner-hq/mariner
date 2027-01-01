@@ -31,6 +31,7 @@ import { RelatedItems } from "./components/RelatedItems";
 import { crewRole, extractYear } from "@/lib/format";
 import { useMusicPlayback } from "@/features/player/hooks/use-music-playback";
 import { strings } from "@/lib/strings";
+import { WatchedAction } from "@/components/media/WatchedAction";
 
 export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
@@ -187,6 +188,7 @@ export function ItemDetailPage() {
             <TrailersSection trailers={item.trailers} />
             <div className="detail-tools flex flex-wrap items-center gap-2">
             <FavoriteButton item={item} />
+            {canHaveSubtitles && item.missing_since == null && <WatchedAction itemId={item.id} />}
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Movie/TV libraries only (a loose song has no album). Download is a user
                 action; playback selection stays in the player. */}
