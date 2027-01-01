@@ -6,6 +6,7 @@ date: 2026-10-04
 status: accepted
 enforced_by:
   - crates/core/src/services/media/playback.rs
+  - crates/core/src/services/media/transcode/pump/tests.rs
 ---
 
 # ADR-069: Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec
@@ -85,4 +86,4 @@ to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
 ## Enforcement
 
 - `crates/core/src/services/media/playback.rs` — the tests that prove this decision.
-- `crates/core/src/services/media/transcode/pump.rs` — response backpressure and terminal delivery tests.
+- `crates/core/src/services/media/transcode/pump/tests.rs` — full-queue deadline and slow-reader progress tests.

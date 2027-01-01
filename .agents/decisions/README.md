@@ -76,7 +76,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-066](066-libraryitem-browse-surfaces-return-structured.md) | `LibraryItem` — browse surfaces return structured, tagged entries | backend | amended | `browse.rs`, `listing_payload_tests.rs` |
 | [ADR-067](067-multiprovider-ids-no-waste-multi-source-enrichment.md) | Multiprovider IDs & no-waste multi-source enrichment | backend | amended | `tests.rs`, `schema_tests.rs`, `replacement.rs` |
 | [ADR-068](068-artwork-variants-first-class-local-image-cache.md) | Artwork variants + first-class local image cache | backend | amended | `image.rs` |
-| [ADR-069](069-playback-serving-three-way-plan-remux-cache-hls.md) | Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec | backend | accepted | `playback.rs` |
+| [ADR-069](069-playback-serving-three-way-plan-remux-cache-hls.md) | Playback serving — three-way plan, remux cache, HLS session lifecycle, audio passthrough & output codec | backend | accepted | `playback.rs`, `tests.rs` |
 | [ADR-070](070-one-compound-browse-query-engine-behind-every.md) | One compound browse-query engine behind every listing | backend | amended | `tests.rs` |
 | [ADR-071](071-user-owned-resources-are-private-to-their-owner.md) | User-owned resources are private to their owner | backend | accepted | `share.rs` |
 | [ADR-072](072-profiles-own-viewer-persona-and-preferences.md) | Profiles own viewer persona and preferences | backend | amended | `tests.rs` |
