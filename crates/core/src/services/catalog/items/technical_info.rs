@@ -41,23 +41,39 @@ pub struct TechnicalInfoService {
     hdr_output_codec: Option<String>,
 }
 
+/// Capabilities available to this viewer. Guests use the default capabilities.
+#[derive(Default)]
+pub struct ViewerPlayback {
+    pub hdr_output_available: bool,
+    pub hdr_output_codec: Option<String>,
+    pub preferred_audio_index: Option<i64>,
+    pub hls_audio_selection: bool,
+}
+
 impl TechnicalInfoService {
     /// Resolve once per launch; transport requests name the exact chosen stream.
-    pub async fn preferred_audio(
+    pub async fn viewer_playback(
         &self,
+        profiles: &crate::services::ProfileService,
         profile: mariner_types::ProfileId,
         tracks: &[MediaAudioTrack],
-    ) -> Result<Option<i64>, ServiceError> {
-        if tracks.len() < 2 {
-            return Ok(tracks.first().map(|t| t.track_index));
-        }
-        let preference = crate::services::ProfileService::new(self.pool.clone())
-            .preference_value(profile, "playback.preferred_audio_language")
-            .await?;
-        Ok(select_audio_track(
-            tracks,
-            preference.as_ref().and_then(serde_json::Value::as_str),
-        ))
+    ) -> Result<ViewerPlayback, ServiceError> {
+        let preference = if tracks.len() > 1 {
+            profiles
+                .preference_value(profile, crate::preferences::PREFERRED_AUDIO_LANGUAGE_KEY)
+                .await?
+        } else {
+            None
+        };
+        Ok(ViewerPlayback {
+            hdr_output_available: self.hdr_output_available(),
+            hdr_output_codec: self.hdr_output_codec().map(str::to_owned),
+            hls_audio_selection: true,
+            preferred_audio_index: select_audio_track(
+                tracks,
+                preference.as_ref().and_then(serde_json::Value::as_str),
+            ),
+        })
     }
 
     pub fn new(pool: SqlitePool) -> Self {
@@ -182,6 +198,10 @@ impl TechnicalInfoService {
 }
 
 fn select_audio_track(tracks: &[MediaAudioTrack], preference: Option<&str>) -> Option<i64> {
+    // Exclusions rank alternatives. A sole stream remains the only playable choice.
+    if let [only] = tracks {
+        return Some(only.track_index);
+    }
     let language = preference.and_then(mariner_types::normalize_language);
     tracks
         .iter()
@@ -401,6 +421,12 @@ mod tests {
         assert_eq!(super::select_audio_track(&tracks, None), Some(7));
         tracks[1].visual_impaired = true;
         assert_eq!(super::select_audio_track(&tracks, Some("fra")), Some(1));
+        assert_eq!(super::select_audio_track(&tracks[1..], None), Some(7));
+        tracks[1].visual_impaired = false;
+        tracks[1].commentary = true;
+        assert_eq!(super::select_audio_track(&tracks[1..], Some("en")), Some(7));
+        assert_eq!(super::select_audio_track(&tracks, Some("fr")), Some(1));
+        assert_eq!(super::select_audio_track(&[], None), None);
         assert_eq!(detail.subtitle_tracks.len(), 1);
     }
 }

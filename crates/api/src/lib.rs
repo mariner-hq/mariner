@@ -1474,6 +1474,12 @@ impl axum::extract::FromRef<AppState> for BrowseService {
     }
 }
 
+impl axum::extract::FromRef<AppState> for ProfileService {
+    fn from_ref(state: &AppState) -> Self {
+        state.profile_service.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for TechnicalInfoService {
     fn from_ref(state: &AppState) -> Self {
         state.technical_info_service.clone()
