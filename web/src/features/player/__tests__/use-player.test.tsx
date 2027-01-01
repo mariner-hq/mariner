@@ -1290,6 +1290,89 @@ describe("PlayerProvider", () => {
     );
   });
 
+  it.each(["pagehide", "close", "unmount"])("saves the deferred content seek on %s", async (exit) => {
+    const api = setupApi();
+    const remux = exit === "unmount";
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((probe) =>
+      !remux || probe.startsWith("video/mp4") ? "probably" : "",
+    );
+    api("playback.items.playback_sync.post").mockResolvedValue({ data: snapshot(mockPlaybackState) });
+    const put = api("playback.items.playback_sync.put");
+    put.mockImplementation(async (_, cmd: { position_seconds: number; base_revision: number }) => ({
+      response: new Response(),
+      data: { ...snapshot({ ...mockPlaybackState, position_seconds: cmd.position_seconds }, cmd.base_revision + 1), outcome: "applied" },
+    }));
+    const { resultRef, unmount } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => resultRef.current?.actions.resumeFromPosition(754));
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    setMediaState(2590, remux ? 46 : 800);
+    await act(async () => { fireEvent.pause(video); });
+    Object.defineProperty(video, "error", { value: { code: 2 } });
+    fireEvent.error(video);
+    act(() => resultRef.current?.actions.seek(240));
+    fireEvent.timeUpdate(video);
+    expect(resultRef.current?.state.position).toBe(240);
+    await act(async () => {
+      if (exit === "pagehide") window.dispatchEvent(new Event("pagehide"));
+      else if (exit === "close") resultRef.current?.actions.leave();
+      else unmount();
+    });
+    expect(put).toHaveBeenLastCalledWith("item-1", expect.objectContaining({ position_seconds: 240 }), expect.anything());
+  });
+
+  it.each(["mint", "manifest", "close", "seek"])("respects intent during recovery: %s", async (step) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(videoEl().src).toContain("playback_sync=true"));
+    const video = videoEl();
+    fireEvent.canPlay(video);
+    fireEvent.play(video);
+    setMediaState(2590, 123);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mint = api("streaming.items.hls.get");
+    if (step === "manifest") vi.mocked(waitForManifestReady).mockReturnValueOnce(held.then(() => true));
+    else mint.mockImplementationOnce(async () => {
+      await held;
+      return { data: mockHlsSession({ start_seconds: 123, session_id: "late" }) };
+    });
+    Object.defineProperty(video, "error", { value: { code: 2 } });
+    fireEvent.error(video);
+    await waitFor(() => expect(step === "manifest" ? waitForManifestReady : mint).toHaveBeenCalledOnce());
+    playSpy.mockClear();
+    fireEvent.pause(video); // Native load() unloaded the previous source.
+    expect(resultRef.current?.state.playing).toBe(true);
+    act(() => {
+      if (step === "close") resultRef.current?.actions.leave();
+      else if (step === "seek") resultRef.current?.actions.seekBy(10);
+      else resultRef.current?.actions.togglePlay();
+    });
+    await act(async () => { release(); await held; });
+    const detach = api("streaming.hls.deleteById.delete");
+    if (step === "close" || step === "seek") {
+      await waitFor(() => expect(detach).toHaveBeenCalledWith(
+        "late", expect.objectContaining({ client_session_id: expect.any(String) }), { keepalive: true },
+      ));
+      if (step === "close") {
+        expect(waitForManifestReady).not.toHaveBeenCalled();
+        return;
+      }
+      expect(mint).toHaveBeenLastCalledWith("item-1", expect.objectContaining({ start_seconds: 133 }));
+    }
+    await waitForHls(resultRef);
+    if (step !== "seek") {
+      expect(resultRef.current?.state.playing).toBe(false);
+      expect(playSpy).not.toHaveBeenCalled();
+      act(() => resultRef.current?.actions.togglePlay());
+      expect(playSpy).toHaveBeenCalledOnce();
+    }
+  });
+
   it.each(["pause", "seek", "close"])("honors %s while checking access for recovery", async (action) => {
     const api = setupApi();
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");

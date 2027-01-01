@@ -9,6 +9,7 @@ import { PARTY_SEEK_LAND_BAND_SECONDS } from "@/features/party/lib/party-constan
 import { strings } from "@/lib/strings";
 
 interface VideoEventsParams {
+  recoveryTarget?: RefObject<number | null>;
   videoRef: RefObject<HTMLVideoElement | null>;
   /** Only dep that changes with the item — re-wires the listeners per item. */
   activeItemId: string;
@@ -43,6 +44,7 @@ interface VideoEventsParams {
  * bind time so changing the slider never re-wires the listeners.
  */
 export function useVideoEvents({
+  recoveryTarget,
   videoRef,
   activeItemId,
   persistPosition,
@@ -79,8 +81,12 @@ export function useVideoEvents({
       if (persistPositionEnabled) onPlaybackStart?.();
       dispatch({ type: "play" });
     };
-    const onPause = () => dispatch({ type: "pause" });
+    const onPause = () => {
+      if (recoveryTarget?.current != null && modeRef.current === "hls") return;
+      dispatch({ type: "pause" });
+    };
     const onTimeUpdate = () => {
+      if (recoveryTarget?.current != null) return;
       positionRef.current = video.currentTime;
       const contentPosition = video.currentTime + liveRef.current.startSeconds;
       const hold = seekHoldRef.current;
@@ -127,6 +133,7 @@ export function useVideoEvents({
       if (modeRef.current === "direct" || modeRef.current === "remux") {
         if (pendingSeekRef.current != null) {
           video.currentTime = pendingSeekRef.current;
+          if (recoveryTarget) recoveryTarget.current = null;
           pendingSeekRef.current = null;
         }
         if (autoPlayRef.current) {
@@ -191,6 +198,7 @@ export function useVideoEvents({
     };
   }, [
     activeItemId,
+    recoveryTarget,
     persistPosition,
     persistPositionEnabled,
     onPlaybackStart,

@@ -4,7 +4,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
-import { clientSessionId } from "@/features/player/lib/client-session";
 import {
   explainPlaybackMode,
   type PlaybackExplanation,
@@ -137,13 +136,13 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     selectedSubtitleTrack?.burnable === true
       ? selectedSubtitleTrack.id
       : null;
-  const {
+  const { query: {
     data: hlsSessionData,
     isLoading: hlsLoading,
     isError: hlsError,
     isFetching: hlsFetching,
     refetch: refetchHls,
-  } = useHlsSession(
+  }, endSession } = useHlsSession(
     activeItemId,
     playbackStateLoading ? null : startSeconds,
     mode,
@@ -173,6 +172,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   const liveRef = useRef<LiveState>({ ...BASE_LIVE });
   const unmountRef = useRef({ itemId: "", duration: 0, startSeconds: 0 });
   const positionRef = useRef(0); // media time
+  // Absolute content time while a failed element cannot supply a valid clock.
+  const recoveryTarget = useRef<number | null>(null);
   /** Media-time length of the transcode window (HLS) or the full duration (direct). */
   const totalDurationRef = useRef(0);
   /** Resume position applied after direct-play metadata arrives. */
@@ -307,31 +308,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     autoplayNext: playerPrefs.autoplayNext,
     onAutoplayNextChange: playerPrefs.setAutoplayNext,
   });
-  /* End the server-side session on close or replacement: the server keeps
-     transcoding (and holding a slot) until the session ends, blocking others. */
-  const endSession = useCallback(() => {
-    if (!hlsSession) return;
-    void client.streaming.hls.deleteById
-      .delete(
-        hlsSession.session_id,
-        // Detach THIS tab's reader from the shared producer; closing one tab
-        // must not cancel another tab's stream.
-        { client_session_id: clientSessionId() },
-        { keepalive: true },
-      )
-      .catch(() => {
-        // Already ended server-side.
-      });
-  }, [hlsSession]);
-
   // Latest-value ref written during render so handlers need not re-subscribe to `endSession`.
   endSessionRef.current = endSession;
-
-  // A session change (re-mint or new item) or provider unmount ends the previous session.
-  useEffect(() => {
-    if (!hlsSession) return;
-    return () => endSession();
-  }, [hlsSession, endSession]);
 
   /* A party is a separate session even when the mini-player has the same item. */
   useEffect(() => {
@@ -339,6 +317,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     playingRef.current = false;
     wasPlayingRef.current = false;
     positionRef.current = 0;
+    recoveryTarget.current = null;
     recoveriesRef.current = 0;
     pendingSeekRef.current = null;
     manualLevelRef.current = null;
@@ -605,6 +584,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   /* Party status is recorded by the server from its authoritative clock; the
      client must not write playback_state in party mode. */
   const { persistNow } = usePositionPersistence({
+    recoveryTarget,
     videoRef,
     liveRef,
     positionRef,
@@ -767,15 +747,18 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     // The failed source's media clock becomes the new content anchor.
     // Clear the relative position before the next pause/persistence tick.
     positionRef.current = 0;
+    recoveryTarget.current = target;
     pendingSeekRef.current = null;
     autoPlayRef.current = true;
+    dispatch({ type: "play" });
     dispatch({ type: "position", position: target });
     setStartSeconds(target);
     setPlayback({ mode: "hls", reason: "playback_error" });
   }, []);
   const {
-    onNativeError, toggleFailedSource, retryNativeSource, recoveryPosition, seekFailedSource, finalizeFailedSource,
+    onNativeError, toggleFailedSource, retryNativeSource, seekFailedSource, finalizeFailedSource,
   } = useNativeRecovery({
+    recoveryTarget,
     itemId: activeItemId, mode, enabled: !partyActive && !musicQueue,
     startSeconds, remuxFinalizeTick, videoRef, autoPlayRef, playingRef, pendingSeekRef, positionRef, dispatch, switchToHls,
   });
@@ -807,6 +790,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   /* Attach playback: direct (native + Range) or HLS (lazy transcode), once the resume choice and mode are decided. */
   usePlaybackAttach({
+    recoveryTarget,
     playbackSync: playbackRevision !== undefined,
     videoRef,
     hlsRef,
@@ -882,6 +866,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   }, [navigate, musicQueue, stepMusic]);
 
   useVideoEvents({
+    recoveryTarget,
     onNativeError,
     onPlaybackStart: savePosition.begin,
     videoRef,
@@ -922,7 +907,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   }, [dispatch]);
 
   const { togglePlay: toggleMedia, seek, seekExact, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
-    recoveryPosition,
+    recoveryTarget,
     seekFailedSource,
     videoRef,
     stageRef,
@@ -1037,6 +1022,13 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
+    if (modeRef.current === "hls" && recoveryTarget.current !== null) {
+      // load() pauses the unloaded element. Until attachment, toggle the
+      // pending start instead of calling play() on that empty element.
+      autoPlayRef.current = !autoPlayRef.current;
+      dispatch({ type: autoPlayRef.current ? "play" : "pause" });
+      return;
+    }
     if (video?.paused) {
       // Capture the previous viewing before marking a restart, so even a
       // fenced writer can carry replay intent through late discovery.

@@ -1977,6 +1977,11 @@ at the current content position. A paused viewer triggers recovery on Play.
 The access check has its own short-lived query so a failure leaves the item
 metadata intact. Pause cancels the check, seeks update the recovery target,
 and a finalized remux takes over that target and the viewer's play intent.
+Until HLS attaches, explicit play/pause commands control the pending start
+and progress saves use the absolute recovery target. If a solo start
+completes after the player closes, the tab detaches its reader using the
+returned session ID. Overlapping starts can share a producer, so cleanup
+waits for the newer response before detaching an obsolete ID.
 HLS pause keepalives and party session ownership are unchanged.
 
 **HDR tone mapping (2026-12-19).** `streaming.tonemap_enabled` (default true)

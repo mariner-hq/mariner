@@ -20,6 +20,7 @@ import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { strings } from "@/lib/strings";
 
 interface PlaybackAttachParams {
+  recoveryTarget?: RefObject<number | null>;
   playbackSync: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   hlsRef: RefObject<HlsType | null>;
@@ -57,6 +58,7 @@ interface PlaybackAttachParams {
 /** Attaches the chosen playback mode to the video element, once the resume
  *  choice is made (startSeconds != null) and the mode is decided. */
 export function usePlaybackAttach({
+  recoveryTarget,
   videoRef,
   hlsRef,
   activeItemId,
@@ -228,8 +230,11 @@ export function usePlaybackAttach({
 
       // Start from the window start once the stream is attachable; skipped when
       // a far-seek re-minted while paused.
+      const recovering = recoveryTarget?.current != null;
+      if (recoveryTarget) recoveryTarget.current = null;
       if (autoPlayRef.current) {
         void attemptPlay(video)?.catch(() => {
+          if (recovering && !isDisposed() && video.paused) dispatch({ type: "pause" });
           // Autoplay blocked (or not ready yet) — the play button stays visible.
         });
       }
@@ -274,6 +279,7 @@ export function usePlaybackAttach({
     };
   }, [
     activeItemId,
+    recoveryTarget,
     playbackSync,
     mode,
     startSeconds,
