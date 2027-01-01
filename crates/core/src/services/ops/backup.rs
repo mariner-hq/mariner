@@ -6,7 +6,6 @@
 
 use crate::services::ServiceError;
 use crate::{BackupId, UserId};
-use mariner_db::maintenance::valid_snapshot as backup_is_valid;
 use mariner_db::models::backup::{self, Backup};
 use mariner_db::models::error::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
@@ -1054,7 +1053,7 @@ mod tests {
         );
         assert_eq!(RestoreCleanup::new(db.clone()).run().await.unwrap(), 1);
         assert!(!temp.exists() && !claim.exists());
-        assert!(backup_is_valid(&db));
+        mariner_db::maintenance::check_snapshot(&db).unwrap();
     }
 
     /// Seed a DB, back it up, wipe it and its sidecars, restore, then assert

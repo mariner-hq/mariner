@@ -179,6 +179,11 @@ hide authorization. Until the commit byte is written, the record retains the
 last confirmed request. Boot consumes the entire record in one rename.
 Each authorization stores the SHA-256 digest of the snapshot at scheduling.
 Boot checks the staged bytes against that digest before touching the live DB.
+Before pool creation, isolated SQLx connections verify installation identity
+and snapshot integrity read-only, then checkpoint the live database if present.
+The checkpoint opens without creation or migrations and closes before swap.
+When recovery evidence requires a valid installation, a failed identity check
+stops boot and reports the cause.
 An absent or mismatched digest consumes the attempt and requires a fresh request.
 Requests and cleanup receipts must match the directory's ownership UUID.
 Mariner leaves pre-existing unowned directories alone and refuses to schedule
