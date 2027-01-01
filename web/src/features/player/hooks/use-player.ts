@@ -94,6 +94,7 @@ export interface PlayerContextValue {
     idle: boolean;
     videoError: string | null;
     settingsOpen: boolean;
+    episodesOpen: boolean;
     settingsTab: SettingsTab;
     /** Mutually exclusive with settings. */
     chatOpen: boolean;
@@ -147,7 +148,8 @@ export interface PlayerContextValue {
     setSubtitleStyle: (style: SubtitleStyle) => void;
     setQuality: (id: string) => void;
     setHdrEnabled: (enabled: boolean) => void;
-    setSettingsOpen: (open: boolean) => void;
+    openEpisodes: () => void;
+    closeDrawer: () => void;
     setSettingsTab: (tab: SettingsTab) => void;
     setNextUpVisible: (visible: boolean) => void;
     setAutoplayNext: (value: boolean) => void;

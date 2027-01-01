@@ -142,9 +142,6 @@ export function EpisodeDrawer({ currentSeason, showId, currentId, onSelect, onCl
   const [selected, setSelected] = useState(currentSeason.id);
   const season = seasons.data?.find(s => s.id === selected) ?? currentSeason;
   return (
-    <>
-      <button type="button" tabIndex={-1} aria-hidden="true" onClick={onClose}
-        className="pointer-events-auto absolute inset-0 z-30 bg-black/20" />
       <PlayerDrawer open onClose={onClose} title={strings.player.episodes}>
         <select
           ref={selector}
@@ -160,6 +157,5 @@ export function EpisodeDrawer({ currentSeason, showId, currentId, onSelect, onCl
         <EpisodeList key={season.id} season={season}
           currentId={season.id === currentSeason.id ? currentId : null} onSelect={onSelect} />
       </PlayerDrawer>
-    </>
   );
 }

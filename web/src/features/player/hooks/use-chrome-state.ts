@@ -8,16 +8,16 @@ import type { SettingsTab } from "@/features/player/hooks/use-player";
  * writer, otherwise local state.
  */
 export interface ChromeStateOptions {
+  blocked?: boolean;
   autoplayNext?: boolean;
   onAutoplayNextChange?: (value: boolean) => void;
 }
 
 export function useChromeState(options: ChromeStateOptions = {}) {
   const [idle, setIdle] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [drawer, setDrawer] = useState<"settings" | "episodes" | "chat" | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("quality");
-  const [chatOpen, setChatOpen] = useState(false);
-  const [nextUpVisible, setNextUpVisible] = useState(false);
+  const [nextUpVisible, showNextUp] = useState(false);
   const [autoplayNextLocal, setAutoplayNextLocal] = useState(true);
 
   const autoplayNext = options.autoplayNext ?? autoplayNextLocal;
@@ -38,42 +38,40 @@ export function useChromeState(options: ChromeStateOptions = {}) {
     return () => clearTimeout(timeout);
   }, [idle]);
 
-  /* Stable no-arg wrappers so memoized children can pass them without
-     recreating closures. The drawers are mutually exclusive: one right-side
-     drawer at a time (both push the stage with the same `right-80` rule). */
+  const closeDrawer = useCallback(() => setDrawer(null), []);
   const openSettings = useCallback(() => {
-    setChatOpen(false);
     setSettingsTab("quality");
-    setSettingsOpen(true);
+    setDrawer("settings");
   }, []);
   const openSubtitles = useCallback(() => {
-    setChatOpen(false);
     setSettingsTab("subtitles");
-    setSettingsOpen(true);
+    setDrawer("settings");
   }, []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const openChat = useCallback(() => {
-    setSettingsOpen(false);
-    setChatOpen(true);
-  }, []);
-  const closeChat = useCallback(() => setChatOpen(false), []);
+  const openChat = useCallback(() => setDrawer("chat"), []);
+  const openEpisodes = useCallback(() => setDrawer("episodes"), []);
+  const setNextUpVisible = useCallback((visible: boolean) => {
+    if (visible) closeDrawer();
+    showNextUp(visible);
+  }, [closeDrawer]);
 
+  const activeDrawer = nextUpVisible || options.blocked ? null : drawer;
   return {
     idle,
-    settingsOpen,
+    activeDrawer,
+    settingsOpen: activeDrawer === "settings",
     settingsTab,
-    chatOpen,
+    openEpisodes,
     nextUpVisible,
     autoplayNext,
-    setSettingsOpen,
+    closeDrawer,
     setSettingsTab,
     setNextUpVisible,
     setAutoplayNext,
     openSettings,
     openSubtitles,
-    closeSettings,
+    closeSettings: closeDrawer,
     openChat,
-    closeChat,
+    closeChat: closeDrawer,
     poke,
   };
 }

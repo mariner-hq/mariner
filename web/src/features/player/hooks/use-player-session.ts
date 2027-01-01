@@ -10,7 +10,7 @@ interface SessionParams {
   activeItemId: string;
   setIsMini: Dispatch<SetStateAction<boolean>>;
   setActiveItemId: Dispatch<SetStateAction<string>>;
-  setSettingsOpen: Dispatch<SetStateAction<boolean>>;
+  closeDrawer: () => void;
   setResumeOpen: Dispatch<SetStateAction<boolean>>;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
   dispatch: MediaDispatch;
@@ -30,7 +30,7 @@ export function usePlayerSession({
   activeItemId,
   setIsMini,
   setActiveItemId,
-  setSettingsOpen,
+  closeDrawer,
   setResumeOpen,
   setStartSeconds,
   dispatch,
@@ -95,10 +95,10 @@ export function usePlayerSession({
     persistNow();
     endSessionRef.current();
     setIsMini(false);
-    setSettingsOpen(false);
+    closeDrawer();
     setResumeOpen(false);
     setActiveItemId("");
-  }, [persistNow, endSessionRef, setIsMini, setSettingsOpen, setResumeOpen, setActiveItemId]);
+  }, [persistNow, endSessionRef, setIsMini, closeDrawer, setResumeOpen, setActiveItemId]);
 
   const leave = useCallback(() => {
     if (isMiniRef.current) return; // playback continues in the floating card
@@ -108,12 +108,12 @@ export function usePlayerSession({
   const enterMini = useCallback(() => {
     // Native PiP and fullscreen can't combine — leave fullscreen first.
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    setSettingsOpen(false);
+    closeDrawer();
     setIsMini(true);
     // The mini-player floats over the rest of the app — leave the player page
     // (PlayerPage's leave() sees the mini flag and keeps the session).
     if (location.pathname.startsWith("/player")) void navigate({ to: "/" });
-  }, [location.pathname, navigate, setSettingsOpen, setIsMini]);
+  }, [location.pathname, navigate, closeDrawer, setIsMini]);
 
   const exitMini = useCallback(() => setIsMini(false), [setIsMini]);
 

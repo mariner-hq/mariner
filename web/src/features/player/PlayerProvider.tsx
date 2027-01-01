@@ -291,12 +291,12 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
 
   const {
     idle,
-    settingsOpen,
+    activeDrawer,
     settingsTab,
-    chatOpen,
     nextUpVisible,
     autoplayNext,
-    setSettingsOpen,
+    openEpisodes,
+    closeDrawer,
     setSettingsTab,
     setNextUpVisible,
     setAutoplayNext,
@@ -307,6 +307,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     closeChat,
     poke,
   } = useChromeState({
+    blocked: isMini || resumeOpen,
     autoplayNext: playerPrefs.autoplayNext,
     onAutoplayNextChange: playerPrefs.setAutoplayNext,
   });
@@ -340,9 +341,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     setResumeOpen(false);
     setResumePosition(null);
     // A drawer open for the PREVIOUS item must not pop over the next one.
-    closeSettings();
-    closeChat();
-  }, [activeItemId, partyId, setNextUpVisible, closeSettings, closeChat]);
+    closeDrawer();
+  }, [activeItemId, partyId, setNextUpVisible, closeDrawer]);
 
   /* Party mode is single-item: cleared in the render phase, not an effect. On
      a same-commit open(item) + openParty(item), the reset effect's closure
@@ -1004,7 +1004,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
     activeItemId,
     setIsMini,
     setActiveItemId,
-    setSettingsOpen,
+    closeDrawer,
     setResumeOpen,
     setStartSeconds,
     dispatch,
@@ -1203,7 +1203,11 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       ? // Party mode: nothing to render until the room's session arrives.
         activeItemId.length > 0 && party.session == null
       : !itemError && activeItemId.length > 0 && startSeconds === null && playbackStateLoading);
-  const showChrome = !idle || !playing;
+  const settingsOpen = activeDrawer === "settings";
+  const episodesOpen = activeDrawer === "episodes" && !partyActive && !!season && item?.episode_number != null;
+  const chatOpen = activeDrawer === "chat" && partyActive && party.state === "live" && !!partyId;
+  const drawerOpen = settingsOpen || episodesOpen || chatOpen;
+  const showChrome = drawerOpen || !idle || !playing;
 
   // Window anchor for content time: 0 direct, effective start HLS, requested start remux.
   const sessionStart = windowStartSeconds;
@@ -1268,6 +1272,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
         offline,
         idle,
         videoError: savesOutstanding ? strings.player.syncPending : itemError ? strings.player.streamError : videoError,
+        episodesOpen,
         settingsOpen,
         settingsTab,
         chatOpen,
@@ -1324,7 +1329,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
         setSubtitleStyle,
         setQuality,
         setHdrEnabled,
-        setSettingsOpen,
+        openEpisodes,
+        closeDrawer,
         setSettingsTab,
         setNextUpVisible,
         setAutoplayNext,
@@ -1360,12 +1366,12 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       hdrTransitioning, hdrKind, setHdrEnabled,
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, itemError, savesOutstanding, refetchItem, settingsOpen,
-      settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
+      openEpisodes, episodesOpen, settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, playback, chapters, showChrome, poke,
       togglePlayAction, seekAction, seekExactAction, seekByAction, replayAction, forwardAction,
       setVolume, changeVolume,
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,
-      closeSettings, openChat, closeChat, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, setSettingsOpen,
+      closeSettings, openChat, closeChat, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, closeDrawer,
       setSettingsTab, setNextUpVisible, setAutoplayNext, setResumeOpen,
       resumeFromPosition, refetchHls, dismissError, openVideo, leave, requestCloseMini, exitMini,
       openPartyLeaveConfirm,
@@ -1408,8 +1414,8 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
                 ? "music-transport-stage z-50 overflow-hidden rounded-xl"
                 : isMini
                 ? "bottom-4 end-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
-                : settingsOpen || chatOpen
-                  ? "inset-y-0 start-0 end-80 z-40"
+                : drawerOpen
+                  ? "inset-y-0 start-0 end-[min(20rem,100vw)] z-40"
                   : "inset-0 z-40",
             )}
             onMouseMove={poke}

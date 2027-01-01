@@ -156,7 +156,7 @@ export const PlayerShell = memo(function PlayerShell() {
   const nextUpWait = state.nextUpWait;
   const advanceImmediately = state.autoplayNext && nextUpWait === 0;
   const showNextUp = !party?.active && state.nextUpVisible && !!nextUp && !advanceImmediately;
-  const showChrome = !showNextUp && (derived.showChrome || drawer !== null);
+  const showChrome = !showNextUp && derived.showChrome;
   useEffect(() => {
     if (showNextUp || !restoreTransport.current) return;
     restoreTransport.current = false;
@@ -257,6 +257,39 @@ export const PlayerShell = memo(function PlayerShell() {
       }),
     [subtitleTracks, canBurnIn],
   );
+
+  const qualitySettings = useMemo(() => ({
+    qualities: qualityLevels,
+    activeQuality,
+    onQualityChange: setQuality,
+    controllable: qualityControllable,
+    hdrAvailable: hdrToggleAvailable,
+    hdrEnabled,
+    hdrTransitioning,
+    hdrKind,
+    onHdrChange: setHdrEnabled,
+    explanation: state.playback,
+  }), [qualityLevels, activeQuality, setQuality, qualityControllable, hdrToggleAvailable, hdrEnabled, hdrTransitioning, hdrKind, setHdrEnabled, state.playback]);
+  const audioSettings = useMemo(() => ({
+    audioTracks,
+    activeAudio,
+    onAudioChange: setAudio,
+  }), [audioTracks, activeAudio, setAudio]);
+  const subtitlesSettings = useMemo(() => ({
+    subtitleTracks: subtitleOptions,
+    activeSubtitle: state.subtitle,
+    onSubtitleChange: setSubtitle,
+    subtitleOffset: state.subtitleOffset,
+    onSubtitleOffsetChange: setSubtitleOffset,
+    subtitleStyle: state.subtitleStyle,
+    onSubtitleStyleChange: setSubtitleStyle,
+    sharedBurnTrackId: party?.burnedSubtitleTrackId ?? null,
+    onClearSharedBurn: party?.active && party.live ? clearPartyBurn : undefined,
+  }), [subtitleOptions, state.subtitle, setSubtitle, state.subtitleOffset, setSubtitleOffset, state.subtitleStyle, setSubtitleStyle, party?.burnedSubtitleTrackId, party?.active, party?.live, clearPartyBurn]);
+  const chaptersSettings = useMemo(() => ({
+    chapters,
+    onSelect: handleChapterSelect,
+  }), [chapters, handleChapterSelect]);
 
   // Shared by the plain play button and the party pause card — exactly one renders.
   const centerIdle =
@@ -398,33 +431,13 @@ export const PlayerShell = memo(function PlayerShell() {
         />
       )}
       <SettingsPanel
-        open={state.settingsOpen && !showNextUp}
+        open={state.settingsOpen}
         onClose={closeSettings}
         initialTab={state.settingsTab}
-        qualities={qualityLevels}
-        activeQuality={activeQuality}
-        onQualityChange={setQuality}
-        qualityControllable={qualityControllable}
-        hdrAvailable={hdrToggleAvailable}
-        hdrEnabled={hdrEnabled}
-        hdrTransitioning={hdrTransitioning}
-        hdrKind={hdrKind}
-        onHdrChange={setHdrEnabled}
-        explanation={state.playback}
-        audioTracks={audioTracks}
-        activeAudio={activeAudio}
-        onAudioChange={setAudio}
-        subtitleTracks={subtitleOptions}
-        activeSubtitle={state.subtitle}
-        onSubtitleChange={setSubtitle}
-        subtitleOffset={state.subtitleOffset}
-        onSubtitleOffsetChange={setSubtitleOffset}
-        subtitleStyle={state.subtitleStyle}
-        onSubtitleStyleChange={setSubtitleStyle}
-        sharedBurnTrackId={party?.burnedSubtitleTrackId ?? null}
-        onClearSharedBurn={party?.active && party.live ? clearPartyBurn : undefined}
-        chapters={chapters}
-        onChapterSelect={handleChapterSelect}
+        quality={qualitySettings}
+        audio={audioSettings}
+        subtitles={subtitlesSettings}
+        chapters={chaptersSettings}
       />
       {/* Party chat drawer + fly reactions — live rooms only; chat dies with the room. */}
       {party?.active && party.live && party.id && (
