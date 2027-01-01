@@ -522,9 +522,8 @@ impl TranscodeService {
             return false;
         }
 
-        // A source whose tokens include mp4/mov already direct-plays, so it
-        // must never be a remux candidate: the decision layer stays
-        // self-consistent even if a caller skips the direct-play check.
+        // MP4/MOV normally direct-plays. An explicit audio index requires
+        // remuxing even these containers to select the requested stream.
         let container = tech.container.as_deref().unwrap_or("");
         let mut remuxable_container = false;
         for token in container.split(',').map(str::trim) {
