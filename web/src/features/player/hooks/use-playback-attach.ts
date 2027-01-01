@@ -129,7 +129,7 @@ export function usePlaybackAttach({
     let master: string | undefined;
     // hls.js is loaded on demand (~185 kB gzip) so only transcoding pages pay for
     // it; the import runs parallel with the manifest poll.
-    const hlsModulePromise = import("hls.js").then((m) => m.default);
+    const hlsModulePromise = import("hls.js").then((m) => m.default, () => null);
     let hls: HlsType | null = null;
     let hlsClass: typeof HlsType | null = null;
     let disposed = false;
@@ -141,18 +141,13 @@ export function usePlaybackAttach({
       if (isDisposed()) return;
       dispatch({ type: "preparing", preparing: false });
 
-      let Hls: typeof HlsType;
-      try {
-        Hls = (hlsClass ??= await hlsModulePromise);
-      } catch {
-        // The chunk failed to load — show the overlay instead of a black frame.
-        if (!isDisposed()) {
-          dispatch({ type: "error", message: strings.player.streamError });
-        }
+      const Hls = await hlsModulePromise;
+      if (isDisposed()) return;
+      if (!Hls) {
+        dispatch({ type: "error", message: strings.player.streamError });
         return;
       }
-
-      if (isDisposed()) return;
+      hlsClass = Hls;
       if (Hls.isSupported()) {
         setQualityControllable(true);
         hls = new Hls({

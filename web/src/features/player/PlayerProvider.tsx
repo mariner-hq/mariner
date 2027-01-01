@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type HlsType from "hls.js";
@@ -1065,7 +1065,7 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
   );
   const partyReplay = useCallback(() => partySeekBy(-10), [partySeekBy]);
   const partyForward = useCallback(() => partySeekBy(10), [partySeekBy]);
-  const togglePlay = useCallback(() => {
+  const toggleCurrentSource = () => {
     const video = videoRef.current;
     if ((modeRef.current === "hls" || pendingSeekRef.current !== null) && recoveryTarget.current !== null) {
       // load() pauses the unloaded element. Until attachment, toggle the
@@ -1094,7 +1094,11 @@ export function PlayerProvider({ children, viewerId, notice }: { children: React
       }
     }
     toggleMedia();
-  }, [savePosition, seekExact, toggleMedia, toggleFailedSource]);
+  };
+  // Keep the gesture stable as discovery supplies the writer and source.
+  const toggleRef = useRef(toggleCurrentSource);
+  useLayoutEffect(() => { toggleRef.current = toggleCurrentSource; });
+  const togglePlay = useCallback(() => toggleRef.current(), []);
   const togglePlayAction = partyActive ? partyTogglePlay : togglePlay;
   const seekAction = partyActive ? partySeek : seek;
   const seekExactAction = partyActive ? partySeek : seekExact;

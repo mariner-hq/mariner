@@ -56,6 +56,21 @@ it("uses the readiness GET as the only master request before loading a relative 
   }
 });
 
+it("observes a rejected HLS import even if disposed during readiness", async () => {
+  const failed = vi.fn(() => { throw new Error("chunk unavailable"); });
+  vi.doMock("hls.js", failed);
+  const get = clientRef.current?.streaming.hls.path.get;
+  get?.mockImplementationOnce(() => new Promise(() => {}));
+  const { load, unmount } = attach();
+  try {
+    await waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    vi.doUnmock("hls.js");
+  }
+});
+
 it("discards a late readiness response after the attachment is removed", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });

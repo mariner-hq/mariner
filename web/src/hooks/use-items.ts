@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertSuccess, assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
@@ -18,12 +18,16 @@ const ITEMS_PER_PAGE = 20;
 const RELATED_MAX = 20;
 const RELATED_GENRE_FETCH = 24;
 
-export function useItem(id: string) {
-  return useQuery({
+export function itemDetailOptions(id: string) {
+  return queryOptions({
     queryKey: itemKeys.detail(id),
     queryFn: async () => assertOk(await client.items.getById.get(id)),
     enabled: id.length > 0,
   });
+}
+
+export function useItem(id: string) {
+  return useQuery(itemDetailOptions(id));
 }
 
 export function useShow(id: string) {

@@ -24,18 +24,20 @@ export async function waitForManifestReady(
   const timeoutMs = options.timeoutMs ?? MANIFEST_READY_TIMEOUT_MS;
   const pollMs = options.pollMs ?? MANIFEST_READY_POLL_MS;
   const deadline = Date.now() + timeoutMs;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
-  while (!options.signal?.aborted) {
+  while (!signal.aborted) {
     try {
       // parseAs text — an m3u8 is text, not JSON. The endpoint declares no error
       // schema for text bodies, so readiness is judged by the HTTP status.
       const res = await client.streaming.hls.path.get(sessionId, path, {
         cache: "no-store",
-        signal: options.signal,
+        signal,
         parseAs: "text",
       });
       if (res.response.ok) {
-        if (options.signal?.aborted) return false;
+        if (signal.aborted || Date.now() > deadline) return false;
         if (typeof res.data === "string") options.onManifest?.(res.data);
         return true;
       }
@@ -47,8 +49,8 @@ export async function waitForManifestReady(
       // Aborted or a transient network failure — keep polling until the
       // deadline; the signal is re-checked at the top of the loop.
     }
-    if (options.signal?.aborted || Date.now() >= deadline) return false;
-    await sleep(pollMs, options.signal);
+    if (signal.aborted || Date.now() >= deadline) return false;
+    await sleep(Math.min(pollMs, deadline - Date.now()), signal);
   }
   return false;
 }

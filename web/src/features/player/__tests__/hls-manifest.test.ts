@@ -26,6 +26,20 @@ afterEach(() => {
 });
 
 describe("waitForManifestReady", () => {
+  it("aborts an in-flight readiness request at the deadline", async () => {
+    const aborted = vi.fn();
+    pathMock().mockImplementationOnce((_id, _path, { signal }: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          aborted();
+          reject(signal.reason);
+        });
+      }));
+    const ready = waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 20 });
+    await vi.waitFor(() => expect(aborted).toHaveBeenCalledOnce(), { timeout: 500 });
+    await expect(ready).resolves.toBe(false);
+  });
+
   it("returns true immediately when the playlist already exists", async () => {
     const onManifest = vi.fn();
     pathMock().mockResolvedValue({ data: "#EXTM3U", error: undefined, response: new Response(null, { status: 200 }) });
