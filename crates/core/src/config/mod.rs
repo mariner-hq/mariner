@@ -292,10 +292,11 @@ impl Config {
     /// Catches contradictions only visible once the final config is assembled,
     /// e.g. a TLS certificate without a key.
     fn validate(&self) -> Result<(), ConfigError> {
-        if !(60..=1800).contains(&self.streaming.playback_grant_renewal_seconds) {
-            return Err(ConfigError::InvalidConfig(
-                "streaming.playback_grant_renewal_seconds must be between 60 and 1800".into(),
-            ));
+        let (min, max) = mariner_media::config::GRANT_RENEWAL_BOUNDS;
+        if !(min..=max).contains(&self.streaming.playback_grant_renewal_seconds) {
+            return Err(ConfigError::InvalidConfig(format!(
+                "streaming.playback_grant_renewal_seconds must be between {min} and {max}"
+            )));
         }
         match (&self.server.tls_cert_path, &self.server.tls_key_path) {
             (Some(_), None) => {
@@ -729,7 +730,9 @@ impl Config {
                 self.streaming.startup_timeout_seconds = value.as_u64().unwrap_or(10);
             }
             "streaming.playback_grant_renewal_seconds" => {
-                self.streaming.playback_grant_renewal_seconds = value.as_u64().unwrap_or(300);
+                self.streaming.playback_grant_renewal_seconds = value
+                    .as_u64()
+                    .unwrap_or_else(mariner_media::config::default_grant_renewal);
             }
             "streaming.producer_stall_timeout_seconds" => {
                 self.streaming.producer_stall_timeout_seconds = value.as_u64().unwrap_or(300);

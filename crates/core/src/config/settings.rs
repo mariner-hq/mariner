@@ -777,7 +777,9 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "streaming.acquire_timeout_seconds" => (1, 60),
                 "streaming.startup_timeout_seconds" => (1, 60),
                 "streaming.producer_stall_timeout_seconds" => (30, 3600),
-                "streaming.playback_grant_renewal_seconds" => (60, 1800),
+                "streaming.playback_grant_renewal_seconds" => {
+                    mariner_media::config::GRANT_RENEWAL_BOUNDS
+                }
                 "streaming.direct_transcode_max_concurrent" => (1, 64),
                 "enrichment.max_concurrent" => (1, 64),
                 "enrichment.per_item_timeout_seconds" => (5, 3600),
