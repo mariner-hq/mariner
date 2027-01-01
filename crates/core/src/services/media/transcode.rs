@@ -37,6 +37,7 @@ mod pump;
 /// a matrix of renditions).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscodeProfile {
+    pub audio_index: Option<i64>,
     pub container: String,
     /// `None` for audio-only streams.
     pub video_codec: Option<String>,
@@ -466,6 +467,9 @@ impl TranscodeService {
         source: Option<&MediaTechnicalInfo>,
         profile: &TranscodeProfile,
     ) -> bool {
+        if profile.audio_index.is_some() {
+            return false;
+        }
         let tech = match source {
             Some(t) => t,
             // No probe data — can't compare. Direct play is the safe default.
@@ -525,7 +529,10 @@ impl TranscodeService {
         let mut remuxable_container = false;
         for token in container.split(',').map(str::trim) {
             if token.eq_ignore_ascii_case("mp4") || token.eq_ignore_ascii_case("mov") {
-                return false;
+                if profile.audio_index.is_none() {
+                    return false;
+                }
+                remuxable_container = true;
             }
             if REMUXABLE_SOURCE_CONTAINERS
                 .iter()
@@ -631,7 +638,15 @@ impl TranscodeService {
             })?,
             None => "",
         };
-        let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
+        let mut extra_flags =
+            build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
+        let audio_map = profile.audio_index.map(|index| format!("0:{index}"));
+        if let Some(map) = audio_map.as_deref() {
+            if profile.video_codec.is_some() {
+                extra_flags.extend(["-map", "0:v:0"]);
+            }
+            extra_flags.extend(["-map", map]);
+        }
         let video_codec = profile.video_codec.as_deref().unwrap_or("");
         let source_color = from_tech_info(tech_info);
         let ten_bit_possible = hdr_requested
@@ -959,6 +974,7 @@ mod tests {
     fn can_direct_play_exact_match() {
         let src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -970,6 +986,7 @@ mod tests {
     fn can_direct_play_container_mismatch() {
         let src = probe("matroska,webm", "h264", "aac");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -981,6 +998,7 @@ mod tests {
     fn can_direct_play_video_codec_mismatch() {
         let src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h265", "aac");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -992,6 +1010,7 @@ mod tests {
     fn can_direct_play_audio_codec_mismatch() {
         let src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "ac3");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1003,6 +1022,7 @@ mod tests {
     fn can_direct_play_case_insensitive() {
         let src = probe("mov,mp4,m4a,3gp,3g2,mj2", "H264", "AAC");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "MP4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1014,6 +1034,7 @@ mod tests {
     fn can_direct_play_container_comma_split() {
         let src = probe("matroska,webm", "h264", "aac");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "webm".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1024,6 +1045,7 @@ mod tests {
     #[test]
     fn can_direct_play_no_probe_data() {
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1036,6 +1058,7 @@ mod tests {
         let mut src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac");
         src.video_codec = None;
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1048,6 +1071,7 @@ mod tests {
         let mut src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac");
         src.audio_codec = None;
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1060,6 +1084,7 @@ mod tests {
         let mut src = probe("m4a", "h264", "aac");
         src.video_codec = None;
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: None,
             audio_codec: Some("aac".into()),
@@ -1073,6 +1098,7 @@ mod tests {
         let mut src = probe("mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac");
         src.container = None;
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1082,6 +1108,7 @@ mod tests {
 
     fn mp4_profile(video: &str, audio: &str) -> TranscodeProfile {
         TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some(video.into()),
             audio_codec: Some(audio.into()),
@@ -1138,6 +1165,7 @@ mod tests {
         let mut src = probe("matroska,webm", "h264", "aac");
         src.audio_codec = None;
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: None,
@@ -1162,6 +1190,7 @@ mod tests {
         // remux (the remux target is always fMP4).
         let src = probe("matroska,webm", "h264", "aac");
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "webm".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1267,6 +1296,7 @@ mod tests {
     async fn unsupported_container_returns_error() {
         let service = TranscodeService::new(Arc::new(StubTranscodeRunner));
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "avi".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1285,6 +1315,7 @@ mod tests {
     async fn unsupported_video_codec_returns_error() {
         let service = TranscodeService::new(Arc::new(StubTranscodeRunner));
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("prores".into()),
             audio_codec: Some("aac".into()),
@@ -1302,6 +1333,7 @@ mod tests {
     #[test]
     fn content_type_for_mp4() {
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: None,
@@ -1312,6 +1344,7 @@ mod tests {
     #[test]
     fn content_type_for_mp4_audio_only() {
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: None,
             audio_codec: Some("aac".into()),
@@ -1322,6 +1355,7 @@ mod tests {
     #[test]
     fn content_type_for_webm() {
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "webm".into(),
             video_codec: Some("vp9".into()),
             audio_codec: None,
@@ -1332,6 +1366,7 @@ mod tests {
     #[test]
     fn content_type_for_ogg_audio_only() {
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "ogg".into(),
             video_codec: None,
             audio_codec: Some("opus".into()),
@@ -1342,6 +1377,7 @@ mod tests {
     #[test]
     fn content_type_for_unknown_container() {
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "xyz".into(),
             video_codec: None,
             audio_codec: None,
@@ -1497,6 +1533,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transcode_maps_absolute_audio_index_and_selected_channel_count() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::new(sw.clone());
+        let mut profile = mp4_profile("h264", "aac");
+        profile.audio_index = Some(7);
+        let _lease = service
+            .start_transcode(Path::new("/dev/null"), &profile, 0.0, Some(8))
+            .await
+            .unwrap();
+        let flags = sw.flags();
+        assert!(flags.windows(2).any(|p| p == ["-map", "0:7"]));
+        assert!(flags.windows(2).any(|p| p == ["-ac", "6"]));
+    }
+
+    #[tokio::test]
     async fn nvenc_available_routes_to_hardware() {
         let sw = Arc::new(RecordingRunner::new_success());
         let hw = Arc::new(RecordingRunner::new_success());
@@ -1506,6 +1557,7 @@ mod tests {
             .start_transcode(
                 Path::new("/dev/null"),
                 &TranscodeProfile {
+                    audio_index: None,
                     container: "mp4".into(),
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
@@ -1531,6 +1583,7 @@ mod tests {
             .start_transcode(
                 Path::new("/dev/null"),
                 &TranscodeProfile {
+                    audio_index: None,
                     container: "mp4".into(),
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
@@ -1554,6 +1607,7 @@ mod tests {
             .start_transcode(
                 Path::new("/dev/null"),
                 &TranscodeProfile {
+                    audio_index: None,
                     container: "mp4".into(),
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
@@ -1577,6 +1631,7 @@ mod tests {
             .start_transcode(
                 Path::new("/dev/null"),
                 &TranscodeProfile {
+                    audio_index: None,
                     container: "mp4".into(),
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
@@ -1605,6 +1660,7 @@ mod tests {
             .start_transcode(
                 Path::new("/dev/null"),
                 &TranscodeProfile {
+                    audio_index: None,
                     container: "webm".into(),
                     video_codec: Some("vp9".into()),
                     audio_codec: Some("opus".into()),
@@ -1654,6 +1710,7 @@ mod tests {
             .start_transcode(
                 Path::new("/media/movie.mkv"),
                 &TranscodeProfile {
+                    audio_index: None,
                     container: "mp4".into(),
                     video_codec: Some("h264".into()),
                     audio_codec: Some("aac".into()),
@@ -1684,6 +1741,7 @@ mod tests {
 
     fn default_profile() -> TranscodeProfile {
         TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -1738,6 +1796,7 @@ mod tests {
             .await
             .expect("first lease");
         let bad = TranscodeProfile {
+            audio_index: None,
             container: "avi".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -2042,6 +2101,7 @@ mod tests {
         let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Vaapi, 0)
             .with_tonemap(true, true, vec![OutputCodec::Hevc]);
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("hevc".into()),
             audio_codec: Some("aac".into()),
@@ -2073,6 +2133,7 @@ mod tests {
         let sw = Arc::new(RecordingRunner::new_success());
         let service = TranscodeService::new(sw.clone()).with_tonemap(true, true, vec![]);
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
@@ -2101,6 +2162,7 @@ mod tests {
         let sw = Arc::new(RecordingRunner::new_success());
         let service = TranscodeService::new(sw).with_tonemap(true, false, vec![]);
         let profile = TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),

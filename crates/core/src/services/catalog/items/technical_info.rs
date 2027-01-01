@@ -42,6 +42,24 @@ pub struct TechnicalInfoService {
 }
 
 impl TechnicalInfoService {
+    /// Resolve once per launch; transport requests name the exact chosen stream.
+    pub async fn preferred_audio(
+        &self,
+        profile: mariner_types::ProfileId,
+        tracks: &[MediaAudioTrack],
+    ) -> Result<Option<i64>, ServiceError> {
+        if tracks.len() < 2 {
+            return Ok(tracks.first().map(|t| t.track_index));
+        }
+        let preference = crate::services::ProfileService::new(self.pool.clone())
+            .preference_value(profile, "playback.preferred_audio_language")
+            .await?;
+        Ok(select_audio_track(
+            tracks,
+            preference.as_ref().and_then(serde_json::Value::as_str),
+        ))
+    }
+
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -161,6 +179,36 @@ impl TechnicalInfoService {
             state,
         ))
     }
+}
+
+fn select_audio_track(tracks: &[MediaAudioTrack], preference: Option<&str>) -> Option<i64> {
+    let language = preference.and_then(mariner_types::normalize_language);
+    tracks
+        .iter()
+        .filter(|track| {
+            if track.commentary || track.visual_impaired {
+                return false;
+            }
+            let title = track.title.as_deref().unwrap_or_default().to_lowercase();
+            ![
+                "commentary",
+                "audio description",
+                "descriptive audio",
+                "described video",
+            ]
+            .iter()
+            .any(|label| title.contains(label))
+        })
+        .min_by_key(|track| {
+            let matches = language.is_some()
+                && track
+                    .language
+                    .as_deref()
+                    .and_then(mariner_types::normalize_language)
+                    == language;
+            (!matches, !track.is_default, track.track_index)
+        })
+        .map(|track| track.track_index)
 }
 
 #[cfg(test)]
@@ -315,6 +363,7 @@ mod tests {
                     codec: Some("aac".to_owned()),
                     language: Some("eng".to_owned()),
                     channels: Some(6),
+                    ..Default::default()
                 }],
                 subtitle_tracks: vec![ProbedSubtitleTrack {
                     track_index: 1,
@@ -341,6 +390,17 @@ mod tests {
         assert_eq!(summary.duration_seconds, Some(8888.0));
         assert_eq!(detail.probe.status, ProbeStatus::Ok);
         assert_eq!(detail.audio_tracks.len(), 1);
+        let mut tracks = detail.audio_tracks;
+        let mut french = tracks[0].clone();
+        french.track_index = 7;
+        french.language = Some("fre".into());
+        tracks.push(french);
+        assert_eq!(super::select_audio_track(&tracks, Some("fr-CA")), Some(7));
+        assert_eq!(super::select_audio_track(&tracks, Some("es")), Some(1));
+        tracks[1].is_default = true;
+        assert_eq!(super::select_audio_track(&tracks, None), Some(7));
+        tracks[1].visual_impaired = true;
+        assert_eq!(super::select_audio_track(&tracks, Some("fra")), Some(1));
         assert_eq!(detail.subtitle_tracks.len(), 1);
     }
 }

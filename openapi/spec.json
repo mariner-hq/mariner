@@ -6193,6 +6193,16 @@
             }
           },
           {
+            "name": "audio_index",
+            "in": "query",
+            "description": "Absolute audio track_index from technical-info. Omit for legacy selection.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "subtitle_track_id",
             "in": "query",
             "description": "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.",
@@ -7680,6 +7690,16 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "audio_index",
+            "in": "query",
+            "description": "Absolute audio track_index from technical-info. Requires a target container and audio codec.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           },
           {
@@ -15416,6 +15436,9 @@
         "type": "object",
         "description": "One probed audio stream as exposed over the API.",
         "required": [
+          "is_default",
+          "commentary",
+          "visual_impaired",
           "track_index"
         ],
         "properties": {
@@ -15432,7 +15455,19 @@
               "null"
             ]
           },
+          "commentary": {
+            "type": "boolean"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
           "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
             "type": [
               "string",
               "null"
@@ -15441,6 +15476,9 @@
           "track_index": {
             "type": "integer",
             "format": "int64"
+          },
+          "visual_impaired": {
+            "type": "boolean"
           }
         }
       },
@@ -20701,6 +20739,14 @@
               "null"
             ]
           },
+          "audio_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Absolute audio stream index for remux delivery."
+          },
           "container": {
             "type": "string",
             "description": "A native container token for direct play, or mp4 for remux."
@@ -23296,6 +23342,14 @@
           "high_bit_depth": {
             "type": "boolean",
             "description": "Whether the primary video stream is higher than 8-bit depth."
+          },
+          "preferred_audio_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Suggested absolute stream index for this viewer, if any."
           },
           "probe_attempts": {
             "type": "integer",

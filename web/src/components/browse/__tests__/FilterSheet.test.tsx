@@ -50,6 +50,13 @@ async function openSheet() {
 }
 
 describe("FilterSheet", () => {
+  it("uses canonical language and country codes from constrained selectors", async () => {
+    const { sheet, onParams } = await openSheet();
+    fireEvent.change(within(sheet).getByRole("combobox", { name: strings.browse.filterLanguage }), { target: { value: "fr" } });
+    fireEvent.change(within(sheet).getByRole("combobox", { name: strings.browse.filterCountry }), { target: { value: "CA" } });
+    expect(onParams).toHaveBeenLastCalledWith({ original_language_eq: "fr", country_eq: "CA" });
+  });
+
   it("adds and removes the unmatched clause", async () => {
     const { onParams, sheet } = await openSheet();
     const chip = within(sheet).getByRole("button", { name: strings.browse.filterUnmatched });

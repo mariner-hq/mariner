@@ -244,6 +244,7 @@ impl From<StreamError> for ApiError {
                 ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
             }
             StreamError::DatabaseError(_) => ApiError::Internal(e.to_string()),
+            StreamError::InvalidAudio => ApiError::UnprocessableEntity(e.to_string()),
             StreamError::Busy(msg) => ApiError::ServiceUnavailable(msg),
             other => ApiError::Internal(other.to_string()),
         }

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { isApiError } from "@/lib/api";
 import { displayLanguage, languageFlag } from "@/lib/format";
+import { languageCode } from "@/lib/media-codes";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import {
@@ -54,7 +55,7 @@ export function SubtitlePickerDialog({
   const languageOptions = useMemo(() => {
     const codes = new Set<string>();
     for (const candidate of candidates) {
-      if (candidate.language) codes.add(candidate.language);
+      if (candidate.language) codes.add(languageCode(candidate.language));
     }
     return [...codes].sort();
   }, [candidates]);
@@ -66,7 +67,7 @@ export function SubtitlePickerDialog({
         ? Math.abs(candidate.fps - itemFps)
         : Number.POSITIVE_INFINITY;
     return candidates
-      .filter((candidate) => languageFilter == null || candidate.language === languageFilter)
+      .filter((candidate) => languageFilter == null || languageCode(candidate.language) === languageFilter)
       .sort((a, b) => {
         const distance = fpsDistance(a) - fpsDistance(b);
         if (distance !== 0) return distance;

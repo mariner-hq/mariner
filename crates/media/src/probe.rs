@@ -416,6 +416,10 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                     codec: stream.codec_name.clone(),
                     language: stream.tags.language.clone(),
                     channels: stream.channels,
+                    title: stream.tags.title.as_deref().map(str::to_owned),
+                    is_default: stream.disposition.is_default.unwrap_or_default() != 0,
+                    commentary: stream.disposition.comment.unwrap_or_default() != 0,
+                    visual_impaired: stream.disposition.visual_impaired.unwrap_or_default() != 0,
                 });
             }
             Some("subtitle") => {
@@ -572,6 +576,8 @@ struct FfprobeTags {
 
 #[derive(Debug, Default, Deserialize)]
 struct FfprobeDisposition {
+    comment: Option<i64>,
+    visual_impaired: Option<i64>,
     #[serde(default)]
     forced: Option<i64>,
     #[serde(default, rename = "default")]
@@ -624,6 +630,16 @@ mod tests {
 
     fn movie_fixture_json() -> String {
         format!("cat <<'EOF'\n{MOVIE_FIXTURE_JSON}\nEOF")
+    }
+
+    #[test]
+    fn reads_audio_role_and_absolute_stream_index() {
+        let probe = parse_ffprobe_json(r#"{"streams":[{"index":7,"codec_type":"audio",
+          "tags":{"title":"Alternate"},"disposition":{"comment":1,"visual_impaired":1,"default":1}}]}"#).unwrap();
+        let track = &probe.audio_tracks[0];
+        assert_eq!(track.track_index, 7);
+        assert_eq!(track.title.as_deref(), Some("Alternate"));
+        assert!(track.is_default && track.commentary && track.visual_impaired);
     }
 
     #[test]

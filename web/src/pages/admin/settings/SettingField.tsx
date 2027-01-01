@@ -8,6 +8,7 @@ import { LanguageSelect } from "@/pages/admin/settings/LanguageSelect";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
+import { countryOptions, languageOptions, languageCode } from "@/lib/media-codes";
 import { Tooltip } from "@/components/ui/Tooltip";
 import {
   NUMERIC_KINDS,
@@ -101,6 +102,25 @@ export function SettingField({
             onChange={(event) => onDraftChange(event.target.value)}
             options={LOG_FORMAT_OPTIONS}
           />
+        ) : key === "enrichment.metadata_language" ? (
+          <div className="flex flex-wrap gap-2">
+            <Select
+              id={`setting-${key}`}
+              aria-label={label}
+              options={languageOptions}
+              value={languageCode(value)}
+              placeholder={strings.common.none}
+              onChange={(event) => onDraftChange(event.target.value)}
+            />
+            <Select
+              aria-label={`${label}: ${strings.browse.filterCountry}`}
+              disabled={!value}
+              options={countryOptions}
+              value={value.match(/[-_]([a-z]{2})$/i)?.[1]?.toUpperCase() ?? ""}
+              placeholder={strings.common.none}
+              onChange={(event) => onDraftChange([languageCode(value), event.target.value].filter(Boolean).join("-"))}
+            />
+          </div>
         ) : setting.kind === "languagelist" ? (
           <LanguageSelect
             id={`setting-${key}`}

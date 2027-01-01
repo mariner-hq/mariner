@@ -95,7 +95,6 @@ export const SettingsPanel = memo(function SettingsPanel({
         value={tab}
         tabs={[
           { id: "quality", label: strings.player.quality },
-          // The HLS ladder muxes one shared audio stream — hide the tab when empty.
           ...(audioTracks.length > 0 ? [{ id: "audio" as const, label: strings.player.audio }] : []),
           { id: "subtitles", label: strings.player.subtitles },
           ...(chapters.length > 0 ? [{ id: "chapters" as const, label: strings.player.chapters }] : []),
@@ -132,6 +131,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                       <button
                         type="button"
                         onClick={() => onAudioChange(track.id)}
+                        aria-pressed={selected}
                         className={cn(
                           "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors",
                           selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",

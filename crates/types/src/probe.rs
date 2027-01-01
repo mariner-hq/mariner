@@ -4,7 +4,7 @@ use crate::MarkerKind;
 
 /// Version of the probe rules, stored with every verdict. Bump it when the
 /// rules change so a failed item gets a fresh attempt budget.
-pub const PROBE_VERSION: i64 = 2;
+pub const PROBE_VERSION: i64 = 3;
 
 /// Classify a chapter title as intro or credits by explicit phrase match only —
 /// never substring semantics and never position-based inference. `None` (a plain
@@ -155,13 +155,17 @@ impl Default for ProbedTechnicalInfo {
 }
 
 /// A single audio stream probed from the file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProbedAudioTrack {
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,
     pub codec: Option<String>,
     pub language: Option<String>,
     pub channels: Option<i64>,
+    pub title: Option<String>,
+    pub is_default: bool,
+    pub commentary: bool,
+    pub visual_impaired: bool,
 }
 
 /// A single subtitle stream probed from the file.

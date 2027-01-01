@@ -274,6 +274,7 @@ export const deStrings: LocaleBundle = {
         "playback.default_volume": "Standardlautstärke",
         "playback.on_finish": "Wenn ein Titel endet",
         "subtitles.default_mode": "Untertitelmodus",
+        "playback.preferred_audio_language": "Bevorzugte Audiosprache",
         "subtitles.preferred_language": "Bevorzugte Untertitelsprache",
         "subtitles.prefer_forced": "Erzwungene Untertitel bevorzugen",
         "home.ordering": "Reihenfolge der Startseite",
@@ -290,6 +291,7 @@ export const deStrings: LocaleBundle = {
         "playback.default_volume": "Lautstärke, mit der der Player startet.",
         "playback.on_finish": "Was passiert, wenn ein Film oder die letzte Folge einer Serie endet.",
         "subtitles.default_mode": "Wann Untertitel automatisch aktiviert werden.",
+        "playback.preferred_audio_language": "Diese Sprache verwenden, wenn eine passende Haupttonspur verfügbar ist.",
         "subtitles.preferred_language":
           "Wird zur Auswahl einer Untertitelspur verwendet, wenn eine verfügbar ist.",
         "subtitles.prefer_forced": "Bevorzugt erzwungene Spuren für fremdsprachige Dialoge.",
@@ -325,6 +327,7 @@ export const deStrings: LocaleBundle = {
       },
     },
     languages: {
+      sourceDefault: "Standardtonspur der Datei",
       none: "Keine Präferenz",
       en: "Englisch",
       es: "Spanisch",
@@ -833,6 +836,9 @@ export const deStrings: LocaleBundle = {
     streamError: "Wiedergabe fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.",
     retry: "Erneut versuchen",
     noSubtitles: "Keine Untertitel für diesen Titel verfügbar",
+    commentary: "Kommentar",
+    audioDescription: "Audiodeskription",
+    audioSwitchFailed: "Tonspurwechsel fehlgeschlagen. Die vorherige Tonspur wird erneut versucht.",
     noAudioTracks: "Keine alternativen Tonspuren für diesen Titel",
     chapters: "Kapitel",
     chapterNumber: (number: number) => `Kapitel ${number}`,

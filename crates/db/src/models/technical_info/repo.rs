@@ -137,6 +137,8 @@ pub async fn find_audio_tracks_by_media_item_id(
                 codec AS \"codec?: String\", \
                 language AS \"language?: String\", \
                 channels AS \"channels?: i64\", \
+                title, is_default AS \"is_default!: bool\", \
+                commentary AS \"commentary!: bool\", visual_impaired AS \"visual_impaired!: bool\", \
                 created_at AS \"created_at!: i64\" \
          FROM media_audio_tracks WHERE media_item_id = ?1 \
          ORDER BY track_index",

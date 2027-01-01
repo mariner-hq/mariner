@@ -103,6 +103,8 @@ pub struct ServingRequest<'a> {
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StreamError {
+    #[error("requested audio stream is unavailable for this item")]
+    InvalidAudio,
     #[error("media item not found: {0}")]
     ItemNotFound(String),
 
@@ -140,6 +142,25 @@ pub struct StreamService {
 }
 
 impl StreamService {
+    /// Apply only a validated, absolute audio stream index to a request-local probe.
+    pub async fn select_audio(
+        pool: &sqlx::SqlitePool,
+        item: &ItemId,
+        summary: &mut Option<technical_info::MediaTechnicalInfo>,
+        index: Option<i64>,
+    ) -> Result<(), StreamError> {
+        let Some(index) = index else { return Ok(()) };
+        let summary = summary.as_mut().ok_or(StreamError::InvalidAudio)?;
+        let track = technical_info::find_audio_tracks_by_media_item_id(pool, item.clone())
+            .await?
+            .into_iter()
+            .find(|t| index >= 0 && t.track_index == index)
+            .ok_or(StreamError::InvalidAudio)?;
+        summary.audio_codec = track.codec;
+        summary.audio_channels = track.channels;
+        Ok(())
+    }
+
     pub fn new(pool: sqlx::SqlitePool) -> Self {
         Self { pool }
     }
@@ -228,11 +249,12 @@ impl StreamService {
 
         // The cache key encodes source identity and the anchor, so a resume at
         // 42 s and a full play are distinct entries.
-        let target = req.remux.remux_path(
+        let target = req.remux.audio_path(
             req.item_id,
             req.source_size,
             req.source_mtime_secs,
             req.start_seconds,
+            profile.audio_index,
         );
 
         // A previous attempt failed (`.failed` tombstone) — don't spawn a
@@ -279,12 +301,13 @@ impl StreamService {
 
         match req
             .remux
-            .ensure_remuxed(
+            .ensure_audio_remux(
                 req.item_id,
                 Path::new(&req.meta.file_path),
                 req.source_size,
                 req.source_mtime_secs,
                 req.start_seconds,
+                profile.audio_index,
             )
             .await
         {
@@ -1086,6 +1109,7 @@ mod tests {
                 codec: Some("aac".to_string()),
                 language: None,
                 channels: None,
+                ..Default::default()
             }],
             subtitle_tracks: vec![],
             chapters: vec![],
@@ -1202,6 +1226,7 @@ mod tests {
 
     fn mp4_profile() -> TranscodeProfile {
         TranscodeProfile {
+            audio_index: None,
             container: "mp4".into(),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),

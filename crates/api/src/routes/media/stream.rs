@@ -44,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
 /// Optional transcode profile from query parameters.
 #[derive(Debug, Deserialize, Default)]
 pub struct TranscodeQuery {
+    audio_index: Option<i64>,
     #[serde(skip)]
     native_only: bool,
     #[serde(default)]
@@ -64,6 +65,7 @@ impl TranscodeQuery {
     pub(super) fn native(profile: &TranscodeProfile, start_seconds: f64) -> Self {
         Self {
             native_only: true,
+            audio_index: profile.audio_index,
             playback_sync: true,
             container: Some(profile.container.to_owned()),
             video_codec: profile.video_codec.as_deref().map(str::to_owned),
@@ -79,6 +81,7 @@ impl TranscodeQuery {
             return None;
         }
         Some(TranscodeProfile {
+            audio_index: self.audio_index,
             container,
             video_codec: self.video_codec.filter(|v| !v.is_empty()),
             audio_codec: self.audio_codec.filter(|v| !v.is_empty()),
@@ -100,6 +103,7 @@ impl TranscodeQuery {
         ("container" = Option<String>, Query, description = "Target container (e.g. mp4)"),
         ("video_codec" = Option<String>, Query, description = "Target video codec (e.g. h264)"),
         ("audio_codec" = Option<String>, Query, description = "Target audio codec (e.g. aac)"),
+        ("audio_index" = Option<i64>, Query, description = "Absolute audio track_index from technical-info. Requires a target container and audio codec."),
         ("start_seconds" = Option<f64>, Query, description = "Remux only: the playhead to anchor the remux at (resume/far-seek). Omitted or 0 = from the start."),
         ("hdr" = Option<bool>, Query, description = "Explicit HDR/10-bit opt-in for transcodes (default false = SDR tone-mapped).")
     ),
@@ -137,13 +141,30 @@ pub async fn stream_item(
         auth.pin_override_active,
     );
 
-    let meta: StreamMetadata = stream
+    let mut meta: StreamMetadata = stream
         .resolve_metadata(
             item_id.clone(),
             restriction.as_ref(),
             Some((&auth.id(), auth.is_admin())),
         )
         .await?;
+
+    if query.audio_index.is_some() {
+        if query.container.as_deref().is_none_or(str::is_empty)
+            || query.audio_codec.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(ApiError::UnprocessableEntity(
+                "audio_index requires container and audio_codec".into(),
+            ));
+        }
+        StreamService::select_audio(
+            &stream.pool(),
+            &item_id,
+            &mut meta.tech_info,
+            query.audio_index,
+        )
+        .await?;
+    }
 
     // HEAD is a probe. Range GETs are transport, not playback intent, for
     // clients that explicitly manage their own conditional progress updates.
@@ -214,6 +235,11 @@ pub(crate) async fn serve_media(
     method: Method,
     may_build: bool,
 ) -> Result<Response, ApiError> {
+    if !may_build && !query.native_only && query.audio_index.is_some() {
+        return Err(ApiError::UnprocessableEntity(
+            "guest audio selection unavailable".into(),
+        ));
+    }
     let file_meta = match tokio::fs::metadata(&meta.file_path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -981,6 +1007,18 @@ mod tests {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
+            audio_tracks: vec![
+                mariner_core::ProbedAudioTrack {
+                    track_index: 1,
+                    codec: Some("aac".into()),
+                    ..Default::default()
+                },
+                mariner_core::ProbedAudioTrack {
+                    track_index: 4,
+                    codec: Some("ac3".into()),
+                    ..Default::default()
+                },
+            ],
             resolution_width: Some(1920),
             resolution_height: Some(1080),
             duration_seconds: Some(120.0),
@@ -1014,6 +1052,33 @@ mod tests {
             .await
             .expect("create session");
         (state, item.id, token, remux_dir, dir)
+    }
+
+    #[tokio::test]
+    async fn audio_selection_checks_item_membership_and_changes_the_serving_plan() {
+        let db = test_support::test_db().await;
+        let (state, item, token, _cache, _media) = remux_test_state(&db, &[0; 128]).await;
+        let app = crate::create_router(state, Vec::new());
+        for (index, status, mode) in [
+            (0, 422, ""),
+            (-1, 422, ""),
+            (2, 422, ""),
+            (1, 200, "remux"),
+            (4, 200, "transcode"),
+        ] {
+            let response = app.clone().oneshot(Request::builder().method("HEAD")
+                .uri(format!("/api/v1/items/{item}/stream?container=mp4&video_codec=h264&audio_codec=aac&audio_index={index}"))
+                .header("cookie", format!("mariner_session={token}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            if status == 200 {
+                assert_eq!(
+                    response.headers().contains_key(SERVE_MODE_HEADER),
+                    mode == "transcode"
+                );
+                assert_eq!(response.headers()[header::ACCEPT_RANGES], "none");
+            }
+        }
     }
 
     #[tokio::test]

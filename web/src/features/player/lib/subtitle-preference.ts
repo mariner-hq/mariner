@@ -1,4 +1,5 @@
 import type { components } from "@/types/api";
+import { languageCode } from "@/lib/media-codes";
 
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
@@ -23,13 +24,13 @@ export function selectSubtitleTrack(
   if (servable.length === 0) return null;
 
   const needsSubtitles =
-    mode !== "foreign_audio" || (preferredLanguage !== "" && preferredLanguage !== audioLanguage);
+    mode !== "foreign_audio" || (preferredLanguage !== "" && languageCode(preferredLanguage) !== languageCode(audioLanguage));
   if (!needsSubtitles) {
     return servable.find((track) => track.is_default) ?? null;
   }
 
   if (preferredLanguage !== "") {
-    const matches = servable.filter((track) => track.language === preferredLanguage);
+    const matches = servable.filter((track) => languageCode(track.language) === languageCode(preferredLanguage));
     if (matches.length > 0) {
       if (preferForced) {
         return matches.find((track) => track.forced) ?? matches[0];

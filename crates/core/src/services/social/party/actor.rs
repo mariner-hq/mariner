@@ -41,6 +41,7 @@ impl MintSpec {
 
     pub(super) fn options(&self, start_seconds: f64) -> HlsSessionOptions {
         HlsSessionOptions {
+            audio_index: None,
             start_seconds,
             client_id: Some(self.client_key()),
             party_id: Some(self.party_id.clone()),

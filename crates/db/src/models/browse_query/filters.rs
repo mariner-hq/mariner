@@ -215,7 +215,7 @@ fn push_clause(
                 (_, Branch::Item) => "mm.original_country",
                 (_, Branch::Show) => "ts.original_country",
             };
-            push_scalar(b, expr, operator, value)
+            push_origin(b, expr, field, operator, value)
         }
         FilterField::ReleaseDate => {
             let expr = match branch {
@@ -368,6 +368,48 @@ fn push_clause(
 /// A scalar comparison: nullable columns never match a comparison against
 /// NULL, `not_in`/`not_eq` included (SQL three-valued logic); callers who want
 /// unrated content to survive a negative filter need an explicit OR group.
+/// Older provider rows can hold a language tag or a bibliographic alias.
+fn push_origin(
+    b: &mut QueryBuilder<Sqlite>,
+    expr: &str,
+    field: FilterField,
+    operator: FilterOperator,
+    value: &FilterValue,
+) -> Result<(), ModelError> {
+    let values = match value {
+        FilterValue::Text(text) => std::slice::from_ref(text),
+        FilterValue::TextList(list) => list.as_slice(),
+        _ => return Err(ModelError::InvalidModel("expected origin codes")),
+    };
+    let mut codes = std::collections::BTreeSet::new();
+    for text in values {
+        if field == FilterField::OriginalLanguage
+            && let Some(language) = mariner_types::normalize_language(text)
+        {
+            codes.extend(mariner_types::language_aliases(&language).map(str::to_owned));
+        } else {
+            codes.insert(text.trim().to_ascii_lowercase());
+        }
+    }
+    if field == FilterField::OriginalLanguage {
+        b.push("lower(substr(trim(")
+            .push(expr)
+            .push("),1,instr(replace(trim(")
+            .push(expr)
+            .push("),'_','-')||'-','-')-1))");
+    } else {
+        b.push("lower(trim(").push(expr).push("))");
+    }
+    b.push(if operator == FilterOperator::NotIn {
+        " NOT IN ("
+    } else {
+        " IN ("
+    });
+    push_text_list(b, &codes.into_iter().collect::<Vec<_>>());
+    b.push(")");
+    Ok(())
+}
+
 fn push_scalar(
     b: &mut QueryBuilder<Sqlite>,
     expr: &str,

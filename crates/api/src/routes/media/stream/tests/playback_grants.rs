@@ -68,6 +68,19 @@ async fn native_ranges_retry_and_renew_without_a_second_writer() {
         .user;
     let store = state.config_store.clone();
     let app = crate::create_router(state, vec![]);
+    let path = format!("/api/v1/items/{item}/playback-grants");
+    for request in [
+        r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","audio_index":0}"#,
+        r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","audio_index":4}"#,
+    ] {
+        assert_eq!(
+            send(&app, control(&path, &token), request).await.status(),
+            422
+        );
+    }
+    let (selected, _) = mint(&app, &item, &token,
+        r#"{"mode":"remux","container":"mp4","video_codec":"h264","audio_codec":"aac","audio_index":1}"#).await;
+    assert_eq!(send(&app, Request::head(&selected), "").await.status(), 200);
     let (url, management) = mint(&app, &item, &token, DIRECT).await;
     let response = send(&app, Request::get(&url).header(header::ORIGIN, "null"), "").await;
     assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");

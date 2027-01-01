@@ -872,6 +872,7 @@ impl ProbeRunner for OkProbeRunner {
                 codec: Some("aac".into()),
                 language: Some("ara".into()),
                 channels: Some(2),
+                ..Default::default()
             }],
             subtitle_tracks: vec![],
             chapters: vec![],

@@ -2,10 +2,8 @@
 //! **codecs** but not its **container**, copy it into fragmented MP4 with
 //! `-c copy` and cache the result.
 //!
-//! The cache key is `(item_id, mtime, size, start_seconds)`
-//! (`<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`), so a changed
-//! source or a resume-anchored play is a distinct entry; TTL cleanup bounds
-//! the disk cost (~1× the source).
+//! The cache key includes item, source mtime and size, anchor and selected
+//! audio index. Omitting the index preserves existing cache paths.
 //!
 //! A semaphore bounds parallel ffmpeg processes and an in-flight map dedupes
 //! requests for the same target, so two tabs don't remux twice. A job spawns
@@ -348,9 +346,21 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> PathBuf {
-        self.cache_dir
-            .join(item_id.to_string())
-            .join(format!("{mtime_secs}-{size}-{start_seconds:.3}.mp4"))
+        self.audio_path(item_id, size, mtime_secs, start_seconds, None)
+    }
+
+    pub(crate) fn audio_path(
+        &self,
+        item_id: &ItemId,
+        size: u64,
+        mtime_secs: i64,
+        start_seconds: f64,
+        audio_index: Option<i64>,
+    ) -> PathBuf {
+        let suffix = audio_index.map(|i| format!("-a{i}")).unwrap_or_default();
+        self.cache_dir.join(item_id.to_string()).join(format!(
+            "{mtime_secs}-{size}-{start_seconds:.3}{suffix}.mp4"
+        ))
     }
 
     /// Inverse of [`Self::remux_path`] for the diagnostics view, which needs
@@ -365,6 +375,13 @@ impl RemuxService {
             return None;
         }
         let stem = file.strip_suffix(".mp4")?;
+        let stem = match stem.rsplit_once("-a") {
+            Some((base, index)) => {
+                index.parse::<u64>().ok()?;
+                base
+            }
+            None => stem,
+        };
         let mut fields = stem.splitn(3, '-');
         let mtime_secs = fields.next()?.parse().ok()?;
         let size = fields.next()?.parse().ok()?;
@@ -473,6 +490,19 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> Result<RemuxTarget, RemuxError> {
+        self.ensure_audio_remux(item_id, source, size, mtime_secs, start_seconds, None)
+            .await
+    }
+
+    pub(crate) async fn ensure_audio_remux(
+        &self,
+        item_id: &ItemId,
+        source: &Path,
+        size: u64,
+        mtime_secs: i64,
+        start_seconds: f64,
+        audio_index: Option<i64>,
+    ) -> Result<RemuxTarget, RemuxError> {
         // Refuse new work once shutdown began: the coordinator would reject the
         // run task after its entry was claimed.
         if self
@@ -482,7 +512,7 @@ impl RemuxService {
         {
             return Err(RemuxError::ShuttingDown);
         }
-        let target = self.remux_path(item_id, size, mtime_secs, start_seconds);
+        let target = self.audio_path(item_id, size, mtime_secs, start_seconds, audio_index);
 
         if self.is_complete(&target).await {
             return Ok(RemuxTarget::Complete { path: target });
@@ -548,7 +578,7 @@ impl RemuxService {
         let source = source.to_path_buf();
         let task = async move {
             service
-                .run_remux(source, target, start_seconds, owner, permit)
+                .run_remux(source, target, start_seconds, audio_index, owner, permit)
                 .await;
         };
         match &self.shutdown {
@@ -583,6 +613,7 @@ impl RemuxService {
         source: PathBuf,
         target: PathBuf,
         start_seconds: f64,
+        audio_index: Option<i64>,
         entry: Arc<InFlightRemux>,
         permit: tokio::sync::OwnedSemaphorePermit,
     ) {
@@ -608,7 +639,13 @@ impl RemuxService {
         }
         let result = self
             .runner
-            .remux(&source, &target, start_seconds, entry.cancel.clone())
+            .remux_audio(
+                &source,
+                &target,
+                start_seconds,
+                audio_index,
+                entry.cancel.clone(),
+            )
             .await;
         self.settle_remux_run(&target, &entry, result.map_err(RemuxError::from))
             .await;
@@ -1050,6 +1087,25 @@ mod tests {
         };
         settle(&second_handle).await;
         assert_eq!(runner.call_count(), 2, "a changed source must re-remux");
+    }
+
+    #[test]
+    fn audio_tracks_have_distinct_cache_and_failure_markers() {
+        let service = RemuxService::new("cache".into(), 1, 3600);
+        let id = ItemId::new();
+        let a = service.audio_path(&id, 100, 1, 42.0, Some(1));
+        let b = service.audio_path(&id, 100, 1, 42.0, Some(4));
+        assert_ne!(a, service.remux_path(&id, 100, 1, 42.0));
+        assert_ne!(
+            RemuxService::done_marker_for(&a),
+            RemuxService::done_marker_for(&b)
+        );
+        assert_eq!(
+            RemuxService::remux_key_from_path(service.cache_dir(), &b)
+                .unwrap()
+                .start_seconds,
+            42.0
+        );
     }
 
     #[tokio::test]

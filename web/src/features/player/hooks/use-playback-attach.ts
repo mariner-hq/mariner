@@ -27,6 +27,7 @@ interface PlaybackAttachParams {
   activeItemId: string;
   mode: PlaybackMode;
   startSeconds: number | null;
+  audioIndex?: number;
   /** Content-time anchor of the current window, used to rebase a fragment's
    *  media start when an evicted-fragment 404 forces a re-mint. */
   windowStartSeconds: number;
@@ -65,6 +66,7 @@ export function usePlaybackAttach({
   playbackSync,
   mode,
   startSeconds,
+  audioIndex,
   windowStartSeconds,
   setStartSeconds,
   hlsUrl,
@@ -97,7 +99,7 @@ export function usePlaybackAttach({
       setQualityControllable(false);
       video.src =
         mode === "remux"
-          ? `${remuxStreamUrl(activeItemId, summary, startSeconds)}&playback_sync=true${remuxFinalizedRef.current ? "&final=1" : ""}`
+          ? `${remuxStreamUrl(activeItemId, summary, startSeconds, audioIndex)}&playback_sync=true${remuxFinalizedRef.current ? "&final=1" : ""}`
           : `/api/v1/items/${activeItemId}/stream?playback_sync=true`;
       return () => {
         video.removeAttribute("src");
@@ -230,7 +232,18 @@ export function usePlaybackAttach({
 
       // Start from the window start once the stream is attachable; skipped when
       // a far-seek re-minted while paused.
-      const recovering = recoveryTarget?.current != null;
+      const target = recoveryTarget?.current;
+      const recovering = target != null;
+      // The server can back off an anchor near the end. Seek within the
+      // returned window instead of replaying the backed-off interval.
+      if (target != null && target > windowStartSeconds) {
+        const offset = target - windowStartSeconds;
+        const restore = () => {
+          if (!isDisposed()) video.currentTime = offset;
+        };
+        if (video.readyState >= 1) restore();
+        else video.addEventListener("loadedmetadata", restore, { once: true, signal: abort.signal });
+      }
       if (recoveryTarget) recoveryTarget.current = null;
       if (autoPlayRef.current) {
         void attemptPlay(video)?.catch(() => {
@@ -283,6 +296,7 @@ export function usePlaybackAttach({
     playbackSync,
     mode,
     startSeconds,
+    audioIndex,
     windowStartSeconds,
     setStartSeconds,
     hlsUrl,

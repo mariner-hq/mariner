@@ -517,6 +517,88 @@ describe("PlayerProvider", () => {
     );
   });
 
+  it("switches absolute audio tracks at content time without a new playback launch", async () => {
+    const api = setupApi();
+    api("items.technical_info.get").mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 4,
+      audio_tracks: [
+        {track_index: 1, language: "eng", codec: "aac", channels: 2},
+        {track_index: 4, language: "fra", codec: "ac3", channels: 6},
+      ],
+      summary: { container: "matroska", video_codec: "h264", audio_codec: "aac", duration_seconds: 2590 },
+    }));
+    const {resultRef} = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    expect(resultRef.current?.activeAudio).toBe("4");
+    const starts = api("streaming.items.hls.get");
+    expect(starts).toHaveBeenCalledWith("item-1", expect.objectContaining({audio_index: 4}));
+    setMediaState(2590, 123.5);
+    fireEvent.pause(videoEl());
+    playSpy.mockClear();
+    act(() => resultRef.current?.actions.setAudio("1"));
+    await waitFor(() => expect(starts).toHaveBeenCalledWith("item-1", expect.objectContaining({
+      audio_index: 1, start_seconds: 123.5, playback_sync: true,
+    })));
+    await waitForHls(resultRef);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(resultRef.current?.activeAudio).toBe("1");
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("retains a paused seek through a remux switch (rollback: %s)", async (fail) => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    api("items.technical_info.get").mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 1,
+      audio_tracks: [
+        {track_index: 1, language: "eng", codec: "aac"},
+        {track_index: 7, language: "fra", codec: "aac"},
+      ],
+      summary: { container: "mp4", video_codec: "h264", audio_codec: "aac", duration_seconds: 2590 },
+    }));
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
+    fireEvent.canPlay(videoEl());
+    setMediaState(2590, 80);
+    fireEvent.pause(videoEl());
+    playSpy.mockClear();
+    act(() => resultRef.current?.actions.setAudio("7"));
+    await waitFor(() => expect(videoEl().src).toContain("audio_index=7"));
+    expect(videoEl().src).toContain("start_seconds=80");
+    act(() => resultRef.current?.actions.seek(92));
+    await waitFor(() => expect(videoEl().src).toContain("start_seconds=92"));
+    if (fail) {
+      Object.defineProperty(videoEl(), "error", { configurable: true, value: { code: 3 } });
+      fireEvent.error(videoEl());
+      await waitFor(() => expect(resultRef.current?.activeAudio).toBe("1"));
+      expect(await screen.findByText(strings.player.audioSwitchFailed)).toBeInTheDocument();
+    }
+    fireEvent.canPlay(videoEl());
+    if (fail) expect(videoEl().currentTime).toBe(92);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(api("playback.items.playback_sync.post")).toHaveBeenCalledOnce();
+  });
+
+  it("returns to the working audio after a failed switch", async () => {
+    const api = setupApi();
+    api("items.technical_info.get").mockResolvedValue(apiOk({
+      probe_state: "ok", preferred_audio_index: 1,
+      audio_tracks: [{track_index: 1, codec: "aac"}, {track_index: 5, codec: "ac3"}],
+      summary: {container: "matroska", video_codec: "h264", duration_seconds: 2590},
+    }));
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    setMediaState(2590, 90);
+    const starts = api("streaming.items.hls.get");
+    starts.mockResolvedValueOnce({ error: { code: "forbidden", message: "denied" } });
+    act(() => resultRef.current?.actions.setAudio("5"));
+    await waitFor(() => expect(starts).toHaveBeenLastCalledWith("item-1", expect.objectContaining({
+      audio_index: 1, start_seconds: 90, playback_sync: true,
+    })));
+    expect(resultRef.current?.activeAudio).toBe("1");
+    expect(await screen.findByText(strings.player.audioSwitchFailed)).toBeInTheDocument();
+  });
+
   it("probes canPlayType with a single codecs parameter (RFC 6381 hints)", async () => {
     const api = setupApi();
     const canPlay = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");

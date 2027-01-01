@@ -28,6 +28,12 @@ describe("selectSubtitleTrack", () => {
     expect(selectSubtitleTrack([], "always", "en", false, null)).toBeNull();
   });
 
+  it("matches equivalent tags for both subtitle and foreign audio selection", () => {
+    const french = track({ id: "fr", language: "fre" });
+    expect(selectSubtitleTrack([track(), french], "always", "fr-CA", false, "eng")?.id).toBe("fr");
+    expect(selectSubtitleTrack([french], "foreign_audio", "fr", false, "fra")).toBeNull();
+  });
+
   it("picks the preferred-language track", () => {
     const en = track({ id: "en" });
     const fr = track({ id: "fr", language: "fr", is_default: true });

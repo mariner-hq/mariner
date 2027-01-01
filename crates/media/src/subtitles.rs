@@ -288,27 +288,11 @@ pub fn match_sidecar_stem(media_stem: &str, sidecar_stem: &str) -> Option<(Optio
 /// case-insensitive, returned lowercased; unrecognized values yield `None`.
 pub fn language_code(s: &str) -> Option<String> {
     let lower = s.to_ascii_lowercase();
-    if mariner_types::subtitle::ISO_639_1_CODES.contains(&lower.as_str())
-        || ISO_639_2_COMMON.contains(&lower.as_str())
-    {
-        Some(lower)
-    } else {
-        None
-    }
+    // Keep the original spelling in the media metadata.
+    ((matches!(lower.len(), 2 | 3) && mariner_types::normalize_language(&lower).is_some())
+        || matches!(lower.as_str(), "fil" | "igb"))
+    .then_some(lower)
 }
-
-/// Common ISO 639-2/639-3 three-letter codes (curated — the full standard is
-/// ~500 entries). Where terminology and bibliographic spellings differ (e.g.
-/// `deu`/`ger`) both are accepted.
-const ISO_639_2_COMMON: &[&str] = &[
-    "afr", "alb", "amh", "ara", "arm", "baq", "bel", "ben", "bos", "bul", "bur", "cat", "ces",
-    "chi", "cze", "dan", "deu", "dut", "ell", "eng", "est", "eus", "fas", "fil", "fin", "fra",
-    "fre", "ger", "glg", "gre", "guj", "hau", "heb", "hin", "hrv", "hun", "ice", "igb", "ind",
-    "isl", "ita", "jpn", "kan", "khm", "kin", "kor", "lao", "lav", "lit", "mac", "mal", "mar",
-    "may", "mkd", "mlt", "mon", "msa", "mya", "nep", "nld", "nor", "pan", "per", "pol", "por",
-    "ron", "rum", "rus", "san", "sin", "slo", "slk", "slv", "spa", "sqi", "srp", "swa", "swe",
-    "tam", "tel", "tha", "tur", "ukr", "urd", "vie", "wel", "wol", "xho", "yor", "zho", "zul",
-];
 
 // --- Error type ----------------------------------------------------------------
 

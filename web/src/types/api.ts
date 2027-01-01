@@ -4412,9 +4412,13 @@ export interface components {
             /** Format: int64 */
             channels?: number | null;
             codec?: string | null;
+            commentary: boolean;
+            is_default: boolean;
             language?: string | null;
+            title?: string | null;
             /** Format: int64 */
             track_index: number;
+            visual_impaired: boolean;
         };
         AuthResponse: {
             /**
@@ -6514,6 +6518,11 @@ export interface components {
         PlaybackGrantMode: "direct" | "remux";
         PlaybackGrantRequest: {
             audio_codec?: string | null;
+            /**
+             * Format: int64
+             * @description Absolute audio stream index for remux delivery.
+             */
+            audio_index?: number | null;
             /** @description A native container token for direct play, or mp4 for remux. */
             container: string;
             mode: components["schemas"]["PlaybackGrantMode"];
@@ -7502,6 +7511,11 @@ export interface components {
             hdr_output_codec?: string | null;
             /** @description Whether the primary video stream is higher than 8-bit depth. */
             high_bit_depth: boolean;
+            /**
+             * Format: int64
+             * @description Suggested absolute stream index for this viewer, if any.
+             */
+            preferred_audio_index?: number | null;
             /**
              * Format: int64
              * @description Consecutive failures for the current file version.
@@ -13119,6 +13133,8 @@ export interface operations {
                 start_seconds?: number;
                 /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
                 client_session_id?: string;
+                /** @description Absolute audio track_index from technical-info. Omit for legacy selection. */
+                audio_index?: number;
                 /** @description Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead. */
                 subtitle_track_id?: string;
                 /** @description Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default. */
@@ -14279,6 +14295,8 @@ export interface operations {
                 video_codec?: string;
                 /** @description Target audio codec (e.g. aac) */
                 audio_codec?: string;
+                /** @description Absolute audio track_index from technical-info. Requires a target container and audio codec. */
+                audio_index?: number;
                 /** @description Remux only: the playhead to anchor the remux at (resume/far-seek). Omitted or 0 = from the start. */
                 start_seconds?: number;
                 /** @description Explicit HDR/10-bit opt-in for transcodes (default false = SDR tone-mapped). */

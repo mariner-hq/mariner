@@ -264,6 +264,7 @@ export const enStrings = {
         "playback.default_volume": "Default volume",
         "playback.on_finish": "When a title finishes",
         "subtitles.default_mode": "Subtitle mode",
+        "playback.preferred_audio_language": "Preferred audio language",
         "subtitles.preferred_language": "Preferred subtitle language",
         "subtitles.prefer_forced": "Prefer forced subtitles",
         "home.ordering": "Home screen ordering",
@@ -278,6 +279,7 @@ export const enStrings = {
         "playback.default_volume": "The volume the player starts at.",
         "playback.on_finish": "What happens when a movie or the last episode of a show ends.",
         "subtitles.default_mode": "When subtitles turn on automatically.",
+        "playback.preferred_audio_language": "Use this language when a matching main audio track is available.",
         "subtitles.preferred_language": "Used to pick a subtitle track when one is available.",
         "subtitles.prefer_forced": "Prefer forced tracks for foreign-language dialogue.",
         "home.ordering": "Smart ranks the home screen by ratings and popularity; Newest first keeps the most recently added on top.",
@@ -314,6 +316,7 @@ export const enStrings = {
     },
     /** Preferred-subtitle-language option labels, keyed by ISO 639-1 code. */
     languages: {
+      sourceDefault: "Source default",
       none: "No preference",
       en: "English",
       es: "Spanish",
@@ -817,6 +820,9 @@ export const enStrings = {
     streamError: "Playback failed. Check your connection and try again.",
     retry: "Retry",
     noSubtitles: "No subtitles available for this title",
+    commentary: "Commentary",
+    audioDescription: "Audio description",
+    audioSwitchFailed: "Could not switch audio. Trying the previous track.",
     noAudioTracks: "No alternate audio tracks for this title",
     chapters: "Chapters",
     chapterNumber: (number: number) => `Chapter ${number}`,

@@ -87,7 +87,7 @@ export function usePlayerTransport({
 
       const mode = modeRef.current;
       if (!mode || (!video && mode !== "hls")) return;
-      if (mode === "hls" && recoveryTarget?.current != null) {
+      if ((mode === "hls" || mode === "remux") && recoveryTarget?.current != null) {
         recoveryTarget.current = target;
         dispatch({ type: "position", position: target });
         setStartSeconds(target);

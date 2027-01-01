@@ -7,13 +7,7 @@ import { displayLanguage, languageFlag } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Common languages offered in the picker (ISO 639-1 codes). */
-const COMMON_LANGUAGES = [
-  "en", "fr", "de", "es", "it", "pt", "nl", "ru", "uk", "pl", "cs", "sk",
-  "hu", "ro", "bg", "el", "tr", "ar", "he", "fa", "hi", "bn", "ur", "ta",
-  "te", "zh", "ja", "ko", "th", "vi", "id", "ms", "sv", "no", "da", "fi",
-  "is", "et", "lv", "lt", "sr", "hr", "sl", "cy",
-] as const;
+import { languageOptions, languageCode } from "@/lib/media-codes";
 
 export interface LanguageSelectProps {
   id: string;
@@ -31,19 +25,19 @@ export function LanguageSelect({ id, value, onChange, className, ...rest }: Lang
 
   const options = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return COMMON_LANGUAGES.map((code) => ({
-      code,
-      name: displayLanguage(code) ?? code,
+    return languageOptions.map(({ value, label }) => ({
+      code: value,
+      name: label,
     })).filter(
       (option) =>
         q === "" ||
         option.name.toLowerCase().includes(q) ||
-        option.code.includes(q),
+        option.code.includes(q) || option.code === languageCode(q),
     );
   }, [query]);
 
   const toggle = (code: string) => {
-    onChange(value.includes(code) ? value.filter((c) => c !== code) : [...value, code]);
+    onChange(value.some((c) => languageCode(c) === code) ? value.filter((c) => languageCode(c) !== code) : [...value, code]);
   };
 
   const summary =
@@ -75,7 +69,7 @@ export function LanguageSelect({ id, value, onChange, className, ...rest }: Lang
       />
       <ul className="mt-2 max-h-64 overflow-y-auto">
         {options.map((option) => {
-          const selected = value.includes(option.code);
+          const selected = value.some((c) => languageCode(c) === option.code);
           return (
             <li key={option.code}>
               <button

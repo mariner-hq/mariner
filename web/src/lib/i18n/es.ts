@@ -274,6 +274,7 @@ export const esStrings: LocaleBundle = {
         "playback.default_volume": "Volumen predeterminado",
         "playback.on_finish": "Al terminar un título",
         "subtitles.default_mode": "Modo de subtítulos",
+        "playback.preferred_audio_language": "Idioma de audio preferido",
         "subtitles.preferred_language": "Idioma preferido de subtítulos",
         "subtitles.prefer_forced": "Preferir subtítulos forzados",
         "home.ordering": "Orden de la pantalla de inicio",
@@ -290,6 +291,7 @@ export const esStrings: LocaleBundle = {
         "playback.default_volume": "El volumen con el que empieza el reproductor.",
         "playback.on_finish": "Qué ocurre al terminar una película o el último episodio de una serie.",
         "subtitles.default_mode": "Cuándo se activan los subtítulos automáticamente.",
+        "playback.preferred_audio_language": "Usar este idioma si hay una pista de audio principal disponible.",
         "subtitles.preferred_language": "Se usa para elegir una pista de subtítulos cuando hay alguna disponible.",
         "subtitles.prefer_forced": "Preferir pistas forzadas para diálogos en otro idioma.",
         "home.ordering":
@@ -324,6 +326,7 @@ export const esStrings: LocaleBundle = {
       },
     },
     languages: {
+      sourceDefault: "Pista predeterminada del archivo",
       none: "Sin preferencia",
       en: "Inglés",
       es: "Español",
@@ -829,6 +832,9 @@ export const esStrings: LocaleBundle = {
     streamError: "La reproducción falló. Comprueba tu conexión e inténtalo de nuevo.",
     retry: "Reintentar",
     noSubtitles: "No hay subtítulos disponibles para este título",
+    commentary: "Comentarios",
+    audioDescription: "Audiodescripción",
+    audioSwitchFailed: "No se pudo cambiar el audio. Se intentará usar la pista anterior.",
     noAudioTracks: "No hay pistas de audio alternativas para este título",
     chapters: "Capítulos",
     chapterNumber: (number: number) => `Capítulo ${number}`,

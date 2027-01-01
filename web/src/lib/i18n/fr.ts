@@ -272,6 +272,7 @@ export const frStrings: LocaleBundle = {
         "playback.default_volume": "Volume par défaut",
         "playback.on_finish": "À la fin d'un titre",
         "subtitles.default_mode": "Mode des sous-titres",
+        "playback.preferred_audio_language": "Langue audio préférée",
         "subtitles.preferred_language": "Langue préférée des sous-titres",
         "subtitles.prefer_forced": "Préférer les sous-titres forcés",
         "home.ordering": "Ordre de l'écran d'accueil",
@@ -289,6 +290,7 @@ export const frStrings: LocaleBundle = {
         "playback.on_finish":
           "Ce qui se passe à la fin d'un film ou du dernier épisode d'une série.",
         "subtitles.default_mode": "Quand les sous-titres s'activent automatiquement.",
+        "playback.preferred_audio_language": "Utiliser cette langue si une piste audio principale correspondante est disponible.",
         "subtitles.preferred_language":
           "Utilisée pour choisir une piste de sous-titres lorsqu'une piste est disponible.",
         "subtitles.prefer_forced":
@@ -325,6 +327,7 @@ export const frStrings: LocaleBundle = {
       },
     },
     languages: {
+      sourceDefault: "Piste par défaut du fichier",
       none: "Aucune préférence",
       en: "Anglais",
       es: "Espagnol",
@@ -832,6 +835,9 @@ export const frStrings: LocaleBundle = {
     streamError: "Échec de la lecture. Vérifiez votre connexion et réessayez.",
     retry: "Réessayer",
     noSubtitles: "Aucun sous-titre disponible pour ce titre",
+    commentary: "Commentaire",
+    audioDescription: "Audiodescription",
+    audioSwitchFailed: "Changement de piste impossible. Nouvel essai avec la piste précédente.",
     noAudioTracks: "Aucune piste audio alternative pour ce titre",
     chapters: "Chapitres",
     chapterNumber: (number: number) => `Chapitre ${number}`,

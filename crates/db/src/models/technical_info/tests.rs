@@ -81,12 +81,14 @@ fn movie_probe() -> ProbedTechnicalInfo {
                 codec: Some("aac".to_string()),
                 language: Some("eng".to_string()),
                 channels: Some(2),
+                ..Default::default()
             },
             ProbedAudioTrack {
                 track_index: 2,
                 codec: Some("ac3".to_string()),
                 language: Some("fre".to_string()),
                 channels: Some(6),
+                ..Default::default()
             },
         ],
         subtitle_tracks: vec![ProbedSubtitleTrack {
@@ -185,6 +187,7 @@ async fn audio_only_file_round_trips_null_video_fields() {
             codec: Some("flac".to_string()),
             language: Some("eng".to_string()),
             channels: Some(2),
+            ..Default::default()
         }],
         subtitle_tracks: vec![],
     };
@@ -254,6 +257,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
             codec: Some("opus".to_string()),
             language: None,
             channels: Some(2),
+            ..Default::default()
         }],
         subtitle_tracks: vec![],
         chapters: vec![],
