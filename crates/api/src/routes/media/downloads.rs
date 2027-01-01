@@ -283,7 +283,7 @@ async fn list_downloads(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<DownloadResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let views = service
+    let mariner_core::Page { items: views, info } = service
         .list_for_user(
             auth.user.id.clone(),
             restriction(&auth).as_ref(),
@@ -307,7 +307,7 @@ async fn list_downloads(
                 DownloadResponse::from_view(view, title)
             })
             .collect(),
-        page,
+        info,
     )))
 }
 
@@ -492,7 +492,10 @@ async fn list_admin_downloads(
 ) -> Result<Json<PageResponse<AdminDownloadResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
     require_admin(&auth)?;
-    let downloads = service.list_all_admin(page).await?;
+    let mariner_core::Page {
+        items: downloads,
+        info,
+    } = service.list_all_admin(page).await?;
     let paths: Vec<Option<std::path::PathBuf>> = downloads
         .iter()
         .map(|download| download.file_path.as_ref().map(std::path::PathBuf::from))
@@ -523,7 +526,7 @@ async fn list_admin_downloads(
                 AdminDownloadResponse::from_download(download, title, file_exists)
             })
             .collect(),
-        page,
+        info,
     )))
 }
 

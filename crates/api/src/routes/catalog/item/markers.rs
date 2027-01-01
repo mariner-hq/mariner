@@ -222,15 +222,12 @@ async fn get_markers_status(
         ApiError::ServiceUnavailable("marker analysis is not configured on this server".into())
     })?;
     let page = mariner_core::PageWindow::from(params);
-    let failed_seasons = analysis
-        .failed_by_library(library_id, page)
-        .await?
-        .iter()
-        .map(FailedMarkerAnalysisDto::from_row)
-        .collect();
+    let mariner_core::Page { items: rows, info } =
+        analysis.failed_by_library(library_id, page).await?;
+    let failed_seasons = rows.iter().map(FailedMarkerAnalysisDto::from_row).collect();
     Ok(Json(MarkerStatusResponse::from_parts(
         &analysis.status(),
-        PageResponse::from_rows(failed_seasons, page),
+        PageResponse::from_rows(failed_seasons, info),
     )))
 }
 

@@ -24,7 +24,7 @@ impl DownloadService {
         restriction: Option<&ContentRestriction>,
         is_admin: bool,
         page: crate::PageWindow,
-    ) -> Result<Vec<DownloadWithJob>, DownloadServiceError> {
+    ) -> Result<crate::Page<DownloadWithJob>, DownloadServiceError> {
         let visible = download::find_active_by_user(
             &self.pool,
             user_id,
@@ -34,33 +34,37 @@ impl DownloadService {
             page,
         )
         .await?;
-        self.attach_jobs(visible).await
+        self.attach_jobs(page.finish(visible)).await
     }
 
     pub async fn list_all_admin(
         &self,
         page: crate::PageWindow,
-    ) -> Result<Vec<DownloadWithUser>, DownloadServiceError> {
-        Ok(download::list_all(&self.pool, page).await?)
+    ) -> Result<crate::Page<DownloadWithUser>, DownloadServiceError> {
+        Ok(page.finish(download::list_all(&self.pool, page).await?))
     }
 
     async fn attach_jobs(
         &self,
-        rows: Vec<Download>,
-    ) -> Result<Vec<DownloadWithJob>, DownloadServiceError> {
+        page: crate::Page<Download>,
+    ) -> Result<crate::Page<DownloadWithJob>, DownloadServiceError> {
+        let crate::Page { items: rows, info } = page;
         let ids: Vec<JobId> = rows.iter().filter_map(|row| row.job_id.clone()).collect();
         let jobs = job_store::find_by_ids(&self.pool, &ids).await?;
         let by_id: std::collections::HashMap<JobId, JobRow> =
             jobs.into_iter().map(|job| (job.id.clone(), job)).collect();
-        Ok(rows
-            .into_iter()
-            .map(|download| DownloadWithJob {
-                job: download
-                    .job_id
-                    .as_ref()
-                    .and_then(|id| by_id.get(id).cloned()),
-                download,
-            })
-            .collect())
+        Ok(crate::Page {
+            info,
+            items: rows
+                .into_iter()
+                .map(|download| DownloadWithJob {
+                    job: download
+                        .job_id
+                        .as_ref()
+                        .and_then(|id| by_id.get(id).cloned()),
+                    download,
+                })
+                .collect(),
+        })
     }
 }

@@ -196,6 +196,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn activity_windows_clamp_before_calculating_the_offset() {
+        let service = ActivityFeedService::new(test_support::test_pool().await);
+        let payload = payload_for(&StreamStarted {
+            user_id: crate::UserId::new(),
+            item_id: crate::ItemId::new(),
+            position_seconds: 0.0,
+        });
+        for _ in 0..101 {
+            service
+                .record(StreamStarted::EVENT_NAME, &payload)
+                .await
+                .unwrap();
+        }
+        for (page, size, expected) in [
+            (0, 0, 1),
+            (0, u64::MAX, 100),
+            (1, u64::MAX, 1),
+            (u64::MAX, u64::MAX, 0),
+        ] {
+            let (entries, total) = service.list(page, size, None).await.unwrap();
+            assert_eq!(entries.len(), expected);
+            assert_eq!(total, 101);
+        }
+    }
+
+    #[tokio::test]
     async fn prune_expired_enforces_window_and_cap() {
         let pool = test_support::test_pool().await;
         // 1-day retention, 2-row cap — both halves testable without fabricating old timestamps.

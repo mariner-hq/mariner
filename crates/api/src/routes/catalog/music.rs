@@ -13,7 +13,6 @@ use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::parental::ContentRestriction;
 use mariner_core::{AlbumId, ArtistId};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -48,24 +47,19 @@ pub async fn list_artists(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<ArtistResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
-    let artists = state
+    let viewer = auth.viewer(&state.library_service).await?;
+    let mariner_core::Page {
+        items: artists,
+        info,
+    } = state
         .music_service
-        .list_artists(restriction.as_ref(), allowed.as_deref(), page)
+        .list_artists(viewer.restriction(), viewer.allowed_libraries(), page)
         .await?;
     let result = artists
         .iter()
         .map(|a| ArtistResponse::from_artist(&a.artist, a.album_count))
         .collect();
-    Ok(Json(PageResponse::from_rows(result, page)))
+    Ok(Json(PageResponse::from_rows(result, info)))
 }
 
 /// Get an artist with their albums.
@@ -88,28 +82,20 @@ pub async fn get_artist(
     Path(id): Path<String>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
     let (artist, albums, total) = state
         .music_service
         .get_artist(
             ArtistId::parse_str(&id)?,
-            restriction.as_ref(),
-            allowed.as_deref(),
+            viewer.restriction(),
+            viewer.allowed_libraries(),
             page,
         )
         .await?;
     Ok(Json(ArtistDetailResponse::from_artist_and_albums(
         &artist,
         total,
-        &albums[..albums.len().min(page.limit() as usize)],
+        &albums,
         page.offset(),
     )))
 }
@@ -134,26 +120,24 @@ pub async fn get_artist_albums(
     Path(id): Path<String>,
 ) -> Result<Json<PageResponse<AlbumResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
-    let (_, albums) = state
+    let viewer = auth.viewer(&state.library_service).await?;
+    let (
+        _,
+        mariner_core::Page {
+            items: albums,
+            info,
+        },
+    ) = state
         .music_service
         .artist_albums(
             ArtistId::parse_str(&id)?,
-            restriction.as_ref(),
-            allowed.as_deref(),
+            viewer.restriction(),
+            viewer.allowed_libraries(),
             page,
         )
         .await?;
     let result = albums.iter().map(AlbumResponse::from_album).collect();
-    Ok(Json(PageResponse::from_rows(result, page)))
+    Ok(Json(PageResponse::from_rows(result, info)))
 }
 
 /// List every track by an artist (across albums), paginated as summary cards,
@@ -181,24 +165,16 @@ pub async fn get_artist_items(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
     let result = state
         .music_service
         .list_artist_items(
             ArtistId::parse_str(&id)?,
             offset,
             limit,
-            restriction.as_ref(),
+            viewer.restriction(),
             Some(auth.id()),
-            allowed.as_deref(),
+            viewer.allowed_libraries(),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result_localized(
@@ -225,21 +201,13 @@ pub async fn get_album(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<AlbumDetailResponse>, ApiError> {
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
     let (album, artist) = state
         .music_service
         .get_album(
             AlbumId::parse_str(&id)?,
-            restriction.as_ref(),
-            allowed.as_deref(),
+            viewer.restriction(),
+            viewer.allowed_libraries(),
         )
         .await?;
     Ok(Json(AlbumDetailResponse::from_album_and_artist(
@@ -272,24 +240,16 @@ pub async fn get_album_items(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let restriction = ContentRestriction::for_session(
-        auth.is_admin(),
-        auth.profile.max_content_rating.as_deref(),
-        auth.pin_override_active,
-    );
-    let allowed = state
-        .library_service
-        .accessible_library_ids(auth.is_admin(), &auth.id())
-        .await?;
+    let viewer = auth.viewer(&state.library_service).await?;
     let result = state
         .music_service
         .list_album_items(
             AlbumId::parse_str(&id)?,
             offset,
             limit,
-            restriction.as_ref(),
+            viewer.restriction(),
             Some(auth.id()),
-            allowed.as_deref(),
+            viewer.allowed_libraries(),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result_localized(

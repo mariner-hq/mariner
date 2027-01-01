@@ -35,19 +35,25 @@ impl MusicService {
         restriction: Option<&ContentRestriction>,
         allowed: Option<&[LibraryId]>,
         page: crate::PageWindow,
-    ) -> Result<Vec<ArtistWithCount>, ServiceError> {
-        let artists = artist::find_all_visible(&self.pool, restriction, allowed, page).await?;
+    ) -> Result<crate::Page<ArtistWithCount>, ServiceError> {
+        let crate::Page {
+            items: artists,
+            info,
+        } = page.finish(artist::find_all_visible(&self.pool, restriction, allowed, page).await?);
         let ids: Vec<ArtistId> = artists.iter().map(|a| a.id.clone()).collect();
         let counts =
             album::counts_by_artist_ids_visible(&self.pool, &ids, restriction, allowed).await?;
 
-        Ok(artists
-            .into_iter()
-            .map(|artist| ArtistWithCount {
-                album_count: counts.get(&artist.id).copied().unwrap_or(0),
-                artist,
-            })
-            .collect())
+        Ok(crate::Page {
+            info,
+            items: artists
+                .into_iter()
+                .map(|artist| ArtistWithCount {
+                    album_count: counts.get(&artist.id).copied().unwrap_or(0),
+                    artist,
+                })
+                .collect(),
+        })
     }
 
     /// Fetch an artist with the albums the viewer may see, ordered by year then
@@ -69,7 +75,7 @@ impl MusicService {
         )
         .await?;
         let total = counts.get(&artist.id).copied().unwrap_or(0);
-        Ok((artist, albums, total))
+        Ok((artist, albums.items, total))
     }
 
     /// Validate visibility even beyond the last album, without counting every album.
@@ -79,12 +85,12 @@ impl MusicService {
         restriction: Option<&ContentRestriction>,
         allowed: Option<&[LibraryId]>,
         page: crate::PageWindow,
-    ) -> Result<(Artist, Vec<Album>), ServiceError> {
+    ) -> Result<(Artist, crate::Page<Album>), ServiceError> {
         let artist =
             artist::find_by_id_visible(&self.pool, id.clone(), restriction, allowed).await?;
         let albums =
             album::find_by_artist_id_visible(&self.pool, id, restriction, allowed, page).await?;
-        Ok((artist, albums))
+        Ok((artist, page.finish(albums)))
     }
 
     /// Every track by an artist across albums, paginated and enriched, ordered by

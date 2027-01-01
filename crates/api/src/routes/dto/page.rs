@@ -1,4 +1,4 @@
-use mariner_core::PageWindow;
+use mariner_core::PageInfo;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -12,14 +12,12 @@ pub struct PageResponse<T> {
 }
 
 impl<T> PageResponse<T> {
-    pub fn from_rows(mut items: Vec<T>, window: PageWindow) -> Self {
-        let has_more = items.len() > window.limit() as usize;
-        items.truncate(window.limit() as usize);
+    pub fn from_rows(items: Vec<T>, info: PageInfo) -> Self {
         Self {
             items,
-            offset: window.offset(),
-            limit: window.limit(),
-            has_more,
+            offset: info.window.offset(),
+            limit: info.window.limit(),
+            has_more: info.has_more,
         }
     }
 }

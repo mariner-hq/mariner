@@ -19,7 +19,7 @@ pub mod markers;
 pub mod naming;
 mod normalize;
 mod page;
-pub use page::PageWindow;
+pub use page::{Page, PageInfo, PageWindow};
 pub mod probe;
 pub mod providers;
 pub mod subtitle;

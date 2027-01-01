@@ -297,7 +297,10 @@ async fn list_own_sessions(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PageResponse<dto::SessionResponse>>, ApiError> {
     let page = mariner_core::PageWindow::from(params);
-    let sessions = state
+    let mariner_core::Page {
+        items: sessions,
+        info,
+    } = state
         .auth_service
         .list_sessions_for_user(auth.id(), page)
         .await?;
@@ -307,7 +310,7 @@ async fn list_own_sessions(
             .iter()
             .map(|s| dto::SessionResponse::from_session(s, &current_session_id))
             .collect(),
-        page,
+        info,
     )))
 }
 
