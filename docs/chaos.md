@@ -27,13 +27,13 @@ cargo run -p mariner-chaos -- --list
 ```
 
 Both paths exit non-zero on the first failed assertion. A full run currently
-takes ~2 seconds on a healthy Linux host and is bounded: six scenarios, at
+takes ~5 seconds on a healthy Linux host and is bounded: seven scenarios, at
 most 20 concurrent fake producers, a fixed 9,000-command write burst, and
 per-step timeouts. Tempdirs (and the fake children in them) are cleaned up by
 the scenario itself.
 
-**Last recorded run (2026-12-02, post-review worktree):** `bash scripts/chaos.sh`,
-all six scenarios passed (`6 passed; 0 failed; finished in 2.25s`). The full
+**Last recorded run (2027-01-01):** `cargo test -p mariner-chaos --test scenarios -- --ignored --test-threads=1`,
+all seven scenarios passed (`7 passed; 0 failed; finished in 4.73s`). The full
 log is a local run artifact; the scenario names and assertions above are the
 checked-in record.
 
@@ -47,6 +47,12 @@ checked-in record.
 | 4 | `stalled_reader_isolated` | one of two `GrowingRemux` readers is never polled and is then dropped | the healthy reader still receives the exact complete byte count; the producer finishes and writes `.done`; the stalled reader does not fail or cancel the job |
 | 5 | `db_write_burst_backpressure` | 9,000 background writes are queued before the write actor starts | the bounded lane stops accepting at a small fixed depth (asserted well below the burst size), the producer blocks instead of growing memory, and every command is accepted once the actor drains |
 | 6 | `twenty_disconnects_no_leak` | 20 direct-transcode response streams are dropped at once | all 20 fake producers are killed, every pid is reaped, the process fd count returns to its baseline (tolerance ±2), and no extra tasks survive |
+| 7 | `direct_reader_lifecycle` | a 2 MiB fake direct transcode with one permit; unpolled, dropped, shut down, or slowly drained | child reaped and next request admitted within 3.5 s (stop policy + 500 ms scheduling allowance), plus 1 s stall deadline for the connected reader; slow reader gets every byte across multiple deadlines |
+
+Scenario 7 times process disappearance and admission independently. Its shutdown
+probe shares the semaphore but has no shutdown coordinator: ordinary requests
+are rejected once shutdown begins. The body stays connected through both checks
+unless the scenario explicitly drops it. The slow control allows 30 s to drain.
 
 Each row maps to a `mariner-chaos` module of the same name under
 `crates/mariner-chaos/src/scenarios/`. The operator binary and the ignored

@@ -439,7 +439,9 @@ startup_timeout_seconds = 10
 
 # How long a live producer may make neither output progress nor child CPU
 # progress before the stall watchdog reaps it. Applies to HLS producers, remux
-# jobs, and direct HTTP transcodes. Valid range: 30–3600.
+# jobs, and direct HTTP transcodes. A direct HTTP transcode also stops if its
+# full response queue cannot drain a single chunk within this duration. Each
+# drain renews the allowance. HLS pause handling is separate. Valid: 30–3600.
 # Environment variable: MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS
 # Default: 300
 producer_stall_timeout_seconds = 300
