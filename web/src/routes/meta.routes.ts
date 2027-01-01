@@ -1,11 +1,11 @@
-import { createRoute } from "@tanstack/react-router";
+import { createRoute, redirect } from "@tanstack/react-router";
 import { lazyPage } from "@/lib/lazy";
 import { rootRoute } from "./layout.routes";
 
 // First-run onboarding + meta pages — rarely visited, so lazy-loaded out of the eager bundle.
 const SetupWizardPage = lazyPage(() => import("@/pages/setup/SetupWizardPage").then((m) => ({ default: m.SetupWizardPage })));
 const DonatePage = lazyPage(() => import("@/pages/meta/DonatePage").then((m) => ({ default: m.DonatePage })));
-const RoadmapPage = lazyPage(() => import("@/pages/meta/RoadmapPage").then((m) => ({ default: m.RoadmapPage })));
+const ChangelogPage = lazyPage(() => import("@/pages/meta/ChangelogPage").then((m) => ({ default: m.ChangelogPage })));
 const AboutPage = lazyPage(() => import("@/pages/meta/AboutPage").then((m) => ({ default: m.AboutPage })));
 
 export const setupRoute = createRoute({
@@ -20,10 +20,18 @@ export const donateRoute = createRoute({
   component: DonatePage,
 });
 
+export const changelogRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/changelog",
+  component: ChangelogPage,
+});
+
 export const roadmapRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/roadmap",
-  component: RoadmapPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/changelog", replace: true });
+  },
 });
 
 // Public so a guest viewing a share can reach the provider notices too.

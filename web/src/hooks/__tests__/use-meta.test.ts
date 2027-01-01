@@ -1,17 +1,22 @@
 import { waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
+import { afterEach, describe, expect, it } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
-import { useRoadmapReleases } from "@/hooks/use-meta";
+import { useChangelog } from "@/hooks/use-meta";
 
-describe("useRoadmapReleases", () => {
-  it("returns the roadmap releases as an async query", async () => {
-    const { result } = renderHookWithProvider(() => useRoadmapReleases());
+describe("useChangelog", () => {
+  afterEach(() => onlineManager.setOnline(true));
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  it("loads the bundled history even when the browser reports offline", async () => {
+    onlineManager.setOnline(false);
+    const { result } = renderHookWithProvider(() => useChangelog());
+
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(result.current.error).toBeNull();
     const releases = result.current.data ?? [];
     expect(releases.length).toBeGreaterThan(0);
     expect(releases.every((release) => release.version.length > 0)).toBe(true);
-    expect(releases.every((release) => release.releasedAt > 0)).toBe(true);
-    expect(releases.every((release) => release.changes.length > 0)).toBe(true);
+    expect(releases.every((release) => !release.date || Number.isFinite(Date.parse(release.date)))).toBe(true);
+    expect(releases.every((release) => release.sections.length > 0)).toBe(true);
   });
 });

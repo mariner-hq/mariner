@@ -24,6 +24,14 @@ function renderAboutPage() {
 }
 
 describe("AboutPage", () => {
+  it("links to release history and both ways to support Mariner", async () => {
+    renderAboutPage();
+    expect(await screen.findByRole("link", { name: strings.changelog.title })).toHaveAttribute("href", "/changelog");
+    expect(screen.getByRole("link", { name: strings.support.title })).toHaveAttribute("href", "/donate");
+    expect(screen.getByText(strings.support.star)).toBeVisible();
+    expect(screen.getByText(strings.support.sponsor)).toBeVisible();
+  });
+
   it("renders the exact TMDb notice required by the API terms", async () => {
     renderAboutPage();
 

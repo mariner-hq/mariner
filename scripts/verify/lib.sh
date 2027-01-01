@@ -26,7 +26,7 @@ to_scope() {
   case "$1" in
     crates/api/src/routes/*|crates/api/src/lib.rs|crates/api/src/error.rs|openapi/*|bin/gen-openapi.sh) echo "bridge" ;;
     crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|clippy.toml|migrations/*|mariner.toml.example|bin/*|.sqlx/*|.cargo/config.toml) echo "rust" ;;
-    web/*) echo "web" ;;
+    web/*|CHANGELOG.md) echo "web" ;;
     *) echo "docs" ;;
   esac
 }

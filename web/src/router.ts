@@ -8,7 +8,7 @@ import { downloadsRoute } from "@/routes/downloads.routes";
 import { errorPatternsRoute, forbiddenRoute, languageRoute, notFoundRoute, offlineRoute, rootNotFoundRoute, serverErrorRoute } from "@/routes/errors.routes";
 import { guestLibraryRoute, guestSeasonRoute, guestShareRoute, guestShowRoute, guestWatchRoute } from "@/routes/guest.routes";
 import { authGuardRoute, rootRoute, shellRoute } from "@/routes/layout.routes";
-import { aboutRoute, donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
+import { aboutRoute, changelogRoute, donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
 import { partyRoute, remoteRoute } from "@/routes/party.routes";
 import { playerRoute } from "@/routes/player.routes";
 import { albumRoute, artistRoute, musicRoute } from "@/routes/music.routes";
@@ -78,6 +78,7 @@ const routeTree = rootRoute.addChildren([
   guestWatchRoute,
   setupRoute,
   donateRoute,
+  changelogRoute,
   roadmapRoute,
   aboutRoute,
   forbiddenRoute,

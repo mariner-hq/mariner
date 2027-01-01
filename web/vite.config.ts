@@ -1,14 +1,35 @@
 /// <reference types="vitest/config" />
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { parseChangelog } from "./src/lib/changelog";
+
+const changelogPath = path.resolve(__dirname, "../CHANGELOG.md");
+const historyModule = "virtual:release-history";
 
 // The dev server proxies /api to the mariner binary so the SPA is
 // same-origin with the backend in production (httpOnly session cookies,
 // MAR-032) and behaves identically in dev (MAR-074).
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "mariner-release-history",
+      resolveId(id) {
+        if (id === historyModule) return `\0${historyModule}`;
+      },
+      load(id) {
+        if (id !== `\0${historyModule}`) return;
+        this.addWatchFile(changelogPath);
+        // Only versioned entries ship to the browser, never draft notes.
+        const releases = parseChangelog(readFileSync(changelogPath, "utf8"));
+        return `export default ${JSON.stringify(releases)};`;
+      },
+    },
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
