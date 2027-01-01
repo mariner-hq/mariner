@@ -1,4 +1,6 @@
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { EpisodeDrawer } from "@/features/player/components/EpisodeDrawer";
+import { useEpisodeNavigation } from "@/features/player/hooks/use-episode-navigation";
 import { useNavigate } from "@tanstack/react-router";
 import { NextUpCard } from "@/features/player/components/NextUpCard";
 import { PartyChatPanel } from "@/features/player/components/party/PartyChatPanel";
@@ -141,19 +143,32 @@ export const PlayerShell = memo(function PlayerShell() {
     onClose();
   }, [party?.active, party?.failureMessage, requestPartyLeave, onPartyExit, onClose]);
 
-  const handlePlayNext = useCallback(() => {
-    if (nextUp?.id) void navigate({ to: "/player/$id", params: { id: nextUp.id } });
-  }, [navigate, nextUp]);
+  const { controls: episodeControls, drawer, playNext: handlePlayNext } = useEpisodeNavigation();
   const handleChapterSelect = useCallback(
     (seconds: number) => seekExact(seconds),
     [seekExact],
   );
-  const handleCloseNextUp = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
+  const episodesTrigger = useRef<HTMLButtonElement>(null);
+  const restoreTransport = useRef(false);
+  const handleCloseNextUp = useCallback(() => {
+    restoreTransport.current = true;
+    setNextUpVisible(false);
+  }, [setNextUpVisible]);
 
   /* Autoplay with a zero wait means no card at all — the next episode starts
      the instant this one ends; any non-zero wait keeps the countdown card. */
   const nextUpWait = state.nextUpWait;
   const advanceImmediately = state.autoplayNext && nextUpWait === 0;
+  const showNextUp = !party?.active && state.nextUpVisible && !!nextUp && !advanceImmediately;
+  const showChrome = !showNextUp && (derived.showChrome || drawer !== null);
+  useEffect(() => {
+    if (showNextUp || !restoreTransport.current) return;
+    restoreTransport.current = false;
+    // A closing drawer cannot restore focus to a trigger while its bar is inert.
+    if (document.activeElement === document.body) {
+      episodesTrigger.current?.focus();
+    }
+  }, [showNextUp]);
   useEffect(() => {
     if (!advanceImmediately || !state.nextUpVisible || !nextUp?.id) return;
     handlePlayNext();
@@ -265,7 +280,7 @@ export const PlayerShell = memo(function PlayerShell() {
         data-testid="player-scrim"
         className={cn(
           "pointer-events-none absolute inset-0 bg-linear-to-b from-black/60 via-transparent to-black/70 transition-opacity duration-300",
-          derived.showChrome ? "opacity-100" : "opacity-0",
+          showChrome ? "opacity-100" : "opacity-0",
         )}
       />
 
@@ -286,7 +301,7 @@ export const PlayerShell = memo(function PlayerShell() {
         title={topBarTitle}
         episodeLabel={topBarEpisodeLabel}
         episodeName={topBarEpisodeName}
-        chromeVisible={derived.showChrome}
+        chromeVisible={showChrome}
         onBack={handleBack}
         onClose={handleClose}
         party={
@@ -312,27 +327,29 @@ export const PlayerShell = memo(function PlayerShell() {
           actorAvatar={avatarUrl(pausedBy.avatar_key)}
           pausedByMe={pausedByMe}
           isEpisode={item?.season_id != null && item.episode_number != null}
-          chromeVisible={derived.showChrome}
+          chromeVisible={showChrome}
           controlPending={party.controlPending}
           onResume={togglePlay}
         />
       ) : centerIdle ? (
         <PlayerPlayButton
           visible={!state.playing}
-          chromeVisible={derived.showChrome}
+          chromeVisible={showChrome}
           onPlay={togglePlay}
         />
       ) : null}
 
       {/* Inert when hidden so the invisible seek bar and buttons leave the tab order. */}
       <div
-        inert={!derived.showChrome}
+        inert={!showChrome}
         className={cn(
           "absolute inset-x-0 bottom-0 z-20 w-full p-gutter-desktop transition-opacity duration-300",
-          derived.showChrome ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
+          showChrome ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
         )}
       >
         <PlayerControls
+          episodes={episodeControls}
+          episodesTrigger={episodesTrigger}
           playing={state.playing}
           trickplay={trickplay}
           volume={state.volume}
@@ -355,6 +372,8 @@ export const PlayerShell = memo(function PlayerShell() {
           it has its own countdown and ignores the chrome idle timer. */}
       <SkipMarkerPill key={item?.id ?? "none"} />
 
+      {drawer && <EpisodeDrawer {...drawer} />}
+
       {shouldOfferResume && resumePosition != null && (
         <ResumeDialog
           open={state.resumeOpen}
@@ -366,7 +385,7 @@ export const PlayerShell = memo(function PlayerShell() {
       )}
       {/* Never in party mode: the room is single-item and has no queue, and the
           fetch is disabled there too — this also covers a stale solo cache. */}
-      {!party?.active && state.nextUpVisible && nextUp && !advanceImmediately && (
+      {showNextUp && (
         <NextUpCard
           title={nextUpSeason ? nextUpSeason.show.title : nextUpDisplayName}
           episodeLabel={nextUpEpisodeLabel}
@@ -383,7 +402,7 @@ export const PlayerShell = memo(function PlayerShell() {
         />
       )}
       <SettingsPanel
-        open={state.settingsOpen}
+        open={state.settingsOpen && !showNextUp}
         onClose={closeSettings}
         initialTab={state.settingsTab}
         qualities={qualityLevels}

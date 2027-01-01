@@ -36,6 +36,17 @@ function volumePopup() {
 }
 
 describe("PlayerControls", () => {
+  it("disables only the unavailable episode direction", () => {
+    const next = vi.fn();
+    render(<PlayerControls {...props({ episodes: {
+      previous: { status: "unavailable" }, next: { status: "ready", run: next },
+      browser: { status: "ready", run: vi.fn() }, expanded: false,
+    } })} />);
+    expect(screen.getByRole("button", { name: strings.player.previousEpisode })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: strings.player.nextEpisode }));
+    expect(next).toHaveBeenCalledOnce();
+  });
+
   it("hides the volume popup from keyboard and screen readers while closed", () => {
     render(<PlayerControls {...props()} />);
     const popup = volumePopup();

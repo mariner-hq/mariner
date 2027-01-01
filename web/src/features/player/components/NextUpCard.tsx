@@ -3,6 +3,7 @@ import { Play, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { ArtImage } from "@/components/ui/ArtImage";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import { strings } from "@/lib/strings";
 
 export interface NextUpCardProps {
@@ -38,6 +39,8 @@ export const NextUpCard = memo(function NextUpCard({
   onCountdownEnd,
 }: NextUpCardProps) {
   const [remaining, setRemaining] = useState(countdownSeconds);
+  const panel = useRef<HTMLDivElement>(null);
+  useModalFocus(true, panel, onClose);
 
   // Latest-value ref so the interval reads the current count without being
   // re-created, and latest-callback refs so it never depends on the props.
@@ -69,7 +72,8 @@ export const NextUpCard = memo(function NextUpCard({
 
   return (
     <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-md overflow-hidden rounded-xl border border-outline-variant bg-surface-container-high shadow-2xl">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={strings.player.upNext} tabIndex={-1}
+        className="w-full max-w-md overflow-hidden rounded-xl border border-outline-variant bg-surface-container-high shadow-2xl">
         <div className="relative h-40">
           <ArtImage src={backdropUrl} alt="" loading="eager" className="h-full w-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-surface-container-high to-transparent" />

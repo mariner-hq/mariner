@@ -350,6 +350,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::playback::get_playback_state,
         routes::playback::get_continue_watching,
         routes::playback::get_next_up,
+        routes::playback::get_previous_episode,
         routes::enrichment::enrich_item,
         routes::bulk::enqueue_bulk,
         routes::bulk::preview_apply,

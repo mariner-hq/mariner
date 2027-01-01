@@ -1,4 +1,6 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { ListVideo, RefreshCw, SkipBack, SkipForward } from "lucide-react";
+import type { EpisodeAction } from "@/features/player/hooks/use-episode-navigation";
 import { Captions, Maximize, Minimize, Pause, PictureInPicture, Play, RotateCcw, RotateCw, Settings, Volume2, VolumeX } from "lucide-react";
 import { usePlayerPosition } from "@/features/player/hooks/use-player";
 import { SeekBar } from "@/features/player/components/SeekBar";
@@ -8,6 +10,13 @@ import { strings } from "@/lib/strings";
 import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
 export interface PlayerControlsProps {
+  episodesTrigger?: Ref<HTMLButtonElement>;
+  episodes?: {
+    previous: EpisodeAction;
+    next: EpisodeAction;
+    browser: EpisodeAction;
+    expanded: boolean;
+  };
   playing: boolean;
   trickplay: TrickplayManifest | null;
   volume: number;
@@ -31,10 +40,42 @@ export interface PlayerControlsProps {
  *  cross the gap to the slider without it vanishing. */
 const VOLUME_HOVER_GRACE_MS = 350;
 
+function EpisodeButton({ action, label, icon: Icon, expanded, ref }: {
+  ref?: Ref<HTMLButtonElement>;
+  action: EpisodeAction;
+  label: string;
+  icon: typeof SkipBack;
+  expanded?: boolean;
+}) {
+  const browser = expanded !== undefined;
+  const retry = action.status === "retry";
+  const name = retry ? strings.player.retryEpisode(label) : label;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={name}
+      title={name}
+      aria-busy={action.status === "loading"}
+      aria-haspopup={browser && !retry ? "dialog" : undefined}
+      aria-expanded={retry ? undefined : expanded}
+      aria-disabled={action.status === "loading" || undefined}
+      disabled={action.status === "unavailable"}
+      onClick={"run" in action ? action.run : undefined}
+      className={cn("text-on-media enabled:hover:text-on-media-accent disabled:opacity-40 aria-busy:opacity-40",
+        browser ? "rounded-full p-2 hover:bg-on-media/10" : "p-1")}
+    >
+      {retry ? <RefreshCw className="size-5" /> : <Icon className={cn("size-5", !browser && "fill-current rtl:rotate-180")} />}
+    </button>
+  );
+}
+
 /** Bottom player control bar; reads position/duration/buffered from the
  *  telemetry context so the seek bar updates at 4 Hz without re-rendering the
  *  chrome above it. */
 export const PlayerControls = memo(function PlayerControls({
+  episodes,
+  episodesTrigger,
   playing,
   trickplay,
   volume,
@@ -88,8 +129,9 @@ export const PlayerControls = memo(function PlayerControls({
         </p>
       )}
 
-      <div className="flex h-12 items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className={cn("flex h-12 items-center justify-between", episodes && "max-md:h-auto max-md:flex-col max-md:gap-2")}>
+        <div className={cn("flex items-center gap-3", episodes && "max-sm:flex-wrap max-sm:justify-center")}>
+          {episodes && <EpisodeButton action={episodes.previous} label={strings.player.previousEpisode} icon={SkipBack} />}
           <button
             type="button"
             aria-label={playing ? strings.player.pause : strings.player.play}
@@ -98,6 +140,7 @@ export const PlayerControls = memo(function PlayerControls({
           >
             {playing ? <Pause className="h-7 w-7 fill-current" /> : <Play className="h-7 w-7 fill-current" />}
           </button>
+          {episodes && <EpisodeButton action={episodes.next} label={strings.player.nextEpisode} icon={SkipForward} />}
           <button
             type="button"
             aria-label={strings.player.replay}
@@ -161,6 +204,10 @@ export const PlayerControls = memo(function PlayerControls({
         </div>
 
         <div className="flex items-center gap-1">
+          {episodes && (
+            <EpisodeButton ref={episodesTrigger} action={episodes.browser} label={strings.player.episodes}
+              icon={ListVideo} expanded={episodes.expanded} />
+          )}
           <button
             type="button"
             aria-label={strings.player.settings}
