@@ -5,6 +5,7 @@ import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { useSeasonPages } from "@/hooks/use-season-pages";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { entryId, isMediaEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
 import type { components } from "@/types/api";
@@ -42,12 +43,8 @@ export function useSeason(id: string, options: { enabled?: boolean; refetchOnWin
   });
 }
 
-export function useSeasonItems(seasonId: string, limit = 100) {
-  return useQuery({
-    queryKey: showKeys.seasonItems(seasonId),
-    queryFn: async () => assertOk(await client.shows.seasons.items.get(seasonId, { limit })),
-    enabled: seasonId.length > 0,
-  });
+export function useSeasonItems(seasonId: string, visit?: string) {
+  return useSeasonPages(seasonId, "catalog", visit);
 }
 
 /** Probe verdict polling: refetch every 2s for at most a minute while pending;

@@ -42,16 +42,21 @@ function createProjection<T>(identity: (item: T) => string, visible?: (item: T) 
   let previous: PaginatedPage<T>[] = [];
   let seen = new Set<string>();
   let items: T[] = [];
+  let groups: { offset: number; items: T[] }[] = [];
   let unchanged = 0;
   return (pages: PaginatedPage<T>[]) => {
     if (!previous.every((batch, index) => batch === pages[index])) {
       previous = [];
       seen = new Set();
       items = [];
+      groups = [];
       unchanged = 0;
     }
     const added: T[] = [];
-    for (const batch of pages.slice(previous.length)) {
+    const batches = pages.slice(previous.length);
+    if (batches.length) groups = groups.slice();
+    for (const batch of batches) {
+      const start = added.length;
       let grew = false;
       for (const item of batch.items) {
         const key = identity(item);
@@ -61,10 +66,11 @@ function createProjection<T>(identity: (item: T) => string, visible?: (item: T) 
         if (!visible || visible(item)) grew = true;
       }
       unchanged = grew ? 0 : unchanged + 1;
+      groups.push({ offset: batch.offset, items: added.slice(start) });
     }
     previous = pages;
     if (added.length) items = items.concat(added);
-    return { items, stalled: unchanged >= 2 };
+    return { items, groups, stalled: unchanged >= 2 };
   };
 }
 
@@ -112,7 +118,7 @@ export function usePaginatedQuery<T, P extends PaginatedPage<T> = PaginatedPage<
   const pages = query.data?.pages;
   const page = pages?.at(-1);
   const project = useMemo(() => createProjection(identity, visible), [identity, visible]);
-  const { items, stalled } = useMemo(() => project(pages ?? []), [pages, project]);
+  const { items, groups, stalled } = useMemo(() => project(pages ?? []), [pages, project]);
   const hasContent = items.length > 0 || Boolean(page && hasSupplementaryResults?.(page));
   const refreshFailed = query.isRefetchError && hasContent;
 
@@ -120,6 +126,7 @@ export function usePaginatedQuery<T, P extends PaginatedPage<T> = PaginatedPage<
     ...query,
     data: page,
     page,
+    groups,
     items,
     total: page && "total" in page ? page.total : items.length,
     isError: query.isError && !hasContent,

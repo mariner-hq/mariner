@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LoadMoreButton } from "@/components/ui/LoadMoreButton";
+import { isPlayableEpisode as isPlayable } from "@/hooks/use-season-pages";
 import { Check, Film } from "lucide-react";
 import { PlayerDrawer } from "@/features/player/components/PlayerDrawer";
 import { useEpisodeProgress, useEpisodes, useEpisodeSeasons } from "@/features/player/hooks/use-episodes";
@@ -8,14 +10,10 @@ import { cn } from "@/lib/utils";
 import type { components } from "@/types/api";
 
 type Season = components["schemas"]["SeasonResponse"];
-type Page = components["schemas"]["PaginatedItemsResponse"];
+type Page = Pick<components["schemas"]["PaginatedItemsResponse"], "items">;
 interface Selection {
   currentId: string | null;
   onSelect: (id: string) => void;
-}
-
-function isPlayable(item: Page["items"][number]) {
-  return item.missing_since == null && item.episode_number != null;
 }
 
 /** Keep the same button focused while a retry clears the query's error state. */
@@ -111,38 +109,21 @@ function EpisodeRows({ page, season, currentId, onSelect }: Selection & { page: 
 
 function EpisodeList({ season, currentId, onSelect }: Selection & { season: Season }) {
   const episodes = useEpisodes(season.id, currentId);
-  const pages = episodes.data?.pages;
+  const pages = episodes.groups;
   const list = useRef<HTMLDivElement>(null);
-  const pendingFocus = useRef<number | null>(null);
-  const more = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const index = pendingFocus.current;
-    if (index === null || episodes.isFetching) return;
-    pendingFocus.current = null;
-    if (document.activeElement !== more.current && document.activeElement !== document.body) return;
-    const target = list.current?.querySelectorAll<HTMLButtonElement>("[data-episode]")[index];
-    (target ?? more.current ?? list.current)?.focus();
-  }, [pages, episodes.isFetching]);
-
-  function load() {
-    if (episodes.isFetching) return;
-    pendingFocus.current = list.current?.querySelectorAll("[data-episode]").length ?? 0;
-    if (episodes.isError && !episodes.isFetchNextPageError) void episodes.refetch();
-    else void episodes.fetchNextPage();
-  }
 
   return (
     <div ref={list} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-      {pages?.map(page => (
+      {pages.map(page => (
         <EpisodeRows key={page.offset} page={page} season={season} currentId={currentId} onSelect={onSelect} />
       ))}
-      {episodes.isError || episodes.hasNextPage || episodes.isPending ? (
-        <button ref={more} type="button" className="w-full p-3" onClick={load}
-          aria-disabled={episodes.isFetching || episodes.isPending} aria-busy={episodes.isFetching}>
-          {episodes.isPaused ? strings.error.offlineBanner : episodes.isFetching ? strings.common.loading : episodes.isError
-            ? <>{strings.error.generic} {strings.player.retry}</> : strings.pagination.loadMore}
-        </button>
-      ) : !pages?.some(page => page.items.some(isPlayable)) && (
+      <DrawerRetry query={episodes} label={strings.error.generic} target={() =>
+        list.current?.querySelector<HTMLButtonElement>("[data-episode]") ?? list.current} />
+      {episodes.isPending || episodes.locating ? (
+        <p role="status">{strings.common.loading}</p>
+      ) : episodes.showFooter ? (
+        <LoadMoreButton recovery={episodes.recovery} loading={episodes.isFetching} onLoadMore={episodes.loadMore} />
+      ) : !episodes.isError && !episodes.items.some(isPlayable) && (
         <p role="status">{strings.player.noEpisodes}</p>
       )}
     </div>

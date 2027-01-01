@@ -23,6 +23,51 @@ const progress = mock("playback.playback_sync.snapshots.post");
 const season = { id: "s1", show_id: "show", season_number: 1, created_at: 0, updated_at: 0, needs_review: false };
 const other = { ...season, id: "s2", season_number: 2 };
 
+it("abandons a late playing-row lookup on a season change", async () => {
+  let pending: AbortSignal | undefined;
+  items.mockResolvedValueOnce(apiOk({ offset: 0, total: 2, items: [{ id: "one", episode_number: 1 }] }))
+    .mockImplementationOnce((_id, _params, { signal }) => {
+      pending = signal;
+      return new Promise(() => {});
+    })
+    .mockResolvedValueOnce(apiOk({ offset: 0, total: 0, items: [] }));
+  progress.mockResolvedValue(apiOk({ items: [] }));
+  open();
+  await waitFor(() => expect(pending?.aborted).toBe(false));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "s2" } });
+  await screen.findByText(strings.player.noEpisodes);
+  expect(pending?.aborted).toBe(true);
+});
+
+it("observes another season, recovers a timeout and deduplicates overlapping pages without moving focus", async () => {
+  let reveal = () => {};
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(node: HTMLElement) {
+      if (node.querySelector('[role="status"]')) reveal = () => this.callback([{ isIntersecting: true }]);
+    }
+    disconnect() {}
+  });
+  const rows = Array.from({ length: 50 }, (_, i) => ({ id: `${i}`, title: `Row ${i}`, episode_number: i }));
+  items.mockResolvedValueOnce(apiOk({ offset: 0, total: 0, items: [] }))
+    .mockResolvedValueOnce(apiOk({ offset: 0, total: 52, items: rows }))
+    .mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"))
+    .mockResolvedValueOnce(apiOk({ offset: 50, total: 52, items: [rows[49], { id: "tail", title: "Tail", episode_number: 51 }] }));
+  open();
+  await screen.findByText(strings.player.noEpisodes);
+  const select = screen.getByRole("combobox");
+  select.focus();
+  fireEvent.change(select, { target: { value: "s2" } });
+  await screen.findByText("Row 49");
+  act(reveal);
+  await screen.findByText(strings.pagination.pageInterrupted);
+  expect(select).toHaveFocus();
+  fireEvent.click(screen.getByText(strings.pagination.loadMore));
+  await screen.findByText("Tail");
+  expect(screen.getAllByText("Row 49")).toHaveLength(1);
+  expect(items).toHaveBeenCalledTimes(4);
+});
+
 function open() {
   const onSelect = vi.fn();
   const onClose = vi.fn();

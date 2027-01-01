@@ -1,4 +1,5 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { useSeasonPages } from "@/hooks/use-season-pages";
 import { useEffect } from "react";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
@@ -35,31 +36,14 @@ export function useEpisodeSeasons(showId: string) {
   });
 }
 
-// One read-only playback snapshot batch per catalog page.
-const PAGE_SIZE = 50;
-
 export function useEpisodes(seasonId: string, currentId: string | null) {
-  const query = useInfiniteQuery({
-    queryKey: playerKeys.episodes(seasonId),
-    initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) =>
-      assertOk(await client.shows.seasons.items.get(seasonId, {
-        offset: pageParam, limit: PAGE_SIZE, presentable_only: true,
-      }, { signal })),
-    getNextPageParam: ({ offset, items, total }) => {
-      const next = offset + items.length;
-      return items.length && next < total ? next : undefined;
-    },
-  });
-  const { data, fetchNextPage, hasNextPage, fetchStatus, isError } = query;
-  // Only walk as far as the playing row. Other seasons load on demand.
+  const query = useSeasonPages(seasonId, "player");
+  const { items, loadMore, hasMore, recovery } = query;
+  const locating = Boolean(currentId && hasMore && !recovery && !items.some(item => item.id === currentId));
   useEffect(() => {
-    if (!currentId || !hasNextPage || fetchStatus !== "idle" || isError) return;
-    if (!data?.pages.some(page => page.items.some(item => item.id === currentId))) {
-      void fetchNextPage();
-    }
-  }, [currentId, data, fetchNextPage, hasNextPage, fetchStatus, isError]);
-  return query;
+    if (locating) loadMore();
+  }, [locating, loadMore]);
+  return { ...query, locating };
 }
 
 export function useEpisodeProgress(ids: string[]) {

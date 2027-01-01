@@ -165,7 +165,7 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.items[0].title).toBe("Pilot");
-    expect(seasonItemsMock).toHaveBeenCalledWith("season-1", { limit: 100 });
+    expect(seasonItemsMock).toHaveBeenCalledWith("season-1", { offset: 0, limit: 100 }, { signal: expect.any(AbortSignal) });
   });
 
   it("useTechnicalInfo surfaces the probed summary", async () => {

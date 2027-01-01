@@ -76,15 +76,18 @@ export function DetailHero({
 
 /** The player takes media-item ids, resolved from the season's items. */
 export function FirstEpisodePlayButton({ seasonId }: { seasonId: string }) {
+  const { items } = useSeasonItems(seasonId);
+  return <EpisodePlayButton episodeId={items[0]?.id} />;
+}
+
+export function EpisodePlayButton({ episodeId }: { episodeId?: string }) {
   const navigate = useNavigate();
-  const { data: page } = useSeasonItems(seasonId);
-  const firstEpisode = page?.items[0];
   return (
     <Button
       variant="accent"
       className="gap-2"
-      disabled={!firstEpisode}
-      onClick={() => firstEpisode && void navigate({ to: "/player/$id", params: { id: firstEpisode.id } })}
+      disabled={!episodeId}
+      onClick={() => episodeId && void navigate({ to: "/player/$id", params: { id: episodeId } })}
     >
       <Play className="h-4 w-4 fill-current" aria-hidden="true" />
       {strings.detail.play}

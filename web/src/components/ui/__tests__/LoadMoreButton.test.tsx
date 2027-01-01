@@ -61,13 +61,23 @@ describe("LoadMoreButton", () => {
     expect(button.querySelector(".animate-spin")).not.toBeInTheDocument();
   });
 
-  it("is disabled with a spinner while loading", () => {
-    render(<LoadMoreButton loading onLoadMore={() => {}} />);
+  it("guards busy recovery without losing focus, then focuses the appended row", async () => {
+    const load = vi.fn();
+    const { rerender } = render(<section><LoadMoreButton recovery onLoadMore={load} /></section>);
     const button = screen.getByRole("button");
-    expect(button).toBeDisabled();
+    button.focus();
+    fireEvent.click(button);
+    rerender(<section><LoadMoreButton loading onLoadMore={load} /></section>);
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(button);
+    expect(load).toHaveBeenCalledOnce();
     // The spinner is decorative — hidden from assistive tech.
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent(strings.common.loading);
     expect(status.querySelector(".animate-spin")).toHaveAttribute("aria-hidden", "true");
+    rerender(<section><button>Tail</button></section>);
+    await Promise.resolve();
+    expect(screen.getByText("Tail")).toHaveFocus();
   });
 });

@@ -1,7 +1,9 @@
 import { Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { strings } from "@/lib/strings";
+
+const controls = "a[href],button:not(:disabled),[tabindex='0']";
 
 export interface LoadMoreButtonProps {
   /** Includes background refreshes, which must not race an append. */
@@ -14,6 +16,22 @@ export interface LoadMoreButtonProps {
  * viewport can fill without requiring an artificial scroll gesture. */
 export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }: LoadMoreButtonProps) {
   const footer = useRef<HTMLDivElement>(null);
+  const before = useRef<Set<Element> | null>(null);
+  useLayoutEffect(() => {
+    const node = footer.current;
+    return () => {
+      const parent = node?.parentElement;
+      const previous = before.current;
+      if (!parent || !previous || !node.contains(document.activeElement)) return;
+      // React may insert the last rows after deleting the footer. Never take
+      // focus from another control, or follow a discarded list across routes.
+      queueMicrotask(() => {
+        if (!parent.isConnected || document.activeElement !== document.body) return;
+        const candidates = Array.from(parent.querySelectorAll<HTMLElement>(controls));
+        (candidates.find(element => !previous.has(element)) ?? candidates.at(-1))?.focus();
+      });
+    };
+  }, []);
   const manual = recovery || typeof IntersectionObserver === "undefined";
   useEffect(() => {
     const node = footer.current;
@@ -41,8 +59,15 @@ export function LoadMoreButton({ loading = false, recovery = false, onLoadMore }
       <Button
         className={manual && !loading ? undefined : "sr-only focus:not-sr-only"}
         variant="outline"
-        onClick={onLoadMore}
-        disabled={loading}
+        onClick={event => {
+          if (loading) return;
+          const parent = footer.current?.parentElement;
+          before.current = parent && event.currentTarget === document.activeElement
+            ? new Set(parent.querySelectorAll(controls)) : null;
+          onLoadMore();
+        }}
+        aria-disabled={loading}
+        aria-busy={loading}
       >
         {recovery === "refresh" ? strings.error.retry : strings.pagination.loadMore}
       </Button>
