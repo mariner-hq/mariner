@@ -1021,7 +1021,8 @@
         "tags": [
           "admin"
         ],
-        "summary": "The configured match providers (the manual-resolve modal's picker). Admin\nonly. Empty when no providers are configured.",
+        "summary": "List match providers for manual resolution (admin only).",
+        "description": "Names include enabled keyless match providers across all library types.\nEach type defaults to its first configured match provider, or `null` if it has none.",
         "operationId": "get_metadata_providers",
         "responses": {
           "200": {

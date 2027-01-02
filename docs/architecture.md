@@ -1802,9 +1802,13 @@ as domain events (`scan.started`, `scan.walk_progress` ~ every 100 files,
 progress events carry an additive terminal `run_complete` marker published only
 after the pool's persisted status write lands; the UI treats persisted status
 and that marker as the completion authority rather than `done == total`. `last_scan_at`
-records the finished time and `scan_status` returns `idle`. Enrichment is
-optional, with no metadata providers configured the pipeline skips it and the
-UI shows the walk-only result. First boot imports `config.libraries` paths as
+records the finished time and `scan_status` returns `idle`. Scans still run
+enrichment without API keys. Enabled keyless match providers remain available
+for their library types. If an item has no available match provider, enrichment
+attempts to store a filename-derived title in a fallback metadata row, preserves
+verified metadata and still reports the failed match.
+
+First boot imports `config.libraries` paths as
 library rows and scans each new one once (existing rows matched by path are
 skipped). **Background-pipeline status is persisted per library**
 (`enrichment_status`/`probe_status` + final counters) so the admin cards

@@ -551,8 +551,10 @@ async fn get_needs_review(
     )))
 }
 
-/// The configured match providers (the manual-resolve modal's picker). Admin
-/// only. Empty when no providers are configured.
+/// List match providers for manual resolution (admin only).
+///
+/// Names include enabled keyless match providers across all library types.
+/// Each type defaults to its first configured match provider, or `null` if it has none.
 #[utoipa::path(
     get,
     path = "/api/v1/admin/metadata/providers",
