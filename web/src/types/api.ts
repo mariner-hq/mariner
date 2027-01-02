@@ -384,7 +384,7 @@ export interface paths {
         /**
          * List match providers for manual resolution (admin only).
          * @description Names include enabled keyless match providers across all library types.
-         *     Each type defaults to its first available match provider, or `null` if it has none.
+         *     Each type defaults to its first configured match provider, or `null` if it has none.
          */
         get: operations["get_metadata_providers"];
         put?: never;

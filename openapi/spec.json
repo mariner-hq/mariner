@@ -1022,7 +1022,7 @@
           "admin"
         ],
         "summary": "List match providers for manual resolution (admin only).",
-        "description": "Names include enabled keyless match providers across all library types.\nEach type defaults to its first available match provider, or `null` if it has none.",
+        "description": "Names include enabled keyless match providers across all library types.\nEach type defaults to its first configured match provider, or `null` if it has none.",
         "operationId": "get_metadata_providers",
         "responses": {
           "200": {

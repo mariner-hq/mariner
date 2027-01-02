@@ -554,7 +554,7 @@ async fn get_needs_review(
 /// List match providers for manual resolution (admin only).
 ///
 /// Names include enabled keyless match providers across all library types.
-/// Each type defaults to its first available match provider, or `null` if it has none.
+/// Each type defaults to its first configured match provider, or `null` if it has none.
 #[utoipa::path(
     get,
     path = "/api/v1/admin/metadata/providers",
